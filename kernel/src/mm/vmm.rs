@@ -48,6 +48,14 @@ fn sym(s: *const u8) -> u64 {
     s.addr() as u64
 }
 
+/// Run-time address of the first byte of the kernel image, from the
+/// linker symbol (RIP-relative, so it follows the KASLR slide). The VMM
+/// maps the image from these symbols; boot checks they agree with the
+/// base the bootloader reports.
+pub fn kernel_image_start() -> u64 {
+    sym(&raw const __kernel_start)
+}
+
 fn page_down(x: u64) -> u64 {
     x & !(PAGE_SIZE - 1)
 }
@@ -114,6 +122,9 @@ pub fn init(boot: &BootInfo) -> VmmReport {
     // WC = 1, UC = 3) and are loaded immediately below; nothing touches a
     // mapping whose type changed in between.
     unsafe { cpu::program_pat() };
+    // A full flush: with PGE off the CR3 load drops global entries too, so
+    // nothing from the bootloader's tables survives (Phase 9a review).
+    cpu::disable_global_pages();
     // SAFETY: `space` maps the running code, the current stack (checked
     // above), every kernel section and all RAM through the HHDM at the same
     // virtual addresses the kernel already uses, so every live pointer stays
@@ -149,7 +160,10 @@ fn map_kernel_image(space: &mut AddressSpace, limine_root: PhysAddr) -> u64 {
         page_up(sym(&raw const __data_end)),
     );
     let guards = stacks::guard_pages();
-    let read_only_tables = [gdt::table_page(), idt::table_page()];
+    // Every CPU's GDT (Phase 9a: one per CPU) and the shared IDT.
+    let gdt_pages = gdt::table_pages();
+    let idt_page = idt::table_page();
+    let read_only_table = |virt: u64| virt == idt_page || gdt_pages.contains(&virt);
 
     let mut pages = 0;
     let mut virt = page_down(start);
@@ -159,7 +173,7 @@ fn map_kernel_image(space: &mut AddressSpace, limine_root: PhysAddr) -> u64 {
         } else if (data.0..data.1).contains(&virt) {
             if guards.contains(&virt) {
                 None
-            } else if read_only_tables.contains(&virt) {
+            } else if read_only_table(virt) {
                 Some(MapFlags::KERNEL_RO)
             } else {
                 Some(MapFlags::KERNEL_RW)
@@ -187,6 +201,21 @@ fn map_kernel_image(space: &mut AddressSpace, limine_root: PhysAddr) -> u64 {
 /// Rebuilds the HHDM with per-region permissions. Uses 2 MiB pages where
 /// possible: a 4 GiB machine needs ~2000 entries instead of ~1 million.
 fn map_hhdm(space: &mut AddressSpace, boot: &BootInfo) -> u64 {
+    // With KASLR the bootloader moves the HHDM up to 32 TiB above its
+    // usual base (Phase 8c). It must still end below the kernel heap, the
+    // first fixed region after it, or the two would alias each other.
+    const HHDM_LIMIT: u64 = 0xFFFF_C000_0000_0000;
+    let top = boot
+        .memory_map
+        .iter()
+        .filter(|r| !matches!(r.kind, MemoryKind::Bad | MemoryKind::Reserved))
+        .filter_map(|r| r.base.checked_add(r.len))
+        .max()
+        .unwrap_or(0);
+    let fits = page_up(top)
+        .checked_add(boot.hhdm_offset)
+        .is_some_and(|end| boot.hhdm_offset >= 0xFFFF_8000_0000_0000 && end <= HHDM_LIMIT);
+    assert!(fits, "direct map (HHDM) would overlap the kernel heap");
     let mut bytes = 0;
     for region in boot.memory_map.iter() {
         let flags = match region.kind {

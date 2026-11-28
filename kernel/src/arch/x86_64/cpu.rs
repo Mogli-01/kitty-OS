@@ -174,7 +174,7 @@ const CR4_SMEP: u64 = 1 << 20;
 const CR4_SMAP: u64 = 1 << 21;
 
 /// CPU protections enabled by [`enable_user_protections`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UserProtections {
     /// Supervisor Mode Execution Prevention: the kernel cannot execute
     /// user pages (stops "ret2user" exploits).
@@ -194,12 +194,64 @@ pub struct UserProtections {
 /// the kernel half has no user pages, and user memory is only touched by
 /// `usercopy`, which opens SMAP for one instruction).
 pub fn enable_user_protections() -> UserProtections {
-    let leaf7 = core::arch::x86_64::__cpuid_count(7, 0);
-    let wanted = UserProtections {
-        smep: leaf7.ebx & (1 << 7) != 0,
-        smap: leaf7.ebx & (1 << 20) != 0,
-        umip: leaf7.ecx & (1 << 2) != 0,
+    let wanted = supported_user_protections();
+    set_user_protection_bits(wanted);
+    if wanted.smap {
+        super::usercopy::note_smap_enabled();
+    }
+    wanted
+}
+
+/// What this CPU supports (CPUID leaf 7).
+fn supported_user_protections() -> UserProtections {
+    let (ebx, ecx) = cpuid_leaf7();
+    UserProtections {
+        smep: ebx & (1 << 7) != 0,
+        smap: ebx & (1 << 20) != 0,
+        umip: ecx & (1 << 2) != 0,
+    }
+}
+
+/// Turns on **exactly** `want` on this CPU (an AP, Phase 9a), so every CPU
+/// runs with the same protections as the boot CPU. Returns `false`, and
+/// changes nothing, if this CPU lacks one of them. Never touches the
+/// global "SMAP is on" flag: it describes the boot CPU's choice, and an AP
+/// with *more* features must not change what `usercopy` does everywhere
+/// (`stac`/`clac` are invalid on a CPU without SMAP).
+pub fn apply_user_protections(want: UserProtections) -> bool {
+    let have = supported_user_protections();
+    if (want.smep && !have.smep) || (want.smap && !have.smap) || (want.umip && !have.umip) {
+        return false;
+    }
+    // Clear what the firmware may have left on, then set exactly `want`.
+    let mut cr4: u64;
+    // SAFETY: reading CR4 has no side effects.
+    unsafe { asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags)) };
+    cr4 &= !(CR4_SMEP | CR4_SMAP | CR4_UMIP);
+    // SAFETY: clearing SMEP/SMAP/UMIP is always allowed (it removes
+    // restrictions this CPU does not run user code under yet: it is an AP
+    // that has not gone online). Not `nomem`: ordered with what follows.
+    unsafe { asm!("mov cr4, {}", in(reg) cr4, options(nostack, preserves_flags)) };
+    set_user_protection_bits(want);
+    let check: u64;
+    // SAFETY: reading CR4 has no side effects.
+    unsafe { asm!("mov {}, cr4", out(reg) check, options(nomem, nostack, preserves_flags)) };
+    let got = UserProtections {
+        smep: check & CR4_SMEP != 0,
+        smap: check & CR4_SMAP != 0,
+        umip: check & CR4_UMIP != 0,
     };
+    got == want
+}
+
+/// Initial APIC ID of this CPU (CPUID leaf 1, EBX[31:24]): the xAPIC ID
+/// the firmware assigned, without touching the local APIC.
+pub fn initial_apic_id() -> u32 {
+    core::arch::x86_64::__cpuid(1).ebx >> 24
+}
+
+/// Sets the CR4 bits of `wanted`, which the caller checked are supported.
+fn set_user_protection_bits(wanted: UserProtections) {
     let mut cr4: u64;
     // SAFETY: reading CR4 has no side effects.
     unsafe { asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags)) };
@@ -217,10 +269,203 @@ pub fn enable_user_protections() -> UserProtections {
     // breaks the kernel, which never runs, reads or writes user pages
     // outside `usercopy`. Not `nomem`: accesses must not move across it.
     unsafe { asm!("mov cr4, {}", in(reg) cr4, options(nostack, preserves_flags)) };
-    if wanted.smap {
-        super::usercopy::note_smap_enabled();
+}
+
+const MSR_GS_BASE: u32 = 0xC000_0101;
+const MSR_STAR: u32 = 0xC000_0081;
+const MSR_LSTAR: u32 = 0xC000_0082;
+const MSR_FMASK: u32 = 0xC000_0084;
+const MSR_SYSENTER_CS: u32 = 0x174;
+const EFER_SCE: u64 = 1 << 0;
+
+/// Turns on the `syscall` instruction (Phase 6c, D-063): EFER.SCE, the
+/// segments (STAR), the entry point (LSTAR) and the RFLAGS bits cleared on
+/// entry (FMASK).
+///
+/// # Safety
+/// `entry` must be the address of the kernel's `syscall` entry routine,
+/// and the GDT must have the layout STAR assumes (`gdt.rs`).
+pub(crate) unsafe fn enable_syscall(entry: u64, star: u64, fmask: u64) {
+    // SAFETY: STAR only names the selectors `syscall`/`sysret` load; the
+    // caller guarantees they match the GDT.
+    unsafe { wrmsr(MSR_STAR, star) };
+    // SAFETY: LSTAR is where `syscall` jumps; the caller passes our entry.
+    unsafe { wrmsr(MSR_LSTAR, entry) };
+    // SAFETY: FMASK only selects RFLAGS bits to clear on entry.
+    unsafe { wrmsr(MSR_FMASK, fmask) };
+    // SAFETY: SYSENTER_CS = 0 makes `sysenter` raise #GP (kills the
+    // process) instead of entering the kernel through an unprepared path.
+    // CSTAR (32-bit `syscall`) stays 0: there is no 32-bit code segment in
+    // the GDT, so compatibility mode is unreachable.
+    unsafe { wrmsr(MSR_SYSENTER_CS, 0) };
+    let efer = rdmsr(MSR_EFER);
+    // SAFETY: with STAR/LSTAR/FMASK set, enabling SCE makes `syscall` enter
+    // our entry routine instead of raising #UD.
+    unsafe { wrmsr(MSR_EFER, efer | EFER_SCE) };
+}
+const MSR_KERNEL_GS_BASE: u32 = 0xC000_0102;
+const CR0_MP: u64 = 1 << 1;
+const CR0_EM: u64 = 1 << 2;
+const CR0_TS: u64 = 1 << 3;
+const CR4_OSFXSR: u64 = 1 << 9;
+const CR4_OSXMMEXCPT: u64 = 1 << 10;
+const CR0_NE: u64 = 1 << 5;
+const CR4_FSGSBASE: u64 = 1 << 16;
+const CR4_OSXSAVE: u64 = 1 << 18;
+
+/// Installs the GS bases for the boot CPU (Phase 6b, D-060): the kernel's
+/// GS base points at its per-CPU block, and the "other" GS base (what
+/// `swapgs` hands to user space) is 0, so user code never sees a kernel
+/// pointer in GS. Must run after the last `mov gs, …` (loading a selector
+/// resets the base).
+///
+/// # Safety
+/// `kernel_gs` must be the address of a per-CPU block that lives forever.
+pub(crate) unsafe fn set_gs_bases(kernel_gs: u64) {
+    // SAFETY: both MSRs exist on every x86_64 CPU; writing them only
+    // changes what GS-relative accesses resolve to, and the kernel does not
+    // use GS before this point (forwarded contract for the block).
+    unsafe { wrmsr(MSR_GS_BASE, kernel_gs) };
+    // SAFETY: as above; 0 is a valid (canonical) base for user space.
+    unsafe { wrmsr(MSR_KERNEL_GS_BASE, 0) };
+}
+
+/// Current GS base (for the swapgs self-check: after entering the kernel
+/// from ring 3 it must be the kernel's per-CPU block again).
+pub fn gs_base() -> u64 {
+    rdmsr(MSR_GS_BASE)
+}
+
+/// Enables SSE for **user** code (CR4.OSFXSR/OSXMMEXCPT, CR0.MP, no EM/TS).
+/// The kernel itself is built soft-float and never touches the FPU/SSE
+/// registers; user state is saved and restored per thread with
+/// `fxsave`/`fxrstor` (`usermode`), so one process never sees another's
+/// registers.
+///
+/// Explicitly **off** (the firmware or bootloader may have left them on):
+/// - CR4.OSXSAVE: AVX state (upper YMM halves) is not covered by `fxsave`,
+///   so with it on one process could read another's; AVX faults (#UD);
+/// - CR4.FSGSBASE: `wrgsbase` would let user code choose the base that
+///   `swapgs` hands to the kernel side.
+///
+/// CR0.NE on: x87 errors raise #MF (kills the process) instead of the
+/// legacy FERR#/IRQ 13 path.
+pub fn enable_user_sse() {
+    let mut cr0: u64;
+    // SAFETY: reading CR0 has no side effects.
+    unsafe { asm!("mov {}, cr0", out(reg) cr0, options(nomem, nostack, preserves_flags)) };
+    cr0 = (cr0 | CR0_MP | CR0_NE) & !(CR0_EM | CR0_TS);
+    // SAFETY: MP/EM/TS only control how x87/SSE instructions behave; the
+    // kernel executes none. Not `nomem`: ordered with the CR4 write below.
+    unsafe { asm!("mov cr0, {}", in(reg) cr0, options(nostack, preserves_flags)) };
+    let mut cr4: u64;
+    // SAFETY: reading CR4 has no side effects.
+    unsafe { asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags)) };
+    cr4 = (cr4 | CR4_OSFXSR | CR4_OSXMMEXCPT) & !(CR4_OSXSAVE | CR4_FSGSBASE);
+    // SAFETY: FXSR and SSE exceptions are architectural on every x86_64 CPU,
+    // so these bits are never reserved; clearing OSXSAVE/FSGSBASE only
+    // removes features (the kernel uses neither XSAVE nor *GSBASE).
+    unsafe { asm!("mov cr4, {}", in(reg) cr4, options(nostack, preserves_flags)) };
+    let check: u64;
+    // SAFETY: reading CR4 has no side effects.
+    unsafe { asm!("mov {}, cr4", out(reg) check, options(nomem, nostack, preserves_flags)) };
+    assert!(
+        check & (CR4_OSXSAVE | CR4_FSGSBASE) == 0,
+        "cpu: could not disable XSAVE/FSGSBASE for user space"
+    );
+}
+
+/// Highest basic CPUID leaf. Reading a leaf above it returns the data of
+/// the highest leaf on Intel CPUs, i.e. garbage feature bits.
+pub fn max_cpuid_leaf() -> u32 {
+    core::arch::x86_64::__cpuid(0).eax
+}
+
+/// CPUID leaf 7.0 EBX/ECX, or zeros if the CPU does not have leaf 7.
+pub fn cpuid_leaf7() -> (u32, u32) {
+    if max_cpuid_leaf() < 7 {
+        return (0, 0);
     }
-    wanted
+    let l = core::arch::x86_64::__cpuid_count(7, 0);
+    (l.ebx, l.ecx)
+}
+
+/// Cached RDRAND/RDSEED support: bit 0 = known, bit 1 = RDRAND, bit 2 =
+/// RDSEED (CPUID is serializing and a VM exit under KVM: not per word).
+static RNG_FEATURES: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+fn rng_features() -> u8 {
+    use core::sync::atomic::Ordering::Relaxed;
+    let f = RNG_FEATURES.load(Relaxed);
+    if f & 1 != 0 {
+        return f;
+    }
+    let rdrand = core::arch::x86_64::__cpuid(1).ecx & (1 << 30) != 0;
+    let rdseed = cpuid_leaf7().0 & (1 << 18) != 0;
+    let f = 1 | (u8::from(rdrand) << 1) | (u8::from(rdseed) << 2);
+    RNG_FEATURES.store(f, Relaxed);
+    f
+}
+
+/// Whether the CPU has RDRAND (CPUID.1:ECX bit 30).
+pub fn has_rdrand() -> bool {
+    rng_features() & 2 != 0
+}
+
+/// Whether the CPU has RDSEED (CPUID.7.0:EBX bit 18).
+pub fn has_rdseed() -> bool {
+    rng_features() & 4 != 0
+}
+
+/// One 64-bit value from RDRAND (the CPU's DRBG), or `None` if the CPU
+/// has none or it kept failing (carry clear) for 10 tries.
+pub fn rdrand64() -> Option<u64> {
+    if !has_rdrand() {
+        return None;
+    }
+    for _ in 0..10 {
+        let (value, ok): (u64, u8);
+        // SAFETY: RDRAND exists (checked above); it only writes the
+        // destination register and the flags, read back through `setc`.
+        unsafe {
+            asm!("rdrand {v}", "setc {ok}", v = out(reg) value, ok = out(reg_byte) ok,
+                 options(nomem, nostack));
+        }
+        if ok != 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// One 64-bit value from RDSEED (the CPU's entropy source, meant for
+/// seeding), or `None` if absent or exhausted after `tries` tries.
+pub fn rdseed64(tries: u32) -> Option<u64> {
+    if !has_rdseed() {
+        return None;
+    }
+    for _ in 0..tries {
+        let (value, ok): (u64, u8);
+        // SAFETY: RDSEED exists (checked above); it only writes the
+        // destination register and the flags.
+        unsafe {
+            asm!("rdseed {v}", "setc {ok}", v = out(reg) value, ok = out(reg_byte) ok,
+                 options(nomem, nostack));
+        }
+        if ok != 0 {
+            return Some(value);
+        }
+        core::hint::spin_loop();
+    }
+    None
+}
+
+/// Whether CR4.UMIP is set (`sgdt` & co. fault in ring 3).
+pub fn umip_enabled() -> bool {
+    let cr4: u64;
+    // SAFETY: reading CR4 has no side effects.
+    unsafe { asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags)) };
+    cr4 & CR4_UMIP != 0
 }
 
 /// Sets EFER.NXE so page-table entries can forbid instruction fetches.
@@ -247,6 +492,19 @@ pub fn enable_write_protect() {
     // SAFETY: only adds the WP bit; it makes no currently valid access of
     // the kernel fail (the kernel never writes to read-only pages).
     unsafe { asm!("mov cr0, {}", in(reg) cr0, options(nostack, preserves_flags)) };
+}
+
+/// Clears CR4.PGE. Changing PGE flushes the whole TLB, global entries
+/// included, so a CR3 load after it leaves nothing from the old tables
+/// (Phase 9a: before switching from the bootloader's tables).
+pub fn disable_global_pages() {
+    let mut cr4: u64;
+    // SAFETY: reading CR4 has no side effects.
+    unsafe { asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags)) };
+    cr4 &= !CR4_PGE;
+    // SAFETY: clearing PGE only changes TLB retention (and flushes it);
+    // every mapping stays valid. Not `nomem`: ordered with the CR3 load.
+    unsafe { asm!("mov cr4, {}", in(reg) cr4, options(nostack, preserves_flags)) };
 }
 
 /// Sets CR4.PGE so mappings marked global survive CR3 reloads (the kernel
