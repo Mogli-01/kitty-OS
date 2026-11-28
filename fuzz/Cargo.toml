@@ -53,3 +53,10 @@ path = "fuzz_targets/gpt.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "heap_layout"
+path = "fuzz_targets/heap_layout.rs"
+test = false
+doc = false
+bench = false

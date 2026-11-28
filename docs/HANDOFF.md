@@ -2327,3 +2327,16 @@ Formato:
   e do xtask, fmt e Clippy.
 - **Proteções** — nenhuma nova operação `unsafe`. O framebuffer é
   devolvido pela lease e o tempo de arranque não espera pela animação.
+
+### [2026-11-28] — CODEX (testes do allocator)
+
+- **Feito** — o allocator usa a mesma seleção de tamanho e alinhamento
+  para alocar e libertar. A política pura corre no host.
+- **Testes** — dois testes de limites e 5 079 645 execuções em
+  libFuzzer com ASan. Fmt, Clippy e actionlint passaram. O conjunto
+  de memória em BIOS release e o autoteste do heap em UEFI release
+  passaram no QEMU.
+- **Cobertura** — o host verifica classes, arredondamento de páginas
+  e alinhamentos. Mapear, desalocar e reutilizar memória continua a
+  ser verificado no núcleo em QEMU.
+- **Proteções** — sem `unsafe` novo.

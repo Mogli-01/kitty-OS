@@ -57,7 +57,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | GUI-PREP: PMM com contagem de referências por frame (frames partilhados entre espaços de endereçamento; limpo a zero só quando a última referência sai) | CLAUDE | FEITO |
 | GUI-PREP: tipos de cache no VMM via PAT (WB, WC, UC) — `map_mmio(…, CacheType::WriteCombining)` | CLAUDE | FEITO |
 | Testes QEMU do PMM, heap, W^X, NX, WP, páginas de guarda, IDT e MMIO | CODEX | FEITO |
-| Testes e fuzzing do allocator no host | CODEX | TODO |
+| Testes e fuzzing do allocator no host | CODEX | Testes de limites e fuzzing defensivo da seleção de classes e páginas. O heap completo continua coberto pelos testes de memória em QEMU |
 
 ## Fase 4 — Interrupções de hardware
 | Tarefa | Dono | Estado |
