@@ -51,6 +51,7 @@ pub(in crate::devices) fn init() -> bool {
             return false;
         }
     }
+    crate::time::set_tick_rate(TICK_HZ);
     #[cfg(all(feature = "selftest-lapic-scheduler", feature = "qemu-exit"))]
     if let Err(error) = sched::spawn("lapic-probe", || {
         crate::devices::timer_probe::verify_preemption("lapic");

@@ -27,6 +27,7 @@ extern crate alloc;
 #[allow(unsafe_code)]
 pub mod arch;
 pub mod boot_info;
+pub mod bootstage;
 pub mod console;
 pub mod devices;
 pub mod firmware;
@@ -42,6 +43,7 @@ pub mod security;
 #[allow(unsafe_code)]
 pub mod sync;
 pub mod syscall;
+pub mod time;
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -87,6 +89,7 @@ pub fn kmain(mut boot: BootInfo) -> ! {
     kprintln!("[cpu] breakpoint exception handled, execution resumed");
 
     let vmm = mm::init(&boot);
+    bootstage::reached(bootstage::Stage::Memory);
     let stats = mm::pmm::stats();
     kprintln!(
         "[mm] physical memory: {} MiB managed, {} MiB free; frame allocator self-test passed",
@@ -225,6 +228,28 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         arch::legacy::selftest(),
         "legacy port filter self-test failed"
     );
+    if let Err(why) = arch::x86_64::pci::validation_selftest() {
+        panic!("PCI input validation self-test failed: {}", why);
+    }
+    match arch::x86_64::pci::probe_host_bridge() {
+        arch::x86_64::pci::Probe::HostBridge(vendor) => kprintln!(
+            "[pci] read-only configuration access ready (host bridge vendor {:#06x})",
+            vendor
+        ),
+        arch::x86_64::pci::Probe::NoHostBridge => {
+            kprintln!("[pci] configuration mechanism #1 present, no device at 00:00.0")
+        }
+        arch::x86_64::pci::Probe::Unavailable => {
+            kprintln!("[pci] no configuration mechanism #1 on this machine")
+        }
+    }
+    #[cfg(feature = "selftest-pci-topology")]
+    match arch::x86_64::pci::topology_selftest() {
+        Ok(_) => {
+            kprintln!("[pci] topology self-test passed (host bridge present, empty slot absent)")
+        }
+        Err(why) => panic!("PCI topology self-test failed: {}", why),
+    }
 
     // ACPI: find and validate the MADT. Without it, stay on the 8259 PIC.
     let acpi = firmware::acpi::discover(rsdp_phys());
@@ -282,6 +307,7 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         madt: acpi.as_ref().ok().map(|t| &t.madt[..]),
         initrd,
     };
+    let has_initrd = platform.initrd.is_some();
     devices::init(&platform);
     // The processes' read-only root (their own view of the initrd).
     if let Some(bytes) = platform.initrd
@@ -290,6 +316,12 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         kprintln!("[init] initrd not usable as the process root ({:?})", e);
     }
     arch::enable_interrupts();
+    bootstage::reached(bootstage::Stage::Interrupts);
+    bootstage::reached(bootstage::Stage::Drivers);
+    if has_initrd {
+        bootstage::reached(bootstage::Stage::Files);
+    }
+    bootstage::start_splash();
     assert!(
         sync::irq_spinlock::selftest(),
         "IrqSpinLock self-test failed"
@@ -381,6 +413,19 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     #[cfg(feature = "selftest-heap-overflow")]
     arch::x86_64::selftest::heap_overflow();
 
+    assert!(
+        bootstage::selftest_time(),
+        "monotonic clock self-test failed"
+    );
+    #[cfg(feature = "selftest-fb-lease")]
+    {
+        assert!(
+            bootstage::selftest_lease(),
+            "framebuffer lease self-test failed"
+        );
+        kprintln!("[boot] framebuffer lease self-test passed");
+    }
+
     // Interrupts have been running for a while: their timing is in the
     // pool. Mix it in before the first real process gets random bytes.
     rng::reseed_now();
@@ -407,6 +452,7 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         Err(why) => kprintln!("[init] /sbin/init missing or invalid ({})", why),
     }
 
+    bootstage::mark_ready();
     kprintln!("[boot] boot complete, idling with interrupts enabled");
 
     #[cfg(feature = "qemu-exit")]

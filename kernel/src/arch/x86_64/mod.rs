@@ -10,6 +10,7 @@ pub mod idt;
 pub mod ipi;
 pub mod irq;
 pub mod legacy;
+pub mod pci;
 mod pic;
 pub mod port;
 #[cfg(feature = "qemu-exit")]
