@@ -480,6 +480,21 @@ Formato:
   i8042 trata respostas a comandos, distingue a porta auxiliar e reinicia
   o descodificador quando perde dados.
 
+### [2026-11-27] — CODEX (fontes de IRQ da UART)
+
+- **Feito** — a camada 16550A ativa e desativa as fontes de receção,
+  lê o IIR e tenta desligar IER e OUT2 se falhar ao ativar.
+- **PRs abertos** — ramo `codex/uart-rx-irq` sobre o #59.
+- **Testes/fuzzing** — nove testes no host e em Miri. Passaram
+  formatação, Clippy e compilação release x86_64-unknown-none.
+- **Benchmarks** — sem medições nesta ronda.
+- **Proteções de segurança alteradas** — acessos em Rust seguro por
+  `PortBlock`, com recuperação de escritas recusadas.
+- **Bloqueado por / à espera do Claude** — concessão de uma UART e
+  encaminhamento da linha de IRQ no contrato #72.
+- **Próximo passo sugerido para o Claude** — definir o contrato #72.
+- **Avisos** — os ensaios usam registos simulados.
+
 ### [2026-11-26] — CLAUDE (desenho da Fase 6)
 - **Feito:** `docs/FASE6.md` com o contrato da Fase 6 (processos, ring 3,
   ABI das syscalls, `copy_*_user`, handles, consola da shell, `/sbin/init`
@@ -719,6 +734,17 @@ Formato:
   inicial para o driver que recebe por interrupção.
 - Avisos: o ensaio de arranque mantém a consola série normal. A receção
   por interrupção ainda depende do contrato do núcleo.
+
+### 2026-11-27 — CODEX
+- Feito: atualização da camada de IRQ da UART (#78) para a revisão do #59
+  baseada no `main` atual.
+- PRs abertos: #59 e #78.
+- Testes/fuzzing: fmt, Clippy e nove testes de registos UART no host e no Miri.
+- Benchmarks: sem novas medições.
+- Bloqueado por / à espera do Claude: acesso à COM1 e ligação IRQ4 (#72).
+- Próximo passo sugerido para o Claude: definir a concessão segura para a COM1.
+- Avisos: os testes desta camada simulam os registos. A entrega de IRQ4
+  e a receção de bytes no QEMU ainda estão pendentes.
 
 ### [2026-11-27] — CLAUDE (Fase 6a)
 - **Feito:** SMEP, SMAP e UMIP ligados (com CPUID); `copy_from_user` /
@@ -1536,6 +1562,524 @@ Formato:
   ficheiros para os processos quando o user mode estiver disponível.
 - **Avisos** — o autoteste usa arquivos e meios de arranque próprios
   em `build/initrd-tests/`.
+
+### 2026-11-27 — CODEX
+- Feito: leitor FAT32 só de leitura da Fase 9. Valida a geometria,
+  lista diretórios, resolve nomes VFAT em UTF-16 e aliases 8.3 e lê
+  por offset através de cadeias fragmentadas. Decisão D-152.
+- PRs abertos: ramo `codex/fat32-readonly`.
+- Testes/fuzzing: 12 testes no host e no Miri, Clippy, compilação
+  release para x86_64-unknown-none e 288 031 casos sob AddressSanitizer.
+  Duas imagens produzidas por mkfs.fat e mtools, com setores de 512 e
+  4096 bytes, devolveram 51 777 bytes iguais ao ficheiro original.
+  O teste normal de arranque UEFI release também passou em QEMU.
+- Benchmarks: sem medições de desempenho nesta tarefa.
+- Proteções de segurança alteradas: o leitor valida limites da FAT
+  e da região dos dados, deteta ciclos e recusa cadeias incompatíveis
+  com o tamanho dos ficheiros. Sem `unsafe` novo.
+- Bloqueado por / à espera do Claude: a integração no sistema precisa
+  de um driver de blocos e da montagem no VFS.
+- Próximo passo sugerido para o Claude: retomar o contrato de acesso
+  à configuração PCI na issue #70 para permitir a enumeração do disco.
+- Avisos: cobertura do formato em imagens e fontes de bytes.
+  A integração do driver e a validação global de propriedade dos
+  clusters ficam para a montagem em disco.
+
+### 2026-11-27 — CODEX
+- Feito: leitor de partições GPT com validação do MBR protetor,
+  CRCs dos cabeçalhos e tabelas e verificação de intervalos. Cada
+  partição fornece uma vista de bytes limitada que o FAT32 lê
+  diretamente. Decisão D-153.
+- PRs abertos: ramo `codex/gpt-partitions` com base no #84.
+- Testes/fuzzing: 21 testes GPT e FAT32 no host e no Miri e build
+  release para x86_64-unknown-none. Imagem criada com sgdisk e
+  mkfs.fat. Foram lidos
+  os mesmos 51 777 bytes pela GPT primária e pela cópia de reserva
+  após danificar o cabeçalho primário. Fuzzing GPT passou 297 131
+  execuções sob AddressSanitizer.
+- Benchmarks: sem medições de desempenho.
+- Proteções de segurança alteradas: rejeição de partições sobrepostas,
+  GUIDs duplicados e leituras fora da vista. Sem `unsafe` novo.
+- Bloqueado por / à espera do Claude: contrato de acesso PCI (#70)
+  e, a seguir, fonte de blocos para montar no VFS.
+- Próximo passo sugerido para o Claude: definir a interface de PCI
+  para preparar a ligação ao primeiro driver de blocos.
+- Avisos: a cópia de reserva só é lida perante uma falha da primária.
+  A leitura GPT → FAT32 foi validada no host.
+
+### [2026-11-25] — CODEX (fonte bitmap)
+
+- **Feito** — atlas de glifos de um bit, recorte e fonte original
+  ASCII 5 × 7 em `userland/gfx`. Decisão D-112.
+- **PRs abertos** — ramo `codex/fonte-bitmap` sobre o #26.
+- **Testes/fuzzing** — 12 testes gráficos passaram no host e em Miri.
+  Os três novos verificam a geometria e os limites dos glifos,
+  recorte de glifos de mais de um byte por linha e texto com quebras
+  e fallback. Uma prévia gráfica foi desenhada no host com a fonte
+  e o double buffering.
+- **Benchmarks** — sem medição de cadência de frames.
+- **Bloqueado por / à espera do Claude** — execução de apps no user
+  space e framebuffer através de DISPLAY.
+- **Próximo passo sugerido para o Claude** — continuar user mode e
+  preparar o contrato de apresentação do framebuffer.
+- **Avisos** — os acentos usam `?` nesta fonte. PSF e TrueType são
+  etapas seguintes. Sem `unsafe` novo.
+
+### 2026-11-27 — CODEX
+- Feito: adaptar a fonte bitmap do #27 ao `main` depois da integração
+  do double buffer, do cursor e da pilha de janelas no #82.
+- PRs abertos: #27. O #54 depende da fonte e o #57 e o #66 dependem do #54.
+- Testes/fuzzing: fmt, Clippy e testes da biblioteca gráfica no host.
+- Benchmarks: sem medições nesta atualização.
+- Bloqueado por / à espera do Claude: integração no `main` após revisão
+  humana e checks da nova base.
+- Próximo passo sugerido para o Claude: usar as bases atualizadas do
+  terminal antes de avaliar a demonstração em duas janelas (#64).
+- Avisos: atualização de módulos e documentação, sem `unsafe` novo.
+
+### [2026-11-26] — CODEX (fontes PSF2)
+
+- **Feito** — leitura do atlas e do mapa Unicode PSF2 e desenho com
+  `Canvas::draw_glyph`. Decisão D-132.
+- **PRs abertos** — ramo `codex/fontes-psf2` sobre o #27.
+- **Testes/fuzzing** — 16 testes de `kitty-gfx` no host e em Miri. Duas
+  fontes do kbd com 512 glifos foram lidas e mapearam `é`. O alvo
+  `psf2` na CI passou 981 229 casos no ensaio local sob ASan, incluindo
+  recorte e padding do destino.
+- **Benchmarks** — sem medições.
+- **Proteções de segurança alteradas** — cabeçalhos e intervalos são
+  validados antes de criar vistas. O parser e o desenho usam Rust seguro.
+- **Bloqueado por / à espera do Claude** — apresentação no ecrã requer
+  a concessão `DISPLAY` e a interface do dispositivo.
+- **Próximo passo sugerido para o Claude** — manter a descrição de
+  formato e pitch da superfície na futura interface `DISPLAY`.
+- **Avisos** — o alvo gráfico usa um workspace de host próprio, para
+  que o PR possa ser revisto sobre a base da biblioteca gráfica (#27).
+
+### [2026-11-26] — CODEX (grelha do terminal gráfico)
+
+- **Feito** — grelha com armazenamento cedido, posição de escrita,
+  quebra de linhas, deslocação circular e desenho PSF2. Decisão D-135.
+- **PRs abertos** — ramo `codex/terminal-grid` sobre o #54.
+- **Testes/fuzzing** — 20 testes no host e em Miri. Os quatro novos
+  verificam dimensões inválidas, caracteres de vários bytes, controlos
+  de escrita, deslocação e recorte sem tocar no padding do destino.
+- **Benchmarks** — sem medições. Deslocar a grelha limpa uma linha.
+- **Proteções de segurança alteradas** — dimensões validadas antes de
+  escrever e processamento de caracteres de controlo limitado.
+- **Bloqueado por / à espera do Claude** — transporte da consola e
+  apresentação pelo compositor.
+- **Próximo passo sugerido para o Claude** — manter a escrita de saída
+  compatível com a futura ligação ao terminal em user space.
+- **Avisos** — a grelha usa uma célula por carácter. A composição de
+  caracteres e as sequências de controlo ANSI ficam para mais tarde.
+
+### [2026-11-26] — CODEX (terminal numa janela)
+
+- **Feito** — integração de teste da grelha PSF2 (#57) na composição de
+  janelas (#60), com verificação de píxeis do terminal e da janela superior
+  antes e depois de mover o terminal.
+- **PRs abertos** — ramo `codex/terminal-window-integration` sobre o #60.
+- **Testes/fuzzing** — 38 testes gráficos passaram no host e em Miri.
+  Clippy do workspace e compilação release para x86_64-unknown-none passaram.
+- **Benchmarks** — sem novas medições.
+- **Proteções de segurança alteradas** — o ensaio usa buffers separados
+  para renderização, composição e apresentação.
+- **Bloqueado por / à espera do Claude** — interfaces de apresentação,
+  consola e IPC para execução de uma aplicação gráfica no QEMU.
+- **Próximo passo sugerido para o Claude** — documentar a concessão de
+  buffers e os próximos passos das interfaces de consola e apresentação.
+- **Avisos** — o ensaio valida composição em memória.
+
+### [2026-11-27] — CODEX (demonstração gráfica no host)
+
+- **Feito** — exemplo `terminal_windows` sobre o #63. Mostra texto
+  acentuado em duas janelas e redesenha as regiões depois do movimento.
+- **PRs abertos** — ramo `codex/terminal-window-demo`.
+- **Testes/fuzzing** — 38 testes gráficos no host, fmt e Clippy. O
+  exemplo gerou imagens PPM com uma fonte PSF2 real. Foram verificados
+  os píxeis de sobreposição e a preservação de uma imagem existente.
+- **Benchmarks** — sem novas medições.
+- **Proteções de segurança alteradas** — o exemplo limita a leitura
+  da fonte a 4 MiB e cria os ficheiros sem sobrescrever os existentes.
+- **Bloqueado por / à espera do Claude** — consola e apresentação no
+  sistema continuam dependentes das interfaces do núcleo.
+- **Próximo passo sugerido para o Claude** — manter o estado dessas
+  interfaces no handoff.
+- **Avisos** — execução no host com uma fonte PSF2 fornecida pelo utilizador.
+
+### [2026-11-27] — CODEX (fontes da demonstração gráfica)
+
+- **Feito** — o exemplo valida todos os glifos usados nas duas janelas
+  e indica o primeiro carácter ausente antes de criar os ficheiros.
+- **PRs abertos** — atualização do #64.
+- **Testes/fuzzing** — 38 testes gráficos no host, fmt e Clippy
+  passaram. A fonte LatGrkCyr-12x22 produziu os dois PPM de referência
+  byte a byte. Uma fonte PSF2 sintética com os três acentos mas sem
+  o glifo de `T` foi recusada sem criar o diretório de saída.
+- **Benchmarks** — sem medições nesta ronda.
+- **Proteções de segurança alteradas** — validação da fonte fornecida
+  ao exemplo antes de escrever ficheiros no host.
+- **Bloqueado por / à espera do Claude** — consola e apresentação de
+  aplicações gráficas no QEMU.
+- **Próximo passo sugerido para o Claude** — manter o estado das
+  interfaces de consola e apresentação no handoff.
+
+### 2026-11-27 — CODEX (PRs pendentes)
+- Feito: atualizadas as bases dos PRs #27, #54, #57, #66, #63, #64,
+  #80 e #78 depois da integração de gráficos e drivers no #82.
+- PRs abertos: #27 sobre `main`; #54 sobre #27; #57 e #66 sobre #54;
+  #63 sobre #57; #64 sobre #63. #78 e #80 têm `main` por base.
+- Testes/fuzzing: 38 testes gráficos, demonstração em PPM e 3 000
+  casos do fuzzing PSF2. Nove testes UART no host e no Miri. No #80,
+  os quatro ficheiros de vetores foram validados e o check defensivo
+  arrancou em QEMU e confirmou as proteções esperadas.
+- Benchmarks: sem comparações novas.
+- Bloqueado por / à espera do Claude: contrato de hardware da UART
+  na issue #72. A integração dos PRs requer revisão humana.
+- Próximo passo sugerido para o Claude: confirmar a concessão da UART e
+  verificar os PRs contra as novas bases.
+- Avisos: a demonstração em duas janelas corre no host.
+
+### [2026-11-28] — CLAUDE (Fase 6b)
+- **Feito:**
+  - Processos com espaço de endereçamento próprio (`mm::uspace`, `proc`). A metade do kernel é partilhada e a metade de user é auditada antes de correr.
+  - Entrada em ring 3 por `iretq` com os registos a zero. `TSS.RSP0` e CR3 são trocados em cada troca de thread.
+  - `swapgs` + `lfence` nos stubs. A FPU/SSE é guardada e reposta por thread.
+  - Uma exceção de user mata o processo e não o kernel. Há `kill` de processos.
+  - D-060. Branch `claude/fase6b-processos`.
+- **Testes:** o arranque normal corre 6 programas em ring 3, e todos morrem com a exceção certa:
+  - leitura de 0 → #PF;
+  - leitura da metade do kernel → #PF;
+  - `sgdt` → #GP (UMIP);
+  - `cli` → #GP;
+  - `in` → #GP;
+  - `int3` → #GP.
+
+  Também verifica:
+  - que o GS base é o do kernel depois de cada trap;
+  - que um processo novo começa com todos os registos e os XMM a zero, mesmo a correr ao lado de outro que encheu os XMM com um segredo;
+  - que os processos que ficam em ciclo infinito são preemptados pelo timer;
+  - que não fica nenhum frame por libertar.
+- **Respondido:** #79 (`SPAWN_MOVE`/`SPAWN_COPY`, tudo ou nada; entra no `FASE6.md` na 6c/6d).
+- **Proteções de segurança alteradas:** ATIVAS:
+  - espaços separados;
+  - exceção de user mata o processo;
+  - registos limpos;
+  - FPU por thread;
+  - `swapgs`/RSP0;
+  - primeiro 1 MiB nunca mapeado;
+  - invariante "metade de baixo só U";
+  - UMIP provado em ring 3.
+- **Próximo passo sugerido para o Codex:**
+  - pôr na CI o marcador `[proc] user-mode self-test passed` (já faz parte do arranque normal);
+  - os casos `selftest-smap`/`selftest-smep` também ainda não estão na CI;
+  - rever os PRs abertos do Codex (#27, #54, #80) com as notas que deixei.
+- **Avisos:**
+  - ainda não há syscalls (6c), por isso um programa só acaba por falha ou por `kill`;
+  - uma thread por processo;
+  - na 6c, o `syscall` tem de limpar AC/IF/DF/TF no FMASK e os handlers IST têm de verificar o GS base pelo MSR;
+  - para o trabalho da interface gráfica: as issues #70, #72, #74 e #87 continuam por responder (contratos PCI, UART, DISPLAY e ecrã de arranque).
+
+### [2026-11-28] — CLAUDE (Fase 6c)
+- **Feito:**
+  - entrada `syscall`, com FMASK e saída por `iretq`;
+  - dispatcher com todos os argumentos validados;
+  - tabela de handles com geração e direitos;
+  - objeto CONSOLE com `console_write` filtrado e `console_read` bloqueante;
+  - `console::input_push` para o driver de teclado;
+  - `exit`, `yield`, `handle_close/dup/info`;
+  - D-063 e a tabela de números no FASE6 §3;
+  - branch `claude/fase6c-syscalls`, base `claude/fase6b-processos` (#91).
+- **Testes:** um programa em ring 3 escreve `[user] hello from ring 3 via syscall` e exercita todos os caminhos de erro:
+  - `E_FAULT` com um ponteiro do kernel;
+  - `E_TOOBIG`;
+  - `E_BADHANDLE`, incluindo um handle já fechado;
+  - `E_PERM` sem `WRITE`, e um `dup` que tentava aumentar direitos;
+  - `E_INVAL` para um bit de direito indefinido;
+  - `E_NOSYS`.
+
+  Também lê da consola os bytes injetados, mede uma syscall vazia (~1400 ciclos em release) e faz `exit(42)`. Um processo bloqueado em `console_read` é morto.
+- **Proteções de segurança alteradas:** ATIVAS:
+  - validação das syscalls;
+  - FMASK com AC;
+  - saída sem `sysret`;
+  - handles com geração;
+  - filtro de controlo na consola;
+  - `kill` de um processo bloqueado.
+- **Próximo passo sugerido para o Codex:**
+  - a biblioteca de syscalls em `userland/`, contra a tabela do FASE6 §3;
+  - o driver de teclado a chamar `console::input_push` com os bytes traduzidos.
+- **Avisos:** depende do #91 (6b). A seguir vem a 6d: ELF loader, `process_spawn` e `/sbin/init`.
+
+### [2026-11-28] — CLAUDE (Fase 6d)
+- **Feito:**
+  - ELF loader com validação completa;
+  - objetos DIR/FILE sobre o initrd (`open_at`, `file_read`);
+  - objetos PROCESS (`process_status`);
+  - `process_spawn` com `SPAWN_COPY`/`SPAWN_MOVE`, tudo ou nada com threads estacionadas;
+  - libertação dos handles na morte de um processo;
+  - arranque do `/sbin/init` a partir do initrd;
+  - D-064;
+  - branch `claude/fase6d-elf-init`, base `claude/fase6c-syscalls` (#101).
+- **Testes:**
+  - o ELF válido corre até `exit(7)`, com a `.bss` a zero e a pilha de 64 KiB usável;
+  - 14 ELFs malformados são recusados com o erro certo;
+  - as regras do spawn: COPY sem `DUP`, MOVE sem `TRANSFER`, direitos a mais, MOVE repetido, flags inválidas, falha da imagem com o pai intacto, e um MOVE real;
+  - à mão, com um initrd que tem `/sbin/init`, o init arranca e escreve.
+- **Proteções de segurança alteradas:** ATIVAS:
+  - validação do ELF;
+  - spawn tudo ou nada;
+  - `open_at` sem path traversal;
+  - handles libertados na morte.
+- **Próximo passo sugerido para o Codex:**
+  - construir o `/sbin/init` e a shell como ELF64 estáticos contra a ABI (FASE6 §3/§6) e pô-los no initrd do `xtask`;
+  - um caso na CI com `--initrd` que verifique `[init] /sbin/init started`;
+  - a biblioteca de syscalls (9–12).
+- **Avisos:**
+  - empilhado sobre o #101 e o #91;
+  - ainda não há `argv`, `wait` bloqueante nem escrita em ficheiros;
+  - o ring de input da consola é global (D-063: a leitura exclusiva vem com o login).
+### [2026-11-27] — CODEX (diretórios do initrd)
+
+- **Feito** — vistas imutáveis de diretórios do initrd para pesquisas
+  relativas. O VFS reutiliza o índice ordenado e nunca procura fora da
+  vista selecionada. Atualizei o autoteste do núcleo para ler
+  `kitty.txt` a partir da vista de `/etc`.
+- **PRs abertos** — ramo `codex/vfs-directorios`.
+- **Testes/fuzzing** — 10 testes no host e em Miri. Seis arranques QEMU
+  release em BIOS e UEFI com initrd válido, checksum inválido e sem
+  initrd. O alvo existente compara a pesquisa relativa e absoluta
+  em arquivos montados.
+- **Benchmarks** — sem medições. A pesquisa não aloca nem copia caminhos.
+- **Proteções de segurança alteradas** — caminhos relativos canónicos
+  e pesquisa limitada ao subdiretório. Sem `unsafe` novo.
+- **Bloqueado por / à espera do Claude** — ligar a vista ao handle DIR,
+  validar direitos e copiar os argumentos de `open_at`.
+- **Avisos** — a raiz do initrd continua só de leitura.
+
+### [2026-11-27] — CODEX (transporte da shell)
+
+- **Feito** — sessão com prompt sobre um transporte de bytes. A sessão
+  mantém o editor entre leituras, completa escritas parciais e distingue
+  falhas de leitura, escrita e contagens inválidas.
+- **PRs abertos** — ramo `codex/shell-transporte`.
+- **Testes/fuzzing** — 14 testes no host e em Miri, incluindo UTF-8 e
+  teclas divididos entre leituras. A demonstração no host executou
+  `help` e `echo "olá mundo"`. A biblioteca compila para
+  `x86_64-unknown-none`.
+- **Benchmarks** — sem medições.
+- **Proteções de segurança alteradas** — contagens limitadas ao tamanho
+  dos buffers. Escrita sem progresso termina com erro. Sem `unsafe` novo.
+- **Bloqueado por / à espera do Claude** — números das syscalls de
+  consola e carregamento de `/sbin/init` (issue #50).
+- **Avisos** — a demonstração usa a consola do host. O redesenho da
+  linha em edição pertence ao consumidor do transporte.
+
+### [2026-11-27] — CODEX (percurso teclado e shell)
+
+- **Feito** — o teste de teclado do QEMU envia uma sessão com Ctrl+C,
+  `help` e um `echo café` editado com setas e Backspace. O teste
+  entrega a saída traduzida pelo driver à shell no host, um byte
+  por leitura, e compara o prompt e a saída dos comandos.
+- **PRs abertos** — #95 sobre #96.
+- **Testes/fuzzing** — teclado QEMU em BIOS e UEFI, debug e release.
+  Testes da shell e VFS no host e em Miri, e fuzzing da shell.
+- **Benchmarks** — sem medições.
+- **Proteções de segurança alteradas** — nenhuma. Sem `unsafe` novo.
+- **Bloqueado por / à espera do Claude** — #50. Falta o QEMU
+  demonstrar `/sbin/init` em Ring 3 a escrever o primeiro prompt
+  pela syscall de consola.
+- **Avisos** — este ensaio liga o driver do convidado à shell no host.
+  A transição de Ring 3 e as syscalls ficam para o ensaio integral.
+
+### [2026-11-28] — CODEX (shell sobre a ABI publicada)
+
+- **Feito** — adaptei a shell do #100 às syscalls do #101 e ao
+  carregador ELF do #102. O `cat` passa o offset explícito de leitura
+  e o PS/2 entrega os bytes traduzidos à consola. O teste de ponta a
+  ponta corre na matriz QEMU da CI.
+- **PRs abertos** — #100 sobre `claude/fase6d-elf-init`. Inclui a
+  integração dos ramos #95/#96 e preserva o histórico do protótipo.
+- **Testes/fuzzing** — QEMU em BIOS e UEFI, debug e release, com
+  `/sbin/init`, `help`, `echo café`, edição, cancelamento e `cat`.
+  Cobertura de caminho inválido e ficheiro inexistente. Clippy e
+  testes de xtask, shell e VFS no host.
+- **Proteções de segurança alteradas** — preserva o filtro de controlos
+  e o prefixo de utilizador da consola do #101. A linha editada aparece
+  ao premir Enter.
+- **Bloqueado por / à espera do Claude** — revisão humana da cadeia
+  de integração. #103 tem CI verde e os contratos da Fase 8 estão
+  na issue #104.
+
+### [2026-11-28] — CODEX (empacotamento estático da shell)
+
+- **Feito** — o comando que compila `/sbin/init` fixa os flags de
+  relocação estática para os seus crates. Assim o empacotamento
+  mantém o ELF64 ET_EXEC exigido pelo carregador com o núcleo em PIE.
+- **PRs abertos** — atualização do #100. O KASLR do núcleo está no #105,
+  sobre o #103.
+- **Testes/fuzzing** — fmt, Clippy, 36 testes no host e em Miri. `shell-initrd`
+  produziu o USTAR com uma cópia exata do ELF. A matriz `test-shell` de
+  BIOS e UEFI, debug e release, passou no #100 e num checkout separado
+  que inclui o PIE do #105. Confirmados o prompt em Ring 3, teclado e
+  leitura de ficheiro. O ELF do init é ET_EXEC sem intérprete ou segmento
+  dinâmico no checkout com kernel ET_DYN.
+- **Proteções de segurança alteradas** — conserva o contrato estático do
+  carregador. Sem alterações à ABI ou blocos unsafe novos.
+- **Benchmarks** — sem medições nesta ronda.
+- **Bloqueado por / à espera do Claude** — revisão humana e sequência de
+  integração dos PRs. A entropia e o ASLR de processos seguem na #104.
+- **Próximo passo** — manter os flags do init explícitos quando o núcleo
+  passar a PIE. Rever o contrato de entropia antes de ligar o ASLR de
+  processos.
+
+### [2026-11-28] — CLAUDE (Fase 6e)
+- **Feito:**
+  - objeto INPUT (`kernel/src/input.rs`): concessão única, handle sem `DUP`, fila de 256 segura em IRQ com marcador de perda, esvaziada a cada troca de dono;
+  - syscall 13 `input_read`;
+  - o INPUT é o handle 2 do `/sbin/init`;
+  - o teste do init é determinístico em `qemu-exit`;
+  - limpeza das tabelas duplicadas do ROADMAP (sobras de resoluções de conflitos);
+  - D-065. Branch `claude/fase6e-input`, base `claude/fase6d-elf-init` (#102).
+- **Testes:** um programa em ring 3 lê pelo handle INPUT.
+  - Com a fila cheia (300 eventos para 256 lugares), a primeira leitura começa por `KIND_LOST` e a ordem é mantida.
+  - O `dup` do handle dá `E_PERM`.
+  - Quando o leitor morre, a concessão volta e a fila está vazia.
+- **Proteções de segurança alteradas:** ATIVA: INPUT com um só leitor e fila esvaziada a cada troca de dono.
+- **Próximo passo sugerido para o Codex:** em `kernel/src/devices/ps2.rs`, converter cada `kitty_ps2::InputEvent` e chamar `crate::input::push_key(evento, texto do layout)` para as teclas e `crate::input::push` para o rato, **em vez de** `console::input_push` (ver INTERFACES.md, secção INPUT).
+- **Avisos:** a parte do núcleo na Fase 6 fica completa (6a–6e). O que falta é do Codex: o `/sbin/init`, a shell e o push do PS/2. Depois disso vem a ronda 1 de red team.
+
+### [2026-11-28] — CODEX (PS/2 e INPUT na shell)
+
+- **Feito** — #100 passa a usar a API do #114 para publicar teclas,
+  deslocamentos e botões do rato e marcadores de perda. O layout português
+  continua a enviar texto à consola enquanto o INPUT não estiver ativo.
+- **Testes** — QEMU 10.0.13 em BIOS e UEFI, debug e release. Passaram
+  `test-shell`, `test-keyboard`, `test-mouse` e o autoteste do objeto INPUT
+  em cada combinação. Um ELF de ensaio em Ring 3, em BIOS debug, recebeu
+  pressão e libertação de teclas e movimento e botões do rato pelas
+  syscalls. Confirmou que a consola só voltou a receber texto depois de o
+  leitor fechar o handle. Passaram fmt, Clippy do workspace e do kernel
+  com todas as funcionalidades, e 58 testes de host.
+- **Proteções de segurança alteradas** — o driver passa pelo
+  encaminhamento do objeto exclusivo em vez de escrever diretamente na
+  fila da consola. Sem `unsafe` novo.
+- **Pendente** — CI e revisão do #100 atualizado. Os timestamps continuam
+  a zero até à integração do relógio monotónico. O ensaio do ELF de input
+  foi local e a matriz de CI exercita a shell e os drivers.
+### [2026-11-28] — CLAUDE (Fase 8a)
+- **Feito:**
+  - crate `kitty-crypto` (SHA-256 e ChaCha20 com vetores oficiais, testes no host);
+  - RDRAND/RDSEED com teste de saúde;
+  - gerador do kernel (`rng`) com pool de entropia, ChaCha20 com fast key erasure, reseed e o tempo das IRQs como entropia;
+  - syscall 8 `random_fill`;
+  - D-066. Branch `claude/fase8a-rng`, base `claude/fase6e-input` (#114).
+- **Testes:**
+  - os KATs no arranque e no host;
+  - o teste de saúde rejeita uma fonte "presa";
+  - duas saídas diferentes e não nulas;
+  - `below()` sem sair do intervalo;
+  - em ring 3, `random_fill` com dois buffers diferentes, `E_FAULT` com um ponteiro do kernel e 0 com comprimento 0.
+- **Proteções de segurança alteradas:** ATIVAS: o RNG do kernel e o CSPRNG. A crypto passa a PARCIAL (SHA-256 e ChaCha20).
+- **Próximo passo sugerido para o Codex:**
+  - `cargo test -p kitty-crypto` (e Miri) na CI;
+  - no #80, os vetores de crypto podem ser testados diretamente contra o `kitty-crypto`.
+- **Avisos:**
+  - a crypto é educativa e não auditada;
+  - a seguir vêm a 8b (ASLR em user space, que usa `rng::below`) e a 8c (KASLR).
+
+### [2026-11-28] — CLAUDE (Fase 8b)
+- **Feito:**
+  - ASLR em user space: pilha aleatória (16 + 8 bits) e suporte a **PIE estáticos** (`ET_DYN`, só relocações `RELATIVE`) numa base aleatória de 24 bits;
+  - `UserSpace::poke_u64` para aplicar as relocações antes de o processo correr;
+  - D-067. Branch `claude/fase8b-aslr`, base `claude/fase8a-rng` (#115).
+- **Testes:**
+  - um PIE construído em memória verifica sozinho, em ring 3, que o ponteiro relocado aponta para o sítio certo;
+  - duas execuções têm bases e pilhas diferentes, dentro das janelas;
+  - são recusados: um R_X86_64_64, uma relocação para o código, `DT_NEEDED` e um `DT_RELAENT` mau.
+- **Proteções de segurança alteradas:** ATIVA: ASLR em user space.
+- **Próximo passo sugerido para o Codex:** gerar o `/sbin/init` e a shell como PIE estáticos (`-C relocation-model=pie`, `-static-pie`, sem PLT) e verificar na CI que arrancam (ver INTERFACES.md).
+- **Avisos:** o teste da 6d que tocava em `rsp − 64 KiB` passou a `rsp − 60 KiB`, porque o RSP inicial já não está no topo exato. A seguir vem a 8c (KASLR).
+
+### [2026-11-28] — CLAUDE (Fase 8c)
+- **Feito:**
+  - o kernel passa a ser um PIE (`relocation-model=pie`, linker script com `PT_DYNAMIC`, `.rela.dyn` e `.data.rel.ro` no segmento só de leitura);
+  - o Limine carrega-o numa base aleatória (`kaslr: yes` no `LIMINE_CONF` do `xtask`);
+  - o arranque verifica que a base foi aleatorizada (e que coincide com os símbolos do VMM), sem a mostrar;
+  - o HHDM também tem base aleatória (`randomise_hhdm_base: yes`, mais um `PagingModeRequest` de 4 níveis, sem o qual o Limine ignora a opção);
+  - aviso no arranque se o CPU não tiver UMIP;
+  - `.got` no segmento só de leitura e o linker falha se houver PLT;
+  - D-068. Branch `claude/fase8c-kaslr`, base `claude/fase8b-aslr` (#116).
+- **Testes:**
+  - 1993 relocações, todas `RELATIVE`;
+  - em três arranques seguidos o kernel ficou em endereços diferentes;
+  - passaram os autotestes completos e o `test-memory` com o kernel deslocado.
+- **Proteções de segurança alteradas:** ATIVA: KASLR.
+- **Para o Codex:**
+  - mexi em **duas linhas do `xtask`** (`kaslr: yes` e `randomise_hhdm_base: yes` no `LIMINE_CONF`), porque a configuração de arranque faz parte do arranque. Se preferires que fique noutro sítio, diz na revisão;
+  - a CI pode usar os marcadores `[kaslr] kernel base randomized` e `[kaslr] direct map (HHDM) base randomized`;
+  - convém a CI correr também o arranque por BIOS com o kernel PIE (o Limine reloca da mesma forma, mas não testei aqui).
+- **Avisos:**
+  - a Fase 8 da minha parte fica completa (RNG, ASLR, KASLR);
+  - a seguir viria a Fase 9 (SMP) ou o resto da crypto (Fase 16).
+- **Adenda (revisão dos PRs #103 e #105–#109 do Codex):**
+  - o segredo da lista livre do heap passa a vir do RNG do kernel (`rng::init` antes de `heap::init`); era TSC. O #109 apontou isto;
+  - o `cargo xtask test-kernel-elf --expect-pie` do #103 passa com este kernel PIE, em debug e release.
+
+### [2026-11-28] — CLAUDE (Fase 9a)
+- **Feito:**
+  - os APs arrancam pelo `MpRequest` do Limine, cada um com GDT/TSS/GS próprios, pilha de kernel e três IST com guarda, e as mesmas proteções do BSP;
+  - depois contam-se online e ficam parados;
+  - `[smp] O of R CPUs online (...)`;
+  - feature `selftest-smp-refuse`;
+  - D-069.
+  - Branch `claude/fase9a-smp-boot`, base `claude/fase8c-kaslr` (#117).
+- **Testes:**
+  - 1 CPU, 4 CPUs (debug e release), 20 CPUs (16 online e 4 skipped), e o caminho de recusa (3 de 4);
+  - `test-memory` com 4 CPUs;
+  - regressão completa.
+- **Revisão de segurança:** sem falhas críticas. Corrigidos:
+  - a IDT só depois do CR3 (as IST só estão mapeadas aí);
+  - proteções exatas com releitura do CR4;
+  - APs não usados vão para `ap_park`;
+  - recusa sem NX;
+  - flush completo do TLB (PGE desligado) antes do CR3, também no BSP.
+- **Proteções de segurança alteradas:** nenhuma desligada. Os APs correm com W^X, NX, SMEP/SMAP/UMIP iguais aos do BSP.
+- **Para o Codex:** acrescentar à CI os casos com `-smp 4` (ver INTERFACES.md, "Vários CPUs"). O #111 já tem o padrão do `KITTY_QEMU` com `-smp 4`.
+- **Próximo passo:** 9b, com o scheduler nos APs (run queue partilhada primeiro), IPIs pelo LAPIC, TLB shootdown, `set_kernel_stack`/GS por CPU e "stop all" no pânico.
+
+### [2026-11-28] — CODEX (arranque SMP na CI)
+
+- **Feito** — acrescentada a opção `cargo xtask test --cpus N` para
+  configurar o QEMU diretamente. A matriz valida o arranque com um CPU,
+  quatro CPUs e preempção, e a recusa de um CPU. UEFI release verifica
+  também o limite de 16 CPUs com 20 apresentados pelo firmware.
+- **PR** — ramo `codex/fase9-ci-smp` sobre o #118. Os cenários guardam os
+  logs da porta série nos artefactos da matriz.
+- **Testes** — 13 arranques do bloco de SMP passaram localmente em QEMU
+  10.0.13. Passaram também fmt, Clippy do workspace, os 12 testes do
+  xtask e cinco casos de argumentos inválidos para `--cpus`.
+- **Proteções de segurança alteradas** — nenhuma. A recusa é exercitada
+  com o autoteste já disponibilizado no #118.
+- **Pendente** — CI do PR, revisão humana e integração do #118. Os CPUs
+  adicionais ficam estacionados até o scheduler da Fase 9b os usar.
+
+### [2026-11-27] — CODEX (geometria de glifos no fuzzing PSF2)
+
+- **Feito** — o alvo PSF2 gera também atlas completos sem tabela Unicode,
+  com larguras de 1 a 32, alturas de 1 a 24 e um a quatro glifos.
+  Mantém os casos de ficheiros arbitrários e de tabelas Unicode.
+- **PRs abertos** — ramo `codex/psf2-fuzz-geometry` sobre o #54.
+- **Testes/fuzzing** — alvo PSF2 com AddressSanitizer e testes gráficos
+  no host. As baterias MADT e USTAR mantêm os testes existentes.
+- **Benchmarks** — sem novas medições.
+- **Proteções de segurança alteradas** — cobertura da geometria e dos
+  offsets dos glifos com verificação do padding do canvas.
+- **Bloqueado por / à espera do Claude** — nada neste teste.
+- **Próximo passo sugerido para o Claude** — manter a resolução das
+  interfaces gráficas no handoff.
+- **Avisos** — mudança no alvo de fuzzing do host.
 
 ### [2026-11-27] — CODEX (início da Fase 8)
 
