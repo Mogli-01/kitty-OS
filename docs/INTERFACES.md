@@ -689,6 +689,10 @@ pub fn kitty_crypto::{wipe, ct_eq};   // apagar segredos; comparar em tempo cons
 Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscalls em `userland/`, shell).
 - **Entrada:** `syscall`. O número vai em `rax`, os argumentos em `rdi, rsi, rdx, r10, r8, r9` e o resultado em `rax` (`< 0` = erro, D-049). O `rcx`/`r11` são destruídos; todos os outros registos são preservados.
 - **Números e erros:** ver a tabela em `docs/FASE6.md` §3. A ABI é estável.
+- **Rust em user space:** `kitty-syscall` fornece as chamadas 0–13,
+  handles, direitos e os registos de grant e de INPUT. As contagens
+  são verificadas antes de indexar buffers. Os códigos negativos
+  chegam ao chamador sem perder os valores desconhecidos.
 - O processo começa com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`).
 - Um handle é um `u32` (índice + geração). Depois de `handle_close`, o número **nunca mais** é válido.
 - **`console_write`:** até 4096 B. Os caracteres de controlo (exceto `\n` e `\t`) e os invisíveis aparecem como `?`; o texto de user tem `[u] ` na série. **`console_read`:** devolve no máximo 512 B por chamada.

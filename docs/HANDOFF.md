@@ -2355,3 +2355,13 @@ Formato:
 - **Proteções** — a COM1 mantém-se reservada. O handler tem trabalho
   limitado por IRQ e usa a fila previamente reservada. Sem `unsafe` novo.
 - **Pendente** — validação em hardware físico.
+
+### [2026-11-28] — CODEX (biblioteca de syscalls)
+
+- **Feito** — `kitty-syscall` expõe as chamadas 0 a 13 da ABI e os
+  respetivos tipos. A shell usa a biblioteca para consola e ficheiros.
+- **Testes** — Clippy no host e para `x86_64-unknown-none`, compilação
+  do workspace de fuzzing e 30 testes de shell/xtask. O teste da shell
+  em Ring 3 passou em QEMU, BIOS e UEFI, debug e release.
+- **Proteções** — o bloco assembly da shell passou para a biblioteca.
+  A API verifica as contagens devolvidas antes de indexar buffers.

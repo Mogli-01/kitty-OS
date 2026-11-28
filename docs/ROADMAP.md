@@ -102,7 +102,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | CAPS: `process_spawn(imagem, grants)` com `SPAWN_COPY`/`SPAWN_MOVE`, tudo ou nada (#79, D-064) | CLAUDE | FEITO |
 | PREP-15: campos `uid`/`gid` no processo e pontos de auditoria nas syscalls sensíveis (sem efeito até à Fase 15) | CLAUDE | `uid` e `gid` a zero desde a Fase 6b (#91). Ligação dos pontos ao registo de auditoria pendente com a Fase 15 |
 | SEGURANÇA: SMEP, SMAP, UMIP ativos | CLAUDE | FEITO |
-| Biblioteca de syscalls para userland | CODEX | TODO |
+| Biblioteca de syscalls para userland | CODEX | `kitty-syscall` expõe a ABI 0–13 e a shell usa-a em Ring 3. Testado em BIOS e UEFI, debug e release |
 | Benchmark de ciclos por syscall | CODEX | TODO |
 | Fuzzing das syscalls | CODEX | TODO |
 | Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | TODO |

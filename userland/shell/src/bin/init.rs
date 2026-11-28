@@ -6,19 +6,14 @@ fn main() {}
 
 #[cfg(target_os = "none")]
 mod guest {
-    use core::arch::{asm, global_asm};
+    use core::arch::global_asm;
     use core::panic::PanicInfo;
     use kitty_shell::{Console, run_console};
 
-    const EXIT: u64 = 0;
-    const CONSOLE_READ: u64 = 6;
-    const CONSOLE_WRITE: u64 = 5;
-    const OPEN_AT: u64 = 9;
-    const FILE_READ: u64 = 10;
-    const HANDLE_CLOSE: u64 = 2;
-    const CONSOLE: u64 = 0;
-    const DIR: u64 = 1;
-    const READ: u64 = 1;
+    use kitty_syscall::{self as abi, Error, Handle, Rights};
+
+    const CONSOLE: Handle = Handle::from_raw(0);
+    const DIR: Handle = Handle::from_raw(1);
 
     global_asm!(
         ".global _start",
@@ -29,66 +24,24 @@ mod guest {
     );
 
     extern "C" fn start() -> ! {
-        exit(if run_console(&mut GuestConsole).is_ok() {
+        abi::exit(if run_console(&mut GuestConsole).is_ok() {
             0
         } else {
             1
         })
     }
 
-    fn syscall(number: u64, a: u64, b: u64, c: u64, d: u64) -> Result<u64, i64> {
-        let result: i64;
-        // SAFETY: the documented kitty-OS ABI clobbers RCX and R11 and
-        // returns RAX. Callers keep their slices alive for the entire
-        // synchronous syscall. The kernel validates every range.
-        unsafe {
-            asm!(
-                "syscall",
-                inlateout("rax") number => result,
-                in("rdi") a,
-                in("rsi") b,
-                in("rdx") c,
-                in("r10") d,
-                lateout("rcx") _,
-                lateout("r11") _,
-                options(nostack),
-            );
-        }
-        u64::try_from(result).map_err(|_| result)
-    }
-
-    fn exit(status: u64) -> ! {
-        let _ = syscall(EXIT, status, 0, 0, 0);
-        loop {
-            core::hint::spin_loop();
-        }
-    }
-
     struct GuestConsole;
 
     impl Console for GuestConsole {
-        type Error = i64;
+        type Error = Error;
 
         fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Self::Error> {
-            syscall(
-                CONSOLE_READ,
-                CONSOLE,
-                buffer.as_mut_ptr() as u64,
-                buffer.len() as u64,
-                0,
-            )
-            .map(|count| count as usize)
+            abi::console_read(CONSOLE, buffer)
         }
 
         fn write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
-            syscall(
-                CONSOLE_WRITE,
-                CONSOLE,
-                bytes.as_ptr() as u64,
-                bytes.len() as u64,
-                0,
-            )
-            .map(|count| count as usize)
+            abi::console_write(CONSOLE, bytes)
         }
 
         fn echo_input(&self) -> bool {
@@ -101,50 +54,42 @@ mod guest {
     }
 
     impl GuestConsole {
-        fn cat_file(&mut self, path: &str) -> Result<(), i64> {
-            let handle = match syscall(OPEN_AT, DIR, path.as_ptr() as u64, path.len() as u64, READ)
-            {
+        fn cat_file(&mut self, path: &str) -> Result<(), Error> {
+            let handle = match abi::open_at(DIR, path, Rights::READ) {
                 Ok(handle) => handle,
-                Err(-8) => return self.write_full(b"file not found\n"),
-                Err(-4) => return self.write_full(b"permission denied\n"),
-                Err(-1) => return self.write_full(b"invalid relative path\n"),
+                Err(Error::NOT_FOUND) => return self.write_full(b"file not found\n"),
+                Err(Error::PERMISSION_DENIED) => return self.write_full(b"permission denied\n"),
+                Err(Error::INVALID) => return self.write_full(b"invalid relative path\n"),
                 Err(_) => return self.write_full(b"could not open file\n"),
             };
             let result = self.stream_file(handle);
-            let closed = syscall(HANDLE_CLOSE, handle, 0, 0, 0);
-            result.and(closed.map(|_| ()))
+            result.and(abi::handle_close(handle))
         }
 
-        fn stream_file(&mut self, handle: u64) -> Result<(), i64> {
+        fn stream_file(&mut self, handle: Handle) -> Result<(), Error> {
             let mut buffer = [0u8; 512];
             let mut offset = 0u64;
             loop {
-                let count = match syscall(
-                    FILE_READ,
-                    handle,
-                    buffer.as_mut_ptr() as u64,
-                    buffer.len() as u64,
-                    offset,
-                ) {
+                let count = match abi::file_read(handle, &mut buffer, offset) {
                     Ok(count) => count,
                     Err(_) => return self.write_full(b"could not read file\n"),
                 };
                 if count == 0 {
                     return Ok(());
                 }
-                let bytes = buffer.get(..count as usize).ok_or(-1)?;
+                let bytes = &buffer[..count];
                 self.write_full(bytes)?;
-                offset = offset.checked_add(count).ok_or(-1)?;
+                offset = offset.checked_add(count as u64).ok_or(Error::INVALID)?;
             }
         }
 
-        fn write_full(&mut self, mut bytes: &[u8]) -> Result<(), i64> {
+        fn write_full(&mut self, mut bytes: &[u8]) -> Result<(), Error> {
             while !bytes.is_empty() {
                 let count = self.write(bytes)?;
                 if count == 0 {
-                    return Err(-1);
+                    return Err(Error::INVALID);
                 }
-                bytes = bytes.get(count..).ok_or(-1)?;
+                bytes = &bytes[count..];
             }
             Ok(())
         }
@@ -152,6 +97,6 @@ mod guest {
 
     #[panic_handler]
     fn panic(_: &PanicInfo<'_>) -> ! {
-        exit(1)
+        abi::exit(1)
     }
 }

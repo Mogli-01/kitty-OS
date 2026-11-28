@@ -45,6 +45,7 @@ jobs:
       - run: cargo test --locked -p kitty-pantufa
       - run: cargo clippy --workspace --locked -- -D warnings
       - run: cargo clippy -p kitty-kernel --locked --all-features -- -D warnings
+      - run: cargo clippy -p kitty-syscall -p kitty-shell --features kitty-shell/init-image --target x86_64-unknown-none --locked -- -D warnings
       - run: cargo clippy --workspace --locked --release -- -D warnings
       - name: Build release without test features
         run: cargo build --workspace --locked --release
