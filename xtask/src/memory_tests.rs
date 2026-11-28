@@ -50,6 +50,7 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
         let fault_opts = Opts {
             splash: false,
             bios: opts.bios,
+            cpus: opts.cpus,
             release: opts.release,
             initrd: opts.initrd.clone(),
             features: vec![feature.into()],

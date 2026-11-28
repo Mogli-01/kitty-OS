@@ -1,86 +1,59 @@
-//! Optional boot animation before the console takes the framebuffer.
+//! Optional six-second boot animation driven by the scheduler clock.
 
-use kitty_hal::PortBlock;
-use kitty_pit::{Period, Pit};
-
-use crate::arch::legacy::{self, LegacyDevice};
-use crate::boot_info::FrameBuffer;
+use crate::console::{self, FramebufferLease};
+use crate::time;
 
 const WIDTH: usize = 640;
 const HEIGHT: usize = 400;
 const PALETTE_BYTES: usize = 128 * 3;
 const ART: &[u8] = include_bytes!("../../../assets/boot/kitty-welcome.rle");
-const PERIOD: Period = match Period::from_hz(50) {
-    Some(period) => period,
-    None => panic!("unsupported splash clock rate"),
-};
 const FRAMES: usize = 30;
-const TICKS_PER_FRAME: usize = 10;
-const MAX_POLLS: usize = 1_000_000;
+const FRAME_MS: u64 = 200;
 
-/// Called at boot with interrupts disabled, before the PIC and scheduler
-/// take ownership of channel 0. Its temporary port grant ends before boot
-/// proceeds. A missing timer or an unsuitable display skips the animation.
-pub(crate) fn show(fb: &mut FrameBuffer) -> bool {
-    if fb.width() < WIDTH || fb.height() < HEIGHT {
-        return false;
+pub(super) fn show() {
+    if time::tick_rate().is_none() {
+        return;
     }
-    let Some(ports) = legacy::claim(LegacyDevice::Pit) else {
-        return false;
+    let Some(mut fb) = console::lend_framebuffer() else {
+        return;
     };
-    let mut pit = Pit::new(ports);
-    let played = play(fb, &mut pit);
-    let stopped = pit.stop().is_ok();
-    played && stopped
+    if fb.width() < WIDTH || fb.height() < HEIGHT {
+        return;
+    }
+    let elapsed = play(&mut fb);
+    drop(fb);
+    if let Some(elapsed) = elapsed {
+        crate::kprintln!("[splash] animation complete ({elapsed} ms)");
+    }
 }
 
-fn play(fb: &mut FrameBuffer, pit: &mut Pit<impl PortBlock>) -> bool {
+fn play(fb: &mut FramebufferLease) -> Option<u64> {
     let x = (fb.width() - WIDTH) / 2;
     let y = (fb.height() - HEIGHT) / 2;
     fb.fill_rect(0, 0, fb.width(), fb.height(), fb.color(22, 27, 39));
-    if !paint_art(fb, x, y) || pit.start_periodic(PERIOD).is_err() {
-        return false;
-    }
-    let Ok(mut previous) = pit.latch_count() else {
-        return false;
-    };
-    if !wait_for_reload(pit, &mut previous) {
-        return false;
+    if !paint_art(fb, x, y) {
+        return None;
     }
 
     let track = fb.color(48, 57, 74);
     let accent = fb.color(243, 180, 119);
     fb.fill_rect(x + 278, y + 328, 84, 4, track);
+    let start = time::monotonic_ms()?;
     for frame in 0..FRAMES {
         let blink = matches!(frame, 8 | 22);
         if blink || matches!(frame, 9 | 23) {
             paint_eyes(fb, x, y, blink);
         }
         fb.fill_rect(x + 278, y + 328, 84 * (frame + 1) / FRAMES, 4, accent);
-        for _ in 0..TICKS_PER_FRAME {
-            if !wait_for_reload(pit, &mut previous) {
-                return false;
-            }
+        let deadline = start.saturating_add(FRAME_MS * (frame + 1) as u64);
+        if !time::sleep_ms(deadline.saturating_sub(time::monotonic_ms()?)) {
+            return None;
         }
     }
-    true
+    Some(time::monotonic_ms()?.saturating_sub(start))
 }
 
-fn wait_for_reload(pit: &mut Pit<impl PortBlock>, previous: &mut u16) -> bool {
-    for _ in 0..MAX_POLLS {
-        let Ok(current) = pit.latch_count() else {
-            return false;
-        };
-        let reloaded = current > *previous && u32::from(current) <= PERIOD.divisor();
-        *previous = current;
-        if reloaded {
-            return true;
-        }
-    }
-    false
-}
-
-fn paint_art(fb: &mut FrameBuffer, left: usize, top: usize) -> bool {
+fn paint_art(fb: &mut FramebufferLease, left: usize, top: usize) -> bool {
     let Some((palette, runs)) = ART.split_at_checked(PALETTE_BYTES) else {
         return false;
     };
@@ -109,7 +82,7 @@ fn paint_art(fb: &mut FrameBuffer, left: usize, top: usize) -> bool {
     remainder.is_empty() && y == HEIGHT
 }
 
-fn paint_eyes(fb: &mut FrameBuffer, x: usize, y: usize, blink: bool) {
+fn paint_eyes(fb: &mut FramebufferLease, x: usize, y: usize, blink: bool) {
     let ink = fb.color(22, 27, 39);
     let fur = fb.color(243, 180, 119);
     if blink {

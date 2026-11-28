@@ -32,6 +32,12 @@ selftest-heap-overflow = []
 # Fires a real hardware interrupt (PIT IRQ0 through the 8259 PIC) and
 # checks it reaches its handler. Does not panic: expect exit code 33.
 selftest-irq-pit = []
+# QEMU-only PCI topology checks (host bridge present, 255:31.7 empty).
+# Real machines guarantee neither, so normal boots only detect (#92).
+selftest-pci-topology = []
+# Phase 9a: the first AP is given a wrong expected APIC ID and must refuse
+# to go online (run with several CPUs; expect "1 refused").
+selftest-smp-refuse = []
 # Opt in to the boot-CPU xAPIC controller while validating the handover.
 xapic = ["dep:kitty-acpi", "dep:kitty-apic"]
 selftest-xapic = ["xapic", "selftest-irq-pit"]
@@ -52,6 +58,9 @@ selftest-pit-driver = []
 selftest-smap = []
 # The kernel executes a user page: with SMEP, expect a #PF report.
 selftest-smep = []
+# Lends the framebuffer and gives it back (clears the screen): expect
+# "[boot] framebuffer lease self-test passed".
+selftest-fb-lease = []
 # Prints decoded events to the serial console for the automated QEMU test.
 selftest-ps2-input = []
 selftest-ps2-keyboard = ["selftest-ps2-input"]
@@ -61,6 +70,7 @@ selftest-initrd = []
 [dependencies]
 limine = "0.6.5"
 kitty-hal = { path = "../hal" }
+kitty-crypto = { path = "../crypto" }
 kitty-acpi = { path = "../drivers/acpi", optional = true }
 kitty-apic = { path = "../drivers/apic", optional = true }
 
