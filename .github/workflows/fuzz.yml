@@ -27,6 +27,17 @@ jobs:
       - run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
       - run: cargo install cargo-fuzz --version 0.13.2 --locked
       - run: cargo fetch --manifest-path fuzz/Cargo.toml --locked
+      - name: Test and fuzz the validators of syscall arguments
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          mkdir -p build
+          rustc --edition 2024 --test kernel/src/mm/user_range.rs -o build/user-range-tests
+          rustc --edition 2024 --test kernel/src/syscall/grant_record.rs -o build/grant-record-tests
+          build/user-range-tests
+          build/grant-record-tests
+          cargo fuzz run syscall_args -- -max_total_time=15 -timeout=5 -max_len=17
       - name: Fuzz the MADT parser under AddressSanitizer
         env:
           CARGO_NET_OFFLINE: 'true'

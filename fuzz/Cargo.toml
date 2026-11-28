@@ -53,3 +53,10 @@ path = "fuzz_targets/gpt.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "syscall_args"
+path = "fuzz_targets/syscall_args.rs"
+test = false
+doc = false
+bench = false

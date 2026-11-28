@@ -21,6 +21,8 @@ use crate::proc::handles::{HandleError, Object, Rights};
 use crate::proc::{self, Process};
 use crate::sched;
 
+mod grant_record;
+
 /// Error codes (D-049; `E_BADSIG` reserved for Phase 16, D-058).
 pub mod errno {
     /// Bad argument (size, flags, alignment).
@@ -336,15 +338,11 @@ fn process_spawn(process: &Process, image: u64, grants: u64, count: u64) -> Resu
     let mut list = alloc::vec::Vec::new();
     list.try_reserve(count).map_err(|_| E_NOMEM)?;
     for chunk in dst.as_chunks::<16>().0 {
-        let word =
-            |i: usize| u32::from_le_bytes([chunk[i], chunk[i + 1], chunk[i + 2], chunk[i + 3]]);
-        if word(12) != 0 {
-            return Err(E_INVAL);
-        }
+        let [handle, rights, flags] = grant_record::decode_grant(chunk).ok_or(E_INVAL)?;
         list.push(Grant {
-            handle: word(0),
-            rights: word(4),
-            flags: word(8),
+            handle,
+            rights,
+            flags,
         });
     }
     if file.len() > proc::MAX_EXEC_FILE {
