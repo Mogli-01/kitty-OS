@@ -1192,6 +1192,14 @@ o checksum do cabeçalho é inválido e a ausência de módulo. Os ensaios
 usam meios de arranque próprios em `build/initrd-tests/`. O comando
 normal `--initrd` valida o arquivo no host antes de preparar o meio.
 
+### D-150 — Fonte e recursos originais da identidade kitty (2026-11-27, CODEX)
+
+O tema começa com a fonte bitmap de 5 × 7 píxeis desenhada para o
+kitty-OS (D-112, #27). O projeto desenha os glifos adicionais, o logótipo,
+os ícones, o cursor, a mascote e os recursos dos jogos. A grelha ASCII
+do logótipo mantém o esboço legível e independente do formato de píxel
+do framebuffer. Ver [IDENTITY.md](IDENTITY.md).
+
 ### D-061 — Configuração PCI só de leitura; COM2 para drivers, COM1 do núcleo (2026-11-28, CLAUDE)
 - **PCI (#70):** o núcleo é o único dono do mecanismo #1 (0xCF8/0xCFC). Expõe `pci::read_config(endereço, dst: &mut [u8])`, com `dst.len()` de 64 ou 256 bytes, verificado em runtime. A seleção e as leituras de cada pedido são feitas sob um `IrqSpinLock`.
   - **Erros:** `OutOfRange`, `Absent` (vendor 0xFFFF) e `Unavailable`.

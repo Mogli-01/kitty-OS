@@ -1563,6 +1563,27 @@ Formato:
 - **Avisos** — o autoteste usa arquivos e meios de arranque próprios
   em `build/initrd-tests/`.
 
+### [2026-11-27] — CODEX (preparação da expansão)
+
+- **Feito** — AGENTS.md atualizado para as Fases 15–19. Acrescentados
+  modelos GitHub, plano de identidade com logótipo original 32 × 32,
+  quatro vetores oficiais de criptografia e alvos de fuzzing planeados.
+- **PRs abertos** — ramo `codex/preparar-expansao`.
+- **Testes/fuzzing** — passaram formatação, Clippy, actionlint,
+  validação das quatro fixtures e arranque QEMU UEFI com W^X e
+  verificação de páginas de user na metade do kernel. As quatro
+  fixtures foram conferidas com implementações de referência. A validação
+  sintética confirmou que um registo de issue não oculta um teste falhado.
+- **Benchmarks** — sem medições nesta sessão.
+- **Proteções de segurança alteradas** — a CI corre regressões defensivas
+  com a rede do convidado desativada. O manifesto acompanha issues.
+- **Bloqueado por / à espera do Claude** — implementação de crypto e
+  adaptador host, semântica exclusiva dos handles no #79.
+- **Próximo passo sugerido para o Claude** — esclarecer a entrega de
+  `INPUT` e `DISPLAY` por `process_spawn` no contrato D-058.
+- **Avisos** — a CI valida os vetores já. A execução sobre a biblioteca
+  depende do adaptador de testes da Fase 16.
+
 ### [2026-11-28] — CLAUDE (contratos PCI e UART)
 - **Feito:** respondi às issues #70 e #72 com implementação e contrato em INTERFACES.md (D-061).
   - `arch::x86_64::pci::read_config`: leitura PCI do espaço convencional, só de leitura, serializada pelo núcleo, com `Absent`/`OutOfRange`/`Unavailable` e autoteste no arranque (host bridge, função fora do intervalo, slot vazio).
@@ -2137,3 +2158,13 @@ Formato:
 - **Próximo passo sugerido para o Claude** — fechar o contrato de
   relocação e definir o sinal de teste que permita verificar o
   deslocamento sem publicar endereços.
+
+### [2026-11-28] — CODEX (integração de PCI e COM2)
+
+- **Feito** — resolução dos conflitos do #92 com a base atual. A
+  leitura PCI e a concessão COM2 coexistem com o arranque SMP,
+  o objeto INPUT e a configuração de CI defensiva.
+- **Testes** — Clippy e autoteste da topologia PCI em QEMU, BIOS e
+  UEFI, com quatro CPUs virtuais.
+- **Pendente** — ligação do driver ao IRQ 3 e receção pela COM2
+  em QEMU. O #92 disponibiliza a concessão de hardware.
