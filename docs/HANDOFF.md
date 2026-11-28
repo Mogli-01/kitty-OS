@@ -2352,7 +2352,9 @@ Formato:
   de rede.
 - **Testes** — seis arranques QEMU, raiz PCI em BIOS e UEFI em debug
   e release e a e1000e atrás da ponte PCIe em release. Passaram 13
-  testes no host e em Miri, fmt e Clippy.
+  testes no host e em Miri, fmt e Clippy. O diagnóstico de inventário
+  fica na porta série. A captura gráfica confirmou o banner em BIOS e
+  UEFI, em debug e release.
 - **Proteções** — a enumeração mantém-se só de leitura.
 - **Pendente** — validação em hardware físico. A utilização de BARs
   e DMA continua a depender dos contratos da issue #70.
