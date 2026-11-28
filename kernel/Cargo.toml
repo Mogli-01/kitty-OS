@@ -69,6 +69,7 @@ selftest-ps2-input = []
 selftest-ps2-keyboard = ["selftest-ps2-input"]
 # Checks the known file and directory in the xtask initrd fixture.
 selftest-initrd = []
+selftest-pci-enumeration = []
 
 [dependencies]
 kitty-pantufa = { path = "../art/pantufa", optional = true }
@@ -78,6 +79,7 @@ kitty-crypto = { path = "../crypto" }
 kitty-acpi = { path = "../drivers/acpi", optional = true }
 kitty-apic = { path = "../drivers/apic", optional = true }
 
+kitty-pci = { path = "../drivers/pci" }
 kitty-pit = { path = "../drivers/pit" }
 kitty-ps2 = { path = "../drivers/ps2" }
 kitty-uart = { path = "../drivers/uart" }

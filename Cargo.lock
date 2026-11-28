@@ -52,6 +52,7 @@ dependencies = [
  "kitty-crypto",
  "kitty-hal",
  "kitty-pantufa",
+ "kitty-pci",
  "kitty-pit",
  "kitty-ps2",
  "kitty-uart",

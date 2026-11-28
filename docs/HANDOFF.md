@@ -2414,3 +2414,34 @@ Formato:
   QEMU os autotestes de syscalls e `process_spawn`.
 - **Proteções** — sem `unsafe` novo. A política de endereços, o formato
   dos registos e a validação dos direitos mantêm-se.
+
+### [2026-11-28] — CODEX (enumeração PCI)
+
+- **Feito** — enumeração só de leitura a partir do barramento 0
+  do segmento 0. Segue pontes PCI-PCI e respeita o bit de
+  multifunção e o estado CRS. A fila só aceita cada barramento uma vez.
+- **PRs abertos** — ramo `codex/fase9-enumerar-pci` sobre o #92.
+- **Testes/fuzzing** — 13 testes de PCI no host e em Miri, fmt,
+  Clippy e actionlint. Passaram sete arranques QEMU. BIOS e UEFI em
+  debug e release detetaram seis funções. Em release, uma ponte PCIe
+  e uma placa e1000e deram oito funções e a placa apareceu no
+  barramento secundário. A CI repete o cenário da ponte.
+- **Proteções de segurança alteradas** — leitura pelo contrato
+  D-061. Sem configuração de BARs, DMA ou unsafe novo.
+- **Bloqueado por / à espera do Claude** — integração do #92 e
+  contrato de atribuição de recursos. Falta validar em hardware real.
+
+### [2026-11-28] — CODEX (revalidação da descoberta PCI)
+
+- **Feito** — o #110 foi atualizado sobre o `main`, que já inclui
+  o leitor de configuração do #92. A CI conserva os cenários de SMP,
+  arranque gráfico e PCI. O guest do teste da ponte fica sem backend
+  de rede.
+- **Testes** — seis arranques QEMU, raiz PCI em BIOS e UEFI em debug
+  e release e a e1000e atrás da ponte PCIe em release. Passaram 13
+  testes no host e em Miri, fmt e Clippy. O diagnóstico de inventário
+  fica na porta série. A captura gráfica confirmou o banner em BIOS e
+  UEFI, em debug e release.
+- **Proteções** — a enumeração mantém-se só de leitura.
+- **Pendente** — validação em hardware físico. A utilização de BARs
+  e DMA continua a depender dos contratos da issue #70.

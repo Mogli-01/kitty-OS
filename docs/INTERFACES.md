@@ -381,6 +381,12 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   - um arranque normal **só deteta** e nunca para por causa do hardware. Escreve `[pci] read-only configuration access ready (host bridge vendor 0x....)`, ou `[pci] configuration mechanism #1 present, no device at 00:00.0`, ou `[pci] no configuration mechanism #1 on this machine`;
   - as verificações de entrada (números e comprimentos inválidos recusados) correm sempre, porque não dependem do hardware;
   - a feature `selftest-pci-topology` (só para a matriz do QEMU) verifica também que o host bridge responde e que 255:31.7 está vazio, e escreve `[pci] topology self-test passed (...)`. Isto é uma propriedade do QEMU, não do contrato (revisão do #92).
+- **Descoberta:** `kitty_pci::enumerate(read, visit)` lê cabeçalhos de 64 B,
+  começando no barramento 0 do segmento 0. Segue pontes PCI-PCI com
+  numeração coerente, visita cada barramento uma vez e ignora CRS.
+  O visitante recebe o endereço PCI e o cabeçalho descodificado.
+  O núcleo reporta o número de funções. Com `selftest-pci-enumeration`
+  reporta também os endereços PCI e as classes.
 
 ### UART para drivers: COM2 (`LegacyDevice::Com2`) — INSTÁVEL
 Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).
