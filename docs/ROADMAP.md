@@ -103,7 +103,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | PREP-15: campos `uid`/`gid` no processo e pontos de auditoria nas syscalls sensíveis (sem efeito até à Fase 15) | CLAUDE | `uid` e `gid` a zero desde a Fase 6b (#91). Ligação dos pontos ao registo de auditoria pendente com a Fase 15 |
 | SEGURANÇA: SMEP, SMAP, UMIP ativos | CLAUDE | FEITO |
 | Biblioteca de syscalls para userland | CODEX | `kitty-syscall` expõe a ABI 0–13 e a shell usa-a em Ring 3. Testado em BIOS e UEFI, debug e release |
-| Benchmark de ciclos por syscall | CODEX | TODO |
+| Benchmark de ciclos por syscall | CODEX | `cargo xtask bench-syscall` em BIOS e UEFI. A CI guarda o relatório BIOS/release. |
 | Fuzzing das syscalls | CODEX | TODO |
 | Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | TODO |
 
