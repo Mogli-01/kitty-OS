@@ -1213,6 +1213,29 @@ A ligação ao framebuffer e à ordem real do arranque é do Codex (ROADMAP,
 Fase 10). O ecrã de arranque nunca espera pela animação: é o gato que
 espera pelo sistema.
 
+### D-062 — Ecrã de arranque por lease do framebuffer; contrato do DISPLAY (2026-11-28, CLAUDE)
+- **Lease em vez de acesso partilhado (#87):** `console::lend_framebuffer()` **tira** o `FrameBuffer` à consola e entrega-o, dentro de uma `FramebufferLease`, a quem o pediu. O `Drop` devolve-o.
+  - **Porquê não desenhar sob o lock da consola:** é um `IrqSpinLock`, e desenhar um quadro com as interrupções desligadas atrasava o timer e o teclado.
+  - **Porquê não dar um ponteiro:** a lease entrega um `&mut [u8]` com geometria validada, por isso o código de splash é Rust seguro e não consegue escrever fora do framebuffer.
+- **Mensagens durante a lease:** vão para a série e para um buffer de 16 KiB, **reservado no momento do empréstimo**. Escrever nele nunca aloca, porque o `kprintln` pode correr num handler de IRQ.
+- **Thread própria:** o splash corre numa thread criada logo depois de ligar as interrupções, porque é o primeiro ponto com ecrã e relógio ao mesmo tempo. Isto cumpre "nunca atrasar o arranque".
+- **Relógio:** `time::monotonic_ms` = ticks × 1000 / Hz. O driver do timer regista a frequência (`set_tick_rate`). Sem timer, a resposta é `None` e nunca um valor inventado.
+- **Limite conhecido:** um pânico durante a lease só aparece na série.
+- **Revisto depois do `security-reviewer`:**
+  - a devolução do ecrã redesenha fora do lock da consola e só o último ecrã de texto (antes, centenas de scrolls corriam com IF = 0);
+  - o `sleep_ms` recusa ser chamado com as interrupções desligadas ou com um spinlock preso;
+  - o tempo 0 é o momento do `set_tick_rate`;
+  - o autoteste distingue "sem ecrã" de "ecrã emprestado";
+  - o contrato do DISPLAY passa a ter: `E_BUSY` para mover um DISPLAY mapeado e com uma lease ativa; o intervalo inteiro dentro da entrada FRAMEBUFFER; PTEs imutáveis e registadas; e o ecrã limpo antes de cada mapeamento.
+- **DISPLAY (#74):**
+  - um objeto único, cujo handle não tem `DUP` e só pode passar de dono por `SPAWN_MOVE`;
+  - mapeado WC + NX, sem `OWNED`;
+  - a geometria vem do núcleo;
+  - desmapeado quando o handle fecha;
+  - a consola recupera o ecrã limpo.
+
+  A implementação vem depois da 6c.
+
 ### D-150 — Fonte e recursos originais da identidade kitty (2026-11-27, CODEX)
 
 O tema começa com a fonte bitmap de 5 × 7 píxeis desenhada para o
@@ -1220,6 +1243,20 @@ kitty-OS (D-112, #27). O projeto desenha os glifos adicionais, o logótipo,
 os ícones, o cursor, a mascote e os recursos dos jogos. A grelha ASCII
 do logótipo mantém o esboço legível e independente do formato de píxel
 do framebuffer. Ver [IDENTITY.md](IDENTITY.md).
+
+### D-061 — Configuração PCI só de leitura; COM2 para drivers, COM1 do núcleo (2026-11-28, CLAUDE)
+- **PCI (#70):** o núcleo é o único dono do mecanismo #1 (0xCF8/0xCFC). Expõe `pci::read_config(endereço, dst: &mut [u8])`, com `dst.len()` de 64 ou 256 bytes, verificado em runtime. A seleção e as leituras de cada pedido são feitas sob um `IrqSpinLock`.
+  - **Erros:** `OutOfRange`, `Absent` (vendor 0xFFFF) e `Unavailable`.
+  - **Porquê só leitura:** a escrita de configuração é a forma clássica de um driver comprometido fazer DMA (bus mastering) ou de pôr uma BAR por cima da RAM do kernel. Fica para o contrato de atribuição de recursos, com verificação dos intervalos contra o mapa de memória e, mais tarde, IOMMU.
+  - **Porquê não dar as portas ao driver:** a seleção e a leitura são dois passos. Com as portas no driver, a exclusão mútua dependeria de todos os utilizadores cooperarem.
+- **UART (#72):** os drivers recebem a **COM2** (0x2F8–0x2FF, IRQ 3) como `LegacyDevice::Com2`. A COM1 fica para sempre do núcleo.
+  - **Porquê:** o caminho de pânico e de diagnóstico tem de funcionar mesmo com um driver avariado ou comprometido, e sem reconfigurar registos que estejam na posse de outro dono.
+  - **Alternativa rejeitada:** passar a COM1 para o driver. Obrigaria a um protocolo de devolução no pânico, e um driver mau poderia calar o diagnóstico.
+- **Invariante:** o controlador de DMA ISA (8237: portas 0x00–0x0F, 0x80–0x8F, 0xC0–0xDF) nunca pode ser reclamado. Sem ele, nenhum dispositivo legado concedido consegue fazer DMA.
+- **Revisto depois do `security-reviewer`:**
+  - o teste do PCI só repõe 0xCF8 se o mecanismo existir;
+  - o autoteste faz pânico se uma verificação falhar;
+  - o contrato da COM2 obriga a testar a presença e explica como parar o driver.
 
 ### D-152 — FAT32 só de leitura sobre uma fonte de bytes (2026-11-27, CODEX)
 
