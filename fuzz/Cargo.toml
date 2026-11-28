@@ -9,7 +9,9 @@ cargo-fuzz = true
 
 [dependencies]
 kitty-acpi = { path = "../drivers/acpi" }
+kitty-fat32 = { path = "../fs/fat32" }
 kitty-shell = { path = "../userland/shell" }
+kitty-storage = { path = "../fs/storage" }
 kitty-initrd = { path = "../fs/initrd" }
 kitty-vfs = { path = "../fs/vfs" }
 libfuzzer-sys = "0.4"
@@ -34,6 +36,20 @@ bench = false
 [[bin]]
 name = "initrd"
 path = "fuzz_targets/initrd.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fat32"
+path = "fuzz_targets/fat32.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gpt"
+path = "fuzz_targets/gpt.rs"
 test = false
 doc = false
 bench = false
