@@ -97,15 +97,31 @@ Estados: **ATIVA** · **PARCIAL** · **PLANEADA**.
 | Comandos do i8042 por allow-list; bit NMI-disable do CMOS sempre limpo (D-038) | reset da máquina, A20 desligado (corrupção de memória) ou NMIs desligados por um driver "seguro" | ATIVA | 4 |
 | SMEP (CR4.20, se suportado) | o kernel executar código de user ("ret2user") | ATIVA (provado por `selftest-smep`) | 6 |
 | SMAP (CR4.21, se suportado); janela `stac`/`clac` de uma instrução; `clac` à entrada do dispatch | o kernel ler/escrever memória de user sem querer | ATIVA (provado por `selftest-smap`) | 6 |
-| UMIP (CR4.11, se suportado) | user space ler GDT/IDT (`sgdt`/`sidt`) e descobrir endereços | ATIVA (prova em ring 3 virá com a Fase 6b) | 6 |
-| Validação de todos os argumentos das syscalls | ataques via syscall | PLANEADA | 6 |
+| UMIP (CR4.11, se suportado) | user space ler GDT/IDT (`sgdt`/`sidt`) e descobrir endereços | ATIVA (provado em ring 3 pelo autoteste da 6b: `sgdt` dá #GP) | 6 |
+| Validação de todos os argumentos das syscalls: números fora da tabela dão `E_NOSYS`, handles de 32 bits com geração, direitos verificados, ponteiros só por `copy_*_user`, tamanhos limitados (D-063) | ataques via syscall | ATIVA (autoteste com todos os caminhos de erro) | 6 |
 | `UserSlice`/`UserPtr` + `copy_from_user`/`copy_to_user`; #PF na cópia → `Fault` (nunca panic), só se o CR2 for de user e sem `RSVD` | TOCTOU, ponteiros para o kernel, crash por ponteiro mau, corrupção mascarada | ATIVA | 6 |
-| Invariante: a metade de baixo só tem páginas U (D-054) | `copy_*_user` alcançar páginas de supervisor mapeadas em baixo | REGRA (auditoria na 6b) | 6 |
-| Espaços de endereçamento separados por processo | um processo ler outro | PLANEADA | 6 |
-| Página nula nunca mapeada | null deref explorável | PLANEADA | 6 |
-| RNG do kernel (RDRAND/RDSEED + entropia) | aleatoriedade previsível | PLANEADA | 8 |
-| KASLR | saber onde está o kernel | PLANEADA | 8 |
-| ASLR em user space | ROP com endereços fixos | PLANEADA | 8 |
+| Invariante: a metade de baixo só tem páginas U (D-054) | `copy_*_user` alcançar páginas de supervisor mapeadas em baixo | ATIVA (`map_user_frame` só cria páginas U; `audit_user_half` verifica antes de o processo correr) | 6 |
+| ELF loader: imagem validada antes de mapear (aritmética verificada, intervalo de user, W^X, sem páginas partilhadas, entrada no código, limites de tamanho); bytes copiados para frames novos (D-064) | ELF malformado → corrupção do kernel ou mapeamentos ilegais; alterar o initrd partilhado | ATIVA (14 imagens malformadas recusadas no autoteste) | 6 |
+| `process_spawn` tudo ou nada: COPY exige `DUP`, MOVE exige `TRANSFER`, direitos só diminuem, a lista copiada uma vez, a thread do filho estacionada até ao commit (#79) | autoridade duplicada ou perdida; escalada de direitos por spawn; TOCTOU | ATIVA | 6 |
+| `open_at` só relativo a um DIR que o processo tem, sem `.`/`..`; a raiz só de leitura | path traversal; acesso a ficheiros que não lhe deram | ATIVA | 6/7 |
+| INPUT com um só leitor: handle sem `DUP`, uma só concessão de cada vez, fila esvaziada a cada troca de dono, marcador de perda; o texto do teclado só vai para a consola enquanto ninguém lê o INPUT (D-065) | keylogger (dois leitores de teclado, ou leitura pela consola); o processo seguinte ver teclas do anterior, por exemplo uma password | ATIVA no núcleo (falta o driver PS/2 usar `push_key`) | 6/11 |
+| Handles de um processo morto libertados logo | objetos presos por processos mortos; ciclos entre processos | ATIVA | 6 |
+| Limites de processos (256) e reserva de 2048 frames para o kernel; espaço de um processo morto libertado logo; segmentos ELF fora da pilha e da guarda | DoS por esgotamento de memória (árvores de spawn, zombies); perda da página de guarda | ATIVA (D-064) | 6 |
+| Espaços de endereçamento separados por processo (metade do kernel partilhada, metade de user própria; CR3 trocado em cada troca de thread) | um processo ler outro | ATIVA (D-060) | 6 |
+| Exceção de user mata o processo, nunca o kernel; relatório só na série | DoS do kernel por um programa; fuga de endereços | ATIVA (6 programas de teste em ring 3) | 6 |
+| Registos de uso geral a zero na primeira entrada em ring 3; GS base de user = 0 | fuga de dados/endereços do kernel em registos | ATIVA | 6 |
+| Estado FPU/SSE guardado e reposto por thread de user (`fxsave64`/`fxrstor64`); thread nova começa no estado inicial; AVX desligado | um processo ler XMM de outro (chaves, passwords) | ATIVA (autoteste "secret/clean") | 6 |
+| Entrada `syscall` com FMASK = IF\|DF\|TF\|AC\|NT\|IOPL; saída sempre por `iretq` (sem `sysret`) | SMAP aberto por um `popf` de user; #GP em ring 0 com o GS de user (sysret não canónico); passo a passo no kernel | ATIVA (D-063) | 6 |
+| Handles com geração (um número fechado nunca volta a valer); direitos só diminuem (`dup`) | use-after-close; escalada de direitos | ATIVA | 6 |
+| `console_write` filtra os caracteres de controlo (só `\n`/`\t`) e os invisíveis/bidi; o texto de user tem `[u] ` na série e outra cor no ecrã | sequências de escape no terminal de quem lê a série; falsificar linhas do kernel; Trojan Source | ATIVA | 6 |
+| A escrita na consola larga o lock a cada 64 caracteres | DoS por latência de interrupções (scrolls com IF = 0) | ATIVA | 6 |
+| A última página de user nunca é mapeada (`USER_MAP_END`); a saída da syscall verifica o RIP | `iretq` para um RIP não canónico falhar em ring 0 com o GS de user | ATIVA | 6 |
+| Um processo bloqueado numa syscall pode ser morto | processo imortal preso numa leitura | ATIVA | 6 |
+| `swapgs` só com CS de ring 3 + `lfence` (CVE-2019-1125); `TSS.RSP0` = pilha de kernel da thread atual | o kernel correr com o GS de user; trap de ring 3 numa pilha errada | ATIVA (verificação do GS base nas falhas de user) | 6 |
+| Primeiro 1 MiB de user nunca mapeado (`USER_MIN`) | null deref explorável | ATIVA (`map_user_frame` recusa; teste de leitura de 0) | 6 |
+| RNG do kernel: RDSEED/RDRAND com teste de saúde (valores repetidos rejeitados), jitter do TSC e tempo das IRQs, condensados com SHA-256; ChaCha20 com fast key erasure e reseed periódico (D-066) | aleatoriedade previsível; um RDRAND avariado a devolver sempre o mesmo valor; ler o estado do gerador revelar saídas antigas | ATIVA | 8 |
+| KASLR: kernel PIE carregado pelo Limine numa base aleatória em cada arranque; HHDM também numa base aleatória; tabelas com endereços absolutos em `.data.rel.ro` e `.got` só de leitura, sem PLT; o arranque diz se as bases foram aleatorizadas, nunca quais são, e avisa sem UMIP. Heap, pilhas e MMIO do kernel continuam fixos (D-068) | saber onde está o kernel (ROP, ataques a endereços fixos) | ATIVA | 8 |
+| ASLR em user space: topo da pilha aleatório (2^16 páginas + 2^8 posições de 16 B) e PIE estáticos (`ET_DYN`) numa base aleatória de 2^24 páginas, só com relocações `RELATIVE` em memória escrevível (D-067) | ROP e exploits com endereços fixos | ATIVA (os `ET_EXEC` têm só a pilha aleatória) | 8 |
 | Objetos do kernel só por handle com direitos (D-018, D-051) | acesso a buffers/canais que ninguém nos deu | PLANEADA | 6/12 |
 | Sem autoridade ambiente: syscalls "capability-first", sem nomes/caminhos globais, processo novo começa sem handles (D-055, D-058) | apps que acedem a tudo o que o utilizador pode; "confused deputy" | PLANEADA | 6 |
 | Direitos só diminuem (`dup`, transferência por canal); handles com geração | aumentar direitos; usar um handle reciclado | PLANEADA | 6/12 |
@@ -115,8 +131,8 @@ Estados: **ATIVA** · **PARCIAL** · **PLANEADA**.
 | UIDs/GIDs e permissões em ficheiros e processos; sem "root" que salte as verificações (o admin é um conjunto de handles, D-055) | um utilizador ler ou alterar dados de outro; utilizador → admin | PLANEADA | 15 |
 | Registo de auditoria no kernel: só acrescentar, lido só com o handle `AUDIT`, limite por processo, contador de eventos perdidos, sem endereços do kernel | apagar rastos; encher o registo para esconder um ataque | PLANEADA | 15 |
 | Login: passwords guardadas só como Argon2id com sal; tentativas limitadas e auditadas | roubo de passwords; força bruta | PLANEADA | 15 |
-| Crypto própria com vetores oficiais (RFC 8439, RFC 8032, FIPS 180-4, RFC 9106) e tempo constante para segredos (D-056) | erros de implementação; ataques de timing | PLANEADA (educativa, não auditada) | 16 |
-| CSPRNG (ChaCha20) semeado por RDSEED/RDRAND + entropia; recusa arrancar sem entropia mínima | chaves, nonces e ASLR previsíveis | PLANEADA | 16 |
+| Crypto própria (crate `kitty-crypto`, `forbid(unsafe)`) com vetores oficiais (FIPS 180-4 e RFC 8439 já; RFC 8032 e RFC 9106 na Fase 16) e tempo constante para segredos (D-056, D-066) | erros de implementação; ataques de timing | PARCIAL (SHA-256 e ChaCha20; educativa, não auditada) | 16 |
+| CSPRNG (ChaCha20) semeado por RDSEED/RDRAND + entropia; sem fonte de hardware de confiança arranca só com jitter e avisa (`weak`) (D-066) | chaves, nonces e ASLR previsíveis | ATIVA (8a) | 16 |
 | ELF loader só aceita programas com assinatura Ed25519 válida; o modo de desenvolvimento é explícito e anunciado no arranque | executar programas alterados ou não confiáveis | PLANEADA | 16 |
 | Disco encriptado (ChaCha20-Poly1305, nonce único por bloco, chave por Argon2id) | ler ou alterar o disco com a máquina desligada | PLANEADA | 16 |
 | Firewall no kernel, entrada nega tudo por defeito, regras por processo/porta/endereço (D-057) | serviços expostos sem querer; apps a falar com a rede sem a capacidade | PLANEADA | 17 |

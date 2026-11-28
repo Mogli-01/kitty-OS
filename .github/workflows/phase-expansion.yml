@@ -47,7 +47,12 @@ jobs:
           persist-credentials: false
       - name: Validate official vector fixtures
         run: python3 tests/crypto/validate_vectors.py
-      - name: Test the crypto implementation when present
+      - name: Test the Phase 8 crypto crate
+        if: ${{ hashFiles('crypto/Cargo.toml') != '' }}
+        run: |
+          rustup toolchain install
+          cargo test -p kitty-crypto --locked
+      - name: Test the complete Phase 16 crypto implementation when present
         shell: bash
         run: |
           if [[ -d kernel/src/crypto || -f kernel/src/crypto.rs ]]; then
