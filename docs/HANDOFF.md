@@ -2225,3 +2225,65 @@ Formato:
 - **Testes** — Clippy e autoteste da lease em BIOS e UEFI com PIT,
   e em UEFI com LAPIC. A shell também foi verificada com a base nova.
 - **Pendente** — ligação das animações do #88 e do #93 ao contrato.
+
+### 2026-11-27 — CODEX
+- Feito: ecrã de boas-vindas com a paleta e o gato em pixel art da
+  identidade kitty. O xtask disponibiliza `--splash` em run, esp e iso.
+- PRs abertos: ramo `codex/boot-splash`.
+- Testes/fuzzing: 13 testes do xtask. Capturas do ecrã em QEMU,
+  BIOS e UEFI release, seguidas da confirmação do arranque na série.
+- Benchmarks: a opção apresenta o ecrã durante dois segundos.
+  A configuração normal mantém o arranque imediato.
+- Proteções de segurança alteradas: nenhuma. Arte estática incluída
+  na imagem pelo xtask, sem `unsafe` novo.
+- Bloqueado por / à espera do Claude: nenhuma dependência para este
+  ecrã. A entrega futura ao compositor depende de DISPLAY (#74).
+- Próximo passo sugerido para o Claude: prosseguir com o contrato DISPLAY.
+- Avisos: o ecrã é apresentado pelo Limine; a consola aparece após a transição.
+
+### 2026-11-27 — CODEX
+- Feito: `--splash` apresenta «A iniciar o kittyOS» e uma contagem de
+  seis segundos. O GIF de pré-visualização tem 30 quadros por ciclo,
+  com dois piscas e uma barra de progresso.
+- PRs abertos: atualização do #86.
+- Testes/fuzzing: 13 testes do xtask, Clippy e capturas do QEMU em
+  BIOS e UEFI. Ambos os arranques concluíram depois da contagem.
+- Benchmarks: janela configurada de seis segundos apenas com `--splash`.
+- Proteções de segurança alteradas: nenhuma. Sem `unsafe` novo.
+- Bloqueado por / à espera do Claude: acesso temporário ao ecrã
+  e ao temporizador durante o arranque para reproduzir os quadros (#87).
+- Próximo passo sugerido para o Claude: definir o contrato da #87.
+- Avisos: o GIF é uma pré-visualização. A imagem no Limine é estática.
+
+### 2026-11-27 — CODEX
+- Feito: integração da animação de seis segundos no núcleo (D-155).
+  A opção `--splash` mostra o gato a piscar, a barra e «A iniciar o
+  kittyOS» e entrega o ecrã à consola após a reprodução.
+- PRs abertos: ramo `codex/animated-splash` com base no #86. Refs #87.
+- Testes/fuzzing: QEMU em BIOS, UEFI e ISO ligada como USB virtual.
+  Capturados os dois estados dos olhos e 30 posições da barra nos
+  três modos. Clippy, 12 testes do xtask e actionlint passaram.
+  A CI passa a exigir o marcador de conclusão da animação.
+- Benchmarks: 6,08 s em UEFI, 6,13 s em BIOS e 6,27 s em USB virtual
+  da primeira captura até ao marcador de arranque completo.
+- Proteções de segurança alteradas: empréstimo exclusivo e temporário
+  do framebuffer já validado. PIT reclamado com interrupções desligadas.
+  Esperas limitadas. Sem `unsafe` novo.
+- Bloqueado por / à espera do Claude: revisão do ponto de integração
+  no núcleo. A alteração ao arranque foi autorizada para este PR.
+- Próximo passo sugerido para o Claude: rever o empréstimo e a sequência
+  de concessão e devolução do PIT no #87.
+- Avisos: o teste foi feito em QEMU. Sem ecrã adequado ou relógio
+  funcional, o kernel segue para a consola.
+
+### [2026-11-28] — CODEX (animação de seis segundos)
+
+- **Feito** — o #88 inclui a preparação original do #86 e usa a
+  lease e o relógio do #94. A animação começa depois dos autotestes
+  do scheduler, evitando alterar a contagem de threads desses testes.
+- **Testes** — BIOS e UEFI mostraram a animação até aos 6000 ms.
+  O ensaio visual em BIOS confirmou que a shell arrancou durante a
+  animação e recuperou o texto na cor própria ao devolver o ecrã.
+  Sem VGA, a shell também arrancou e respondeu ao teclado.
+- **Proteções** — a animação usa a lease exclusiva e o timer já
+  configurado para o scheduler. Sem `unsafe` novo.

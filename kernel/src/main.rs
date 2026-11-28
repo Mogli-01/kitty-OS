@@ -291,7 +291,6 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     if has_initrd {
         bootstage::reached(bootstage::Stage::Files);
     }
-    bootstage::start_splash();
     assert!(
         sync::irq_spinlock::selftest(),
         "IrqSpinLock self-test failed"
@@ -317,6 +316,11 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         "user entry validation self-test failed"
     );
     kprintln!("[sched] user entry validation self-test passed (RIP/RSP strictly below USER_END)");
+
+    // The scheduler self-tests measure the lifetime of their own threads.
+    // Start the optional worker afterwards, so its lifetime cannot change
+    // the test's baseline thread count.
+    bootstage::start_splash();
 
     match proc::selftest::run() {
         Ok(r) => {
@@ -426,7 +430,10 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     kprintln!("[boot] boot complete, idling with interrupts enabled");
 
     #[cfg(feature = "qemu-exit")]
-    arch::qemu::exit(arch::qemu::ExitCode::Success);
+    {
+        bootstage::wait_for_splash();
+        arch::qemu::exit(arch::qemu::ExitCode::Success);
+    }
 
     // The boot thread becomes the idle thread: run whatever is ready, and
     // sleep (interrupts on) when nothing is.

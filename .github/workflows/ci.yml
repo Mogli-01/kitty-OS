@@ -204,6 +204,9 @@ jobs:
           grep -F -- '[cpu] breakpoint at rip=' build/serial-logs/boot.log
           grep -F -- '[cpu] breakpoint exception handled, execution resumed' build/serial-logs/boot.log
 
+          run_case animated-splash --features boot-splash \
+            --expect '[splash] animation complete' \
+            --expect '[sched] cooperative self-test passed'
           run_case smp-four --cpus 4 --features selftest-preempt \
             --expect '[smp] 4 of 4 CPUs online (0 refused, 0 skipped, 0 silent)' \
             --expect '[sched] preemption self-test passed'

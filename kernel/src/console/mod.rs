@@ -159,6 +159,18 @@ impl FramebufferLease {
         self.fb.as_ref().map(FrameBuffer::channels)
     }
 
+    /// Converts RGB to the framebuffer's native pixel value.
+    pub fn color(&self, red: u8, green: u8, blue: u8) -> u32 {
+        self.fb.as_ref().map_or(0, |fb| fb.color(red, green, blue))
+    }
+
+    /// Draws a rectangle, clipped to the visible framebuffer.
+    pub fn fill_rect(&mut self, x: usize, y: usize, width: usize, height: usize, pixel: u32) {
+        if let Some(fb) = self.fb.as_mut() {
+            fb.fill_rect(x, y, width, height, pixel);
+        }
+    }
+
     /// The visible pixel memory: `pitch * height` bytes, row by row.
     pub fn pixels_mut(&mut self) -> &mut [u8] {
         match self.fb.as_mut() {

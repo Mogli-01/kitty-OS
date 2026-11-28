@@ -67,6 +67,17 @@ entrada em `docs/UNSAFE.md`.
 Fornece: CLAUDE. Uso interno do núcleo; os drivers não recebem estes tipos
 diretamente.
 
+### Empréstimo do framebuffer no arranque — INSTÁVEL
+
+Com a feature `boot-splash`, o núcleo empresta a `devices::splash::show`
+uma referência mutável ao framebuffer validado, antes de inicializar a
+consola. O empréstimo acaba antes de transferir a propriedade do
+framebuffer para a consola. O driver usa apenas a geometria e as
+operações seguras de desenho. O temporizador PIT é reclamado pela
+concessão legada documentada, enquanto as interrupções estão desligadas.
+A concessão termina antes da inicialização das interrupções e do
+temporizador do scheduler.
+
 ### Teste de arranque — ESTÁVEL
 Fornece: CLAUDE (`xtask`). Mantém: CODEX.
 `cargo xtask test [--bios] [--release]` compila o kernel com a feature
@@ -585,13 +596,15 @@ impl FramebufferLease {
     pub fn width(&self) -> usize; pub fn height(&self) -> usize; pub fn pitch(&self) -> usize;
     pub fn format(&self) -> PixelFormat;           // Bgra8888 | Other (ver channels())
     pub fn pixels_mut(&mut self) -> &mut [u8];     // exatamente pitch * height bytes
+    pub fn color(&self, r: u8, g: u8, b: u8) -> u32;
+    pub fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, pixel: u32);
 }                                                  // Drop = devolve o ecrã à consola
 // kernel/src/time.rs
 pub fn time::set_tick_rate(hz: u32);               // chamar pelo driver do timer do scheduler
 pub fn time::monotonic_ms() -> Option<u64>;        // None sem timer
 pub fn time::sleep_ms(ms: u64) -> bool;            // false de imediato sem timer
 ```
-- **Quando corre:** o `register_splash` guarda a função. O `kmain` cria a thread `boot-splash` **logo depois de ligar as interrupções**, que é o primeiro ponto onde há ao mesmo tempo ecrã e relógio. A animação corre **em paralelo** com o resto do arranque e nunca o atrasa.
+- **Quando corre:** o `register_splash` guarda a função. O `kmain` cria a thread `boot-splash` depois de ligar as interrupções e de executar os autotestes do scheduler. A animação corre **em paralelo** com o resto do arranque e nunca o atrasa.
 - **Em `Target`:** passar `width()`, `height()` e `pitch()` de um `FramebufferLease`, e o slice de `pixels_mut()`, que já foi validado contra o mapeamento real.
 - **Formato:** se `format()` não for `Bgra8888`, converter com `channels()` ou não animar.
 - **Regras da lease:**
