@@ -32,10 +32,15 @@
 //! parks instead of going online (`CLOSED`).
 //!
 //! An AP that lacks a protection the BSP uses, or whose APIC ID does not
-//! match, is **refused**: it parks without going online. In Phase 9a APs
-//! run no threads; the scheduler, IPIs and TLB shootdown come in 9b.
-//! Until then a parked AP touches no memory but its own stack, so stale
-//! TLB entries on it cannot be used.
+//! match, is **refused**: it parks without going online.
+//!
+//! Phase 9b: when the boot CPU can send IPIs (`ipi::init_bsp`) and every
+//! CPU has `rdtscp` (which tells a CPU its kernel index, `this_cpu`), an
+//! online AP enables its local APIC for kernel vectors only (TPR 0xE0) and
+//! idles with interrupts on, serving IPIs: [`call_on`] (run a function
+//! there), TLB shootdown (`tlb`) and the NMI that stops it on a panic
+//! ([`stop_others`]). Otherwise APs park with interrupts off, as in 9a.
+//! APs still run no threads (Phase 9c).
 
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -43,8 +48,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering
 use limine::mp::MpInfo;
 
 use super::cpu::{self, UserProtections};
-use super::{boot, gdt, idt, stacks};
+use super::{boot, gdt, idt, ipi, stacks, tlb};
 use crate::mm::stack::KernelStack;
+use crate::sync::IrqSpinLock;
 
 /// What the boot CPU found and started (no addresses: printable).
 #[derive(Clone, Copy, Debug, Default)]
@@ -63,6 +69,9 @@ pub struct SmpReport {
     pub silent: usize,
     /// The boot CPU's APIC ID did not match the bootloader's: no AP started.
     pub bsp_mismatch: bool,
+    /// Whether online APs serve IPIs (call, TLB shootdown, stop). If not
+    /// (no usable local APIC, or no `rdtscp`), they park with IF = 0.
+    pub ipis: bool,
 }
 
 /// Per-AP data the boot CPU writes before starting it.
@@ -89,6 +98,17 @@ static WANT_UMIP: AtomicBool = AtomicBool::new(false);
 static ONLINE: AtomicUsize = AtomicUsize::new(0);
 static REFUSED: AtomicUsize = AtomicUsize::new(0);
 static STARTED: AtomicBool = AtomicBool::new(false);
+/// Every CPU knows its index through `rdtscp` (TSC_AUX): set before any AP
+/// starts, only if the boot CPU has `rdtscp` (APs without it are refused).
+static IDENT: AtomicBool = AtomicBool::new(false);
+/// APs serve IPIs (set before any AP starts).
+static IPIS: AtomicBool = AtomicBool::new(false);
+/// Bit `i`: CPU `i` is online and serves IPIs (bit 0: the boot CPU).
+static IPI_MASK: AtomicU32 = AtomicU32::new(0);
+/// The CPU that is panicking ([`NO_OWNER`]: none). An NMI halts every
+/// other CPU it hits; a second CPU that panics just halts.
+static PANIC_OWNER: AtomicUsize = AtomicUsize::new(NO_OWNER);
+const NO_OWNER: usize = usize::MAX;
 /// Set when the boot CPU stops waiting: a late AP parks instead.
 static CLOSED: AtomicBool = AtomicBool::new(false);
 
@@ -123,6 +143,17 @@ pub fn start_aps(prot: UserProtections) -> SmpReport {
     }
 
     KERNEL_ROOT.store(cpu::read_cr3(), Ordering::Relaxed);
+    SLOTS[0].lapic_id.store(mp.bsp_lapic_id, Ordering::Relaxed);
+    if cpu::has_rdtscp() {
+        // SAFETY: the CPU has rdtscp; 0 is the boot CPU's index.
+        unsafe { cpu::set_cpu_index(0) };
+        IDENT.store(true, Ordering::Release);
+        if ipi::init_bsp().is_ok() && ipi::current_apic_id() == mp.bsp_lapic_id {
+            IPIS.store(true, Ordering::Release);
+            IPI_MASK.store(1, Ordering::Release);
+        }
+    }
+    report.ipis = IPIS.load(Ordering::Acquire);
     WANT_SMEP.store(prot.smep, Ordering::Relaxed);
     WANT_SMAP.store(prot.smap, Ordering::Relaxed);
     WANT_UMIP.store(prot.umip, Ordering::Relaxed);
@@ -233,6 +264,16 @@ unsafe extern "C" fn ap_entry(info: &MpInfo) -> ! {
     let Some(slot) = SLOTS.get(index).filter(|_| index != 0) else {
         cpu::halt_forever();
     };
+    // First of all: this CPU's index, which every spinlock (TLB `poll`)
+    // reads. A stale TSC_AUX could make it answer for another CPU.
+    if IDENT.load(Ordering::Acquire) {
+        if !cpu::has_rdtscp() {
+            REFUSED.fetch_add(1, Ordering::Release);
+            cpu::halt_forever();
+        }
+        // SAFETY: rdtscp exists (checked); `index` is this CPU's.
+        unsafe { cpu::set_cpu_index(index as u32) };
+    }
     let top = slot.stack_top.load(Ordering::Acquire);
     let root = KERNEL_ROOT.load(Ordering::Acquire);
     if top == 0 || root == 0 {
@@ -299,6 +340,209 @@ extern "C" fn ap_main(index: usize) -> ! {
         cpu::halt_forever();
     }
     cpu::enable_user_sse();
+    let ipis = IPIS.load(Ordering::Acquire);
+    if ipis && !ipi::init_ap() {
+        REFUSED.fetch_add(1, Ordering::Release);
+        cpu::halt_forever();
+    }
     ONLINE.fetch_add(1, Ordering::Release);
-    cpu::halt_forever();
+    if !ipis {
+        cpu::halt_forever();
+    }
+    IPI_MASK.fetch_or(1 << index, Ordering::AcqRel);
+    // A mapping removed before our bit was visible was not shot down
+    // here: drop everything this CPU may have cached since its CR3 switch
+    // (security review of 9b), then serve whatever is already pending.
+    cpu::flush_tlb_all();
+    tlb::poll();
+    // Idle serving IPIs. The TPR holds back every device vector, so only
+    // kernel IPIs (and NMIs) arrive here; nothing schedules threads yet.
+    loop {
+        cpu::enable_interrupts_and_halt();
+    }
+}
+
+/// This CPU's kernel index (0 = boot CPU). Lock-free and valid in any
+/// context; 0 on a machine without `rdtscp` (then only CPU 0 runs code).
+pub fn this_cpu() -> usize {
+    if !IDENT.load(Ordering::Acquire) {
+        return 0;
+    }
+    // SAFETY: IDENT is only set when the boot CPU has rdtscp, and APs
+    // without it are refused before they run any other code.
+    let index = unsafe { cpu::cpu_index() } as usize;
+    if index >= gdt::MAX_CPUS {
+        // TSC_AUX corrupted: answering as some other CPU (e.g. acking its
+        // TLB flushes) would be worse than stopping this one.
+        cpu::halt_forever();
+    }
+    index
+}
+
+/// CPUs online that serve IPIs, as a bitmask by index.
+pub fn ipi_targets() -> u32 {
+    IPI_MASK.load(Ordering::Acquire)
+}
+
+/// APIC ID of CPU `index` (0xFF if unknown: `ipi::send` ignores it).
+pub fn apic_id_of(index: usize) -> u32 {
+    SLOTS
+        .get(index)
+        .map_or(0xFF, |s| s.lapic_id.load(Ordering::Relaxed))
+}
+
+/// Whether another CPU is panicking (the NMI handler then halts).
+pub fn stopping() -> bool {
+    let owner = PANIC_OWNER.load(Ordering::Acquire);
+    owner != NO_OWNER && owner != this_cpu()
+}
+
+/// Called first thing on a panic. The first CPU to panic becomes the
+/// owner and stops every other CPU that serves IPIs with an NMI (which
+/// `cli` does not block); a CPU that panics after that halts at once, so
+/// the owner's report is the one printed. Lock-free.
+pub fn stop_others() {
+    let me = this_cpu();
+    if let Err(owner) =
+        PANIC_OWNER.compare_exchange(NO_OWNER, me, Ordering::AcqRel, Ordering::Acquire)
+        && owner != me
+    {
+        cpu::halt_forever();
+    }
+    let targets = ipi_targets() & !(1u32 << me);
+    for index in 0..gdt::MAX_CPUS {
+        if targets & (1 << index) != 0 {
+            ipi::send_nmi(index);
+        }
+    }
+}
+
+/// The function, argument and result of the current [`call_on`].
+struct Call {
+    /// Number of this call: an answer from an earlier, timed-out call
+    /// carries an older one and is dropped.
+    seq: u64,
+    target: usize,
+    function: fn(u64) -> u64,
+    argument: u64,
+    result: Option<u64>,
+}
+
+/// One call at a time; the target takes the request and stores the result.
+/// An `IrqSpinLock`: a late call IPI (after a timeout) may reach the CPU
+/// that is making the next call, and must not find the lock held by the
+/// code it interrupted.
+static CALL: IrqSpinLock<Option<Call>> = IrqSpinLock::new(None);
+static CALL_BUSY: AtomicBool = AtomicBool::new(false);
+static CALL_SEQ: AtomicU64 = AtomicU64::new(0);
+/// How long [`call_on`] waits for the answer, in TSC cycles.
+const CALL_TIMEOUT: u64 = 5_000_000_000;
+
+/// Runs `function(argument)` on CPU `index`, in its IPI handler
+/// (interrupts off, must be short and must not block), and returns the
+/// result; `None` if that CPU does not serve IPIs, is the current one, or
+/// does not answer in time. Never from an interrupt handler, and never
+/// while holding a lock the target may need. Its waits serve TLB
+/// shootdowns, so another CPU's shootdown never waits for it.
+pub fn call_on(index: usize, function: fn(u64) -> u64, argument: u64) -> Option<u64> {
+    if index == this_cpu() || ipi_targets() & (1u32.checked_shl(index as u32)?) == 0 {
+        return None;
+    }
+    let start = cpu::rdtsc();
+    while CALL_BUSY
+        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        if cpu::rdtsc().wrapping_sub(start) > CALL_TIMEOUT {
+            return None;
+        }
+        tlb::poll();
+        core::hint::spin_loop();
+    }
+    let seq = CALL_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    *CALL.lock() = Some(Call {
+        seq,
+        target: index,
+        function,
+        argument,
+        result: None,
+    });
+    ipi::send(index, ipi::VECTOR_CALL);
+    let start = cpu::rdtsc();
+    let result = loop {
+        if let Some(r) = CALL.lock().as_ref().and_then(|c| c.result) {
+            break Some(r);
+        }
+        if cpu::rdtsc().wrapping_sub(start) > CALL_TIMEOUT {
+            break None;
+        }
+        tlb::poll();
+        core::hint::spin_loop();
+    };
+    // A late answer lands in an empty slot (the handler checks `target`).
+    *CALL.lock() = None;
+    CALL_BUSY.store(false, Ordering::Release);
+    result
+}
+
+/// The [`ipi::VECTOR_CALL`] handler.
+pub(super) fn on_call_ipi() {
+    let me = this_cpu();
+    let request = CALL
+        .lock()
+        .as_ref()
+        .filter(|c| c.target == me && c.result.is_none())
+        .map(|c| (c.seq, c.function, c.argument));
+    if let Some((seq, function, argument)) = request {
+        let value = function(argument);
+        if let Some(c) = CALL.lock().as_mut().filter(|c| c.seq == seq) {
+            c.result = Some(value);
+        }
+    }
+    ipi::eoi();
+}
+
+/// What [`selftest`] checked.
+#[derive(Clone, Copy, Debug)]
+pub struct SmpSelftest {
+    /// APs that answered a `call_on` with their own index.
+    pub answered: usize,
+    /// Result of the TLB shootdown test (`None`: fewer than two CPUs).
+    pub tlb: Option<crate::mm::vmm::TlbTest>,
+}
+
+/// Boot self-test of the IPI paths: every AP that serves IPIs must run a
+/// function and return its own index (checks delivery and `this_cpu`), and
+/// one AP must see a remapped page's new frame (checks the shootdown).
+pub fn selftest() -> Result<SmpSelftest, &'static str> {
+    fn my_index(_: u64) -> u64 {
+        this_cpu() as u64
+    }
+    fn read_word(virt: u64) -> u64 {
+        // SAFETY: only called by the TLB self-test, with the address of
+        // its test page. The test keeps the page mapped, and its frames
+        // allocated, until this call has answered; if it times out the
+        // test leaves both mapped and leaks them, so even a late run reads
+        // a live frame. 8-aligned.
+        unsafe { (virt as *const u64).read_volatile() }
+    }
+    let targets = ipi_targets() & !1;
+    let mut answered = 0;
+    let mut first = None;
+    for index in 1..gdt::MAX_CPUS {
+        if targets & (1 << index) == 0 {
+            continue;
+        }
+        match call_on(index, my_index, 0) {
+            Some(v) if v == index as u64 => answered += 1,
+            Some(_) => return Err("an AP reported the wrong CPU index"),
+            None => return Err("an AP did not answer a call"),
+        }
+        first.get_or_insert(index);
+    }
+    let tlb = match first {
+        Some(ap) => Some(crate::mm::vmm::tlb_selftest(|v| call_on(ap, read_word, v))?),
+        None => None,
+    };
+    Ok(SmpSelftest { answered, tlb })
 }

@@ -210,6 +210,18 @@ extern "C" fn trap_dispatch(frame: &mut TrapFrame) {
     // restores the interrupted code's AC from the frame.
     super::usercopy::clac();
     match u8::try_from(frame.vector) {
+        // Phase 9b IPIs: handled before the IRQ core, which would also run
+        // scheduler code (`preempt_if_requested`) that APs must not reach.
+        Ok(super::ipi::VECTOR_CALL) => super::smp::on_call_ipi(),
+        Ok(super::ipi::VECTOR_TLB) => super::tlb::on_ipi(),
+        // Any other kernel vector on an AP (the TPR lets 0xF0–0xFF in):
+        // acknowledge and drop it, never into the IRQ core. 0xFF is the
+        // spurious vector, which takes no EOI.
+        Ok(v) if v >= 0xF0 && super::smp::this_cpu() != 0 => {
+            if v != super::irq::APIC_SPURIOUS_VECTOR {
+                super::ipi::eoi();
+            }
+        }
         Ok(v) if v >= super::irq::FIRST_INTERRUPT_VECTOR => super::irq::dispatch(v),
         _ => super::exceptions::handle(frame),
     }

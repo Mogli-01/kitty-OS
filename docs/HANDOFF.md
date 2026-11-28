@@ -1733,3 +1733,41 @@ Formato:
 - **Proteções de segurança alteradas:** nenhuma desligada. Os APs correm com W^X, NX, SMEP/SMAP/UMIP iguais aos do BSP.
 - **Para o Codex:** acrescentar à CI os casos com `-smp 4` (ver INTERFACES.md, "Vários CPUs"). O #111 já tem o padrão do `KITTY_QEMU` com `-smp 4`.
 - **Próximo passo:** 9b, com o scheduler nos APs (run queue partilhada primeiro), IPIs pelo LAPIC, TLB shootdown, `set_kernel_stack`/GS por CPU e "stop all" no pânico.
+
+### [2026-11-28] — CLAUDE (Fase 9b)
+- **Feito:**
+  - IPIs pelo LAPIC (`ipi.rs`) e identidade do CPU por `rdtscp`/`TSC_AUX` (`smp::this_cpu`);
+  - `smp::call_on`;
+  - TLB shootdown (`tlb.rs`) chamado pelo `unmap_4k`;
+  - paragem dos outros CPUs no pânico (NMI);
+  - APs à espera com interrupções ligadas, só para vetores do kernel;
+  - D-070.
+  - Branch `claude/fase9b-ipi`, base `claude/fase9a-smp-boot` (#118).
+- **Testes:**
+  - com 4 CPUs, cada AP responde com o seu índice;
+  - um AP vê a página remapeada para a frame nova;
+  - com `selftest-tlb-stale` o teste **deteta** a entrada desatualizada;
+  - com `selftest-smp-ap-panic` o pânico de um AP é reportado;
+  - os modos xAPIC e LAPIC-scheduler do driver funcionam com 4 CPUs;
+  - regressão completa.
+- **Revisão de segurança:** nada explorável a partir do user space. Corrigido:
+  - acks por geração (o bitmask permitia confirmar sem fazer flush);
+  - flush ao entrar no `IPI_MASK`;
+  - número de sequência no `call_on`;
+  - dono único do pânico;
+  - o autoteste nunca liberta frames que um AP ainda possa ler;
+  - vetores inesperados num AP;
+  - LVTs opcionais mascaradas;
+  - IPIs só para CPUs do `IPI_MASK`;
+  - flush completo que respeita o PGE;
+  - `poll` nas esperas do `call_on`;
+  - índice inválido pára o CPU.
+- **Proteções de segurança alteradas:** ATIVA: TLB shootdown entre CPUs.
+- **Para o Codex:**
+  - **regra nova para drivers:** não ficar à espera ativa com interrupções desligadas fora de um spinlock (ver INTERFACES.md, "Interrupções");
+  - casos de CI com `-smp 4` e as features `selftest-tlb-stale` e `selftest-smp-ap-panic`.
+- **Próximo passo (9c):**
+  - o scheduler nos APs (run queue partilhada);
+  - `set_kernel_stack`/GS/TSS por CPU;
+  - shootdown dos espaços de user (que CPUs os carregaram);
+  - baixar o TPR dos APs quando o I/O APIC puder mandar IRQs para eles.

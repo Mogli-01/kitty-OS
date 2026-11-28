@@ -166,7 +166,7 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     }
     let smp = arch::x86_64::smp::start_aps(prot);
     kprintln!(
-        "[smp] {} of {} CPUs online ({} refused, {} skipped, {} silent){}",
+        "[smp] {} of {} CPUs online ({} refused, {} skipped, {} silent){}{}",
         smp.online,
         smp.reported,
         smp.refused,
@@ -176,8 +176,38 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
             " -- WARNING: boot CPU APIC ID differs from the bootloader's, APs not started"
         } else {
             ""
+        },
+        if smp.online > 1 && !smp.ipis {
+            " -- APs parked without IPIs"
+        } else {
+            ""
         }
     );
+    match arch::x86_64::smp::selftest() {
+        Ok(r) => match r.tlb {
+            Some(mm::vmm::TlbTest::Coherent) => kprintln!(
+                "[smp] IPI self-test passed: {} APs answered, TLB shootdown made a remap visible ({} shootdowns so far)",
+                r.answered,
+                arch::x86_64::tlb::count()
+            ),
+            Some(mm::vmm::TlbTest::Stale) => kprintln!(
+                "[smp] TLB self-test: an AP kept a stale entry (shootdown disabled by selftest-tlb-stale)"
+            ),
+            None => kprintln!("[smp] IPI self-test skipped (no AP serves IPIs)"),
+        },
+        Err(why) => panic!("SMP IPI self-test failed: {}", why),
+    }
+    #[cfg(feature = "selftest-smp-ap-panic")]
+    {
+        fn boom(_: u64) -> u64 {
+            panic!("AP panic self-test");
+        }
+        // The AP's panic stops this CPU (NMI) and ends the test; getting
+        // an answer back means it did not panic.
+        if arch::x86_64::smp::call_on(1, boom, 0).is_some() {
+            panic!("selftest-smp-ap-panic: AP 1 did not panic");
+        }
+    }
     assert!(mm::user::selftest(), "user-copy self-test failed");
     kprintln!("[mm] user-copy self-test passed (round trip, fault recovery, range checks)");
     #[cfg(feature = "selftest-smap")]

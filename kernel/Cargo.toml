@@ -34,6 +34,12 @@ selftest-irq-pit = []
 # Phase 9a: the first AP is given a wrong expected APIC ID and must refuse
 # to go online (run with several CPUs; expect "1 refused").
 selftest-smp-refuse = []
+# Phase 9b: TLB shootdown turned off; the SMP self-test must then report a
+# stale TLB entry on an AP (proves the test catches a missing flush).
+selftest-tlb-stale = []
+# Phase 9b: AP 1 panics in a call; the panic must stop the other CPUs and
+# be reported (expect-panic, "AP panic self-test").
+selftest-smp-ap-panic = []
 # Opt in to the boot-CPU xAPIC controller while validating the handover.
 xapic = ["dep:kitty-acpi", "dep:kitty-apic"]
 selftest-xapic = ["xapic", "selftest-irq-pit"]

@@ -1384,3 +1384,35 @@ normal `--initrd` valida o arquivo no host antes de preparar o meio.
   - não há IPIs nem TLB shootdown. Hoje é seguro porque um AP parado só toca na sua pilha;
   - `set_kernel_stack`, o GS do user mode e a verificação de `swapgs` ainda usam o CPU 0;
   - um pânico num AP só para esse AP (falta um "stop all").
+
+### D-070 — Fase 9b: IPIs, TLB shootdown e paragem no pânico (2026-11-28, CLAUDE)
+- **Porquê antes do scheduler:**
+  - sem TLB shootdown, um AP podia guardar a tradução de uma página que o BSP desmapeou e libertou. Por exemplo, a pilha de uma thread morta;
+  - o AP continuaria a escrever numa frame que já é de outro, ou seja, um use-after-free feito pelo hardware;
+  - por isso os APs só correm threads depois disto (9c).
+- **Identidade do CPU:**
+  - o índice vai para `IA32_TSC_AUX` e lê-se com `rdtscp`. É independente do GS, ao contrário de ler o bloco por CPU, que numa NMI dentro da janela de entrada pode ainda ser o do user (D-063);
+  - um AP sem `rdtscp` é recusado;
+  - o user space também pode ler o índice (`rdtscp`/`rdpid`), mas um número de CPU não é segredo.
+- **LAPIC:**
+  - o kernel mapeia a página para si: o driver do Codex nunca pode escrever o ICR;
+  - só se mandam IPIs Fixed em 0xF1/0xF2 e NMIs, a um CPU concreto do `IPI_MASK`;
+  - nunca INIT/SIPI nem broadcasts, porque os APs não usados têm outra IDT e um interrupt podia reiniciar a máquina;
+  - se o LAPIC do BSP estiver desligado por software, em modo x2APIC ou desligado, não há IPIs e os APs ficam parados como na 9a. O kernel não mexe no encaminhamento do 8259 que o firmware deixou.
+- **APs:**
+  - LVTs mascaradas (as opcionais também, pelo registo de versão) e TPR = 0xE0;
+  - só os vetores 0xF0–0xFF chegam, por isso nunca corre um handler de dispositivo nem código do scheduler num AP;
+  - qualquer vetor do kernel que não seja um IPI conhecido leva EOI e é ignorado.
+- **TLB shootdown:**
+  - um pedido de cada vez;
+  - acks por CPU e numerados por geração (`fetch_max`). Com um bitmask partilhado, um `poll` aninhado podia confirmar o pedido seguinte sem o ter feito (revisão de segurança);
+  - o `poll` corre com interrupções desligadas;
+  - os spinlocks chamam `poll` enquanto esperam, para quebrar o deadlock clássico do iniciador que tem um `IrqSpinLock` e espera por um alvo que espera por esse lock com IF = 0;
+  - o pedido corre todo com IF = 0;
+  - timeout ⇒ pânico (continuar seria inseguro);
+  - um AP faz um flush completo logo depois de entrar no `IPI_MASK`, para cobrir o que foi desmapeado antes de ele estar na lista.
+- **Custo:** um IPI por página desmapeada. Não é problema hoje (só o autoteste os gera com 4 CPUs); juntar num pedido por intervalo fica para quando for medido.
+- **Pânico:** o primeiro CPU (`PANIC_OWNER`) pára os outros com NMI. Um segundo pânico pára esse CPU logo, para o relatório do primeiro ser o que aparece.
+- **Ainda não (9c):**
+  - os espaços de user só são carregados pelo BSP, por isso libertá-los ainda não precisa de shootdown. Na 9c vai ser preciso saber que CPUs os usaram;
+  - `set_kernel_stack` e o GS do user mode ainda são do CPU 0.

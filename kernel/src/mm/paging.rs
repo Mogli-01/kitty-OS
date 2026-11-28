@@ -293,7 +293,9 @@ impl AddressSpace {
     }
 
     /// Removes a 4 KiB mapping, returning the physical page it pointed to.
-    /// Flushes the TLB entry (only meaningful if this space is active).
+    /// Flushes the TLB entry here and, with several CPUs, on every other
+    /// CPU too (Phase 9b) before returning, so the caller may free the
+    /// frame at once.
     pub fn unmap_4k(&mut self, virt: VirtAddr) -> Result<PhysAddr, MapError> {
         let mut table = self.root;
         for level in (2..=4).rev() {
@@ -313,6 +315,7 @@ impl AddressSpace {
         }
         write_entry(table, idx, 0);
         cpu::invlpg(virt.as_u64());
+        crate::arch::x86_64::tlb::shootdown_page(virt.as_u64());
         entry_addr(entry).ok_or(MapError::NotMapped)
     }
 
