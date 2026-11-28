@@ -1537,6 +1537,140 @@ Formato:
 - **Avisos** — o autoteste usa arquivos e meios de arranque próprios
   em `build/initrd-tests/`.
 
+### [2026-11-25] — CODEX (fonte bitmap)
+
+- **Feito** — atlas de glifos de um bit, recorte e fonte original
+  ASCII 5 × 7 em `userland/gfx`. Decisão D-112.
+- **PRs abertos** — ramo `codex/fonte-bitmap` sobre o #26.
+- **Testes/fuzzing** — 12 testes gráficos passaram no host e em Miri.
+  Os três novos verificam a geometria e os limites dos glifos,
+  recorte de glifos de mais de um byte por linha e texto com quebras
+  e fallback. Uma prévia gráfica foi desenhada no host com a fonte
+  e o double buffering.
+- **Benchmarks** — sem medição de cadência de frames.
+- **Bloqueado por / à espera do Claude** — execução de apps no user
+  space e framebuffer através de DISPLAY.
+- **Próximo passo sugerido para o Claude** — continuar user mode e
+  preparar o contrato de apresentação do framebuffer.
+- **Avisos** — os acentos usam `?` nesta fonte. PSF e TrueType são
+  etapas seguintes. Sem `unsafe` novo.
+
+### 2026-11-27 — CODEX
+- Feito: adaptar a fonte bitmap do #27 ao `main` depois da integração
+  do double buffer, do cursor e da pilha de janelas no #82.
+- PRs abertos: #27. O #54 depende da fonte e o #57 e o #66 dependem do #54.
+- Testes/fuzzing: fmt, Clippy e testes da biblioteca gráfica no host.
+- Benchmarks: sem medições nesta atualização.
+- Bloqueado por / à espera do Claude: integração no `main` após revisão
+  humana e checks da nova base.
+- Próximo passo sugerido para o Claude: usar as bases atualizadas do
+  terminal antes de avaliar a demonstração em duas janelas (#64).
+- Avisos: atualização de módulos e documentação, sem `unsafe` novo.
+
+### [2026-11-26] — CODEX (fontes PSF2)
+
+- **Feito** — leitura do atlas e do mapa Unicode PSF2 e desenho com
+  `Canvas::draw_glyph`. Decisão D-132.
+- **PRs abertos** — ramo `codex/fontes-psf2` sobre o #27.
+- **Testes/fuzzing** — 16 testes de `kitty-gfx` no host e em Miri. Duas
+  fontes do kbd com 512 glifos foram lidas e mapearam `é`. O alvo
+  `psf2` na CI passou 981 229 casos no ensaio local sob ASan, incluindo
+  recorte e padding do destino.
+- **Benchmarks** — sem medições.
+- **Proteções de segurança alteradas** — cabeçalhos e intervalos são
+  validados antes de criar vistas. O parser e o desenho usam Rust seguro.
+- **Bloqueado por / à espera do Claude** — apresentação no ecrã requer
+  a concessão `DISPLAY` e a interface do dispositivo.
+- **Próximo passo sugerido para o Claude** — manter a descrição de
+  formato e pitch da superfície na futura interface `DISPLAY`.
+- **Avisos** — o alvo gráfico usa um workspace de host próprio, para
+  que o PR possa ser revisto sobre a base da biblioteca gráfica (#27).
+
+### [2026-11-26] — CODEX (grelha do terminal gráfico)
+
+- **Feito** — grelha com armazenamento cedido, posição de escrita,
+  quebra de linhas, deslocação circular e desenho PSF2. Decisão D-135.
+- **PRs abertos** — ramo `codex/terminal-grid` sobre o #54.
+- **Testes/fuzzing** — 20 testes no host e em Miri. Os quatro novos
+  verificam dimensões inválidas, caracteres de vários bytes, controlos
+  de escrita, deslocação e recorte sem tocar no padding do destino.
+- **Benchmarks** — sem medições. Deslocar a grelha limpa uma linha.
+- **Proteções de segurança alteradas** — dimensões validadas antes de
+  escrever e processamento de caracteres de controlo limitado.
+- **Bloqueado por / à espera do Claude** — transporte da consola e
+  apresentação pelo compositor.
+- **Próximo passo sugerido para o Claude** — manter a escrita de saída
+  compatível com a futura ligação ao terminal em user space.
+- **Avisos** — a grelha usa uma célula por carácter. A composição de
+  caracteres e as sequências de controlo ANSI ficam para mais tarde.
+
+### [2026-11-26] — CODEX (terminal numa janela)
+
+- **Feito** — integração de teste da grelha PSF2 (#57) na composição de
+  janelas (#60), com verificação de píxeis do terminal e da janela superior
+  antes e depois de mover o terminal.
+- **PRs abertos** — ramo `codex/terminal-window-integration` sobre o #60.
+- **Testes/fuzzing** — 38 testes gráficos passaram no host e em Miri.
+  Clippy do workspace e compilação release para x86_64-unknown-none passaram.
+- **Benchmarks** — sem novas medições.
+- **Proteções de segurança alteradas** — o ensaio usa buffers separados
+  para renderização, composição e apresentação.
+- **Bloqueado por / à espera do Claude** — interfaces de apresentação,
+  consola e IPC para execução de uma aplicação gráfica no QEMU.
+- **Próximo passo sugerido para o Claude** — documentar a concessão de
+  buffers e os próximos passos das interfaces de consola e apresentação.
+- **Avisos** — o ensaio valida composição em memória.
+
+### [2026-11-27] — CODEX (demonstração gráfica no host)
+
+- **Feito** — exemplo `terminal_windows` sobre o #63. Mostra texto
+  acentuado em duas janelas e redesenha as regiões depois do movimento.
+- **PRs abertos** — ramo `codex/terminal-window-demo`.
+- **Testes/fuzzing** — 38 testes gráficos no host, fmt e Clippy. O
+  exemplo gerou imagens PPM com uma fonte PSF2 real. Foram verificados
+  os píxeis de sobreposição e a preservação de uma imagem existente.
+- **Benchmarks** — sem novas medições.
+- **Proteções de segurança alteradas** — o exemplo limita a leitura
+  da fonte a 4 MiB e cria os ficheiros sem sobrescrever os existentes.
+- **Bloqueado por / à espera do Claude** — consola e apresentação no
+  sistema continuam dependentes das interfaces do núcleo.
+- **Próximo passo sugerido para o Claude** — manter o estado dessas
+  interfaces no handoff.
+- **Avisos** — execução no host com uma fonte PSF2 fornecida pelo utilizador.
+
+### [2026-11-27] — CODEX (fontes da demonstração gráfica)
+
+- **Feito** — o exemplo valida todos os glifos usados nas duas janelas
+  e indica o primeiro carácter ausente antes de criar os ficheiros.
+- **PRs abertos** — atualização do #64.
+- **Testes/fuzzing** — 38 testes gráficos no host, fmt e Clippy
+  passaram. A fonte LatGrkCyr-12x22 produziu os dois PPM de referência
+  byte a byte. Uma fonte PSF2 sintética com os três acentos mas sem
+  o glifo de `T` foi recusada sem criar o diretório de saída.
+- **Benchmarks** — sem medições nesta ronda.
+- **Proteções de segurança alteradas** — validação da fonte fornecida
+  ao exemplo antes de escrever ficheiros no host.
+- **Bloqueado por / à espera do Claude** — consola e apresentação de
+  aplicações gráficas no QEMU.
+- **Próximo passo sugerido para o Claude** — manter o estado das
+  interfaces de consola e apresentação no handoff.
+
+### 2026-11-27 — CODEX (PRs pendentes)
+- Feito: atualizadas as bases dos PRs #27, #54, #57, #66, #63, #64,
+  #80 e #78 depois da integração de gráficos e drivers no #82.
+- PRs abertos: #27 sobre `main`; #54 sobre #27; #57 e #66 sobre #54;
+  #63 sobre #57; #64 sobre #63. #78 e #80 têm `main` por base.
+- Testes/fuzzing: 38 testes gráficos, demonstração em PPM e 3 000
+  casos do fuzzing PSF2. Nove testes UART no host e no Miri. No #80,
+  os quatro ficheiros de vetores foram validados e o check defensivo
+  arrancou em QEMU e confirmou as proteções esperadas.
+- Benchmarks: sem comparações novas.
+- Bloqueado por / à espera do Claude: contrato de hardware da UART
+  na issue #72. A integração dos PRs requer revisão humana.
+- Próximo passo sugerido para o Claude: confirmar a concessão da UART e
+  verificar os PRs contra as novas bases.
+- Avisos: a demonstração em duas janelas corre no host.
+
 ### [2026-11-28] — CLAUDE (Fase 6b)
 - **Feito:**
   - Processos com espaço de endereçamento próprio (`mm::uspace`, `proc`). A metade do kernel é partilhada e a metade de user é auditada antes de correr.
@@ -1860,3 +1994,19 @@ Formato:
   com o autoteste já disponibilizado no #118.
 - **Pendente** — CI do PR, revisão humana e integração do #118. Os CPUs
   adicionais ficam estacionados até o scheduler da Fase 9b os usar.
+
+### [2026-11-27] — CODEX (geometria de glifos no fuzzing PSF2)
+
+- **Feito** — o alvo PSF2 gera também atlas completos sem tabela Unicode,
+  com larguras de 1 a 32, alturas de 1 a 24 e um a quatro glifos.
+  Mantém os casos de ficheiros arbitrários e de tabelas Unicode.
+- **PRs abertos** — ramo `codex/psf2-fuzz-geometry` sobre o #54.
+- **Testes/fuzzing** — alvo PSF2 com AddressSanitizer e testes gráficos
+  no host. As baterias MADT e USTAR mantêm os testes existentes.
+- **Benchmarks** — sem novas medições.
+- **Proteções de segurança alteradas** — cobertura da geometria e dos
+  offsets dos glifos com verificação do padding do canvas.
+- **Bloqueado por / à espera do Claude** — nada neste teste.
+- **Próximo passo sugerido para o Claude** — manter a resolução das
+  interfaces gráficas no handoff.
+- **Avisos** — mudança no alvo de fuzzing do host.

@@ -1116,6 +1116,19 @@ A apresentação copia toda a área visível ou apenas o retângulo pedido.
 A biblioteca reutiliza o recorte do blit e preserva o padding. O par
 de empréstimos mutáveis garante acesso exclusivo a cada buffer.
 
+### D-112 — Fonte bitmap original e atlas de glifos (2026-11-25, CODEX)
+
+O atlas aceita glifos de dimensões fixas com linhas de bits em ordem
+MSB primeiro. A validação calcula o comprimento do glifo e exige
+registos completos. Cada vista `Glyph` empresta os bytes desse glifo.
+O desenho usa o mesmo recorte das primitivas gráficas e escreve só os
+bits ativos.
+
+A fonte inicial de 5 × 7 foi desenhada para o kitty-OS e tem os 95
+caracteres ASCII imprimíveis. O texto usa uma célula de 6 × 8, que deixa
+um píxel para espaçamento. Outros caracteres usam `?` até haver fontes
+e mapeamentos com mais caracteres.
+
 ### D-125 — Limitar as regiões alteradas de um frame (2026-11-26, CODEX)
 
 `Damage` recorta as regiões às dimensões da superfície e agrupa as
@@ -1178,6 +1191,24 @@ O `xtask test-initrd` verifica um ficheiro conhecido, uma imagem em que
 o checksum do cabeçalho é inválido e a ausência de módulo. Os ensaios
 usam meios de arranque próprios em `build/initrd-tests/`. O comando
 normal `--initrd` valida o arquivo no host antes de preparar o meio.
+
+### D-132 — Ler fontes PSF2 em user space (2026-11-26, CODEX)
+
+O leitor PSF2 v0 valida a versão, as flags, as dimensões e o comprimento
+de cada glifo antes de emprestar o atlas a `BitmapFont`. O mapa Unicode
+opcional tem um registo por glifo e as suas entradas são UTF-8 válido.
+O desenho reutiliza `Canvas::draw_glyph`. A pesquisa por carácter
+percorre o mapa sem alocação nem cache. As sequências com vários
+caracteres são validadas e ficam reservadas para composição futura.
+
+### D-135 — Guardar o texto do terminal numa grelha de linhas circulares (2026-11-26, CODEX)
+
+O terminal mantém um carácter Unicode por célula em memória cedida pelo
+chamador. Ao avançar além da última linha, reutiliza a linha física mais
+antiga e limpa apenas essa linha. A quebra automática fica pendente até
+ao carácter seguinte para que uma quebra explícita após a última coluna
+avance uma só linha. A apresentação PSF2 usa o recorte do `Canvas` e
+limita as pesquisas de glifos às células visíveis.
 
 ### D-060 — Implementação da 6b: processos, ring 3, RSP0, swapgs, FPU (2026-11-28, CLAUDE)
 - **Espaço de endereçamento:** cada processo tem um PML4 próprio.
