@@ -220,9 +220,13 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         }
         Err(why) => panic!("PCI topology self-test failed: {}", why),
     }
+    // Keep inventory diagnostics on the developer's serial console.
     match devices::pci::enumerate() {
-        Ok(count) => kprintln!("[pci] enumerated {} function(s)", count),
-        Err(error) => kprintln!("[pci] enumeration unavailable ({:?})", error),
+        Ok(count) => console::debug_print(format_args!("[pci] enumerated {} function(s)\n", count)),
+        Err(error) => console::debug_print(format_args!(
+            "[pci] enumeration unavailable ({:?})\n",
+            error
+        )),
     }
 
     // ACPI: find and validate the MADT. Without it, stay on the 8259 PIC.
