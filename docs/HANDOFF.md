@@ -2327,3 +2327,14 @@ Formato:
   e do xtask, fmt e Clippy.
 - **Proteções** — nenhuma nova operação `unsafe`. O framebuffer é
   devolvido pela lease e o tempo de arranque não espera pela animação.
+
+### [2026-11-28] — CODEX (benchmark de syscalls)
+
+- **Feito** — o xtask lê a medição da syscall mínima em Ring 3 e
+  publica sete amostras depois do aquecimento. A CI arquiva a medição
+  BIOS/release e a saída série.
+- **Testes** — 17 testes do xtask e Clippy. QEMU 10.0.13 em BIOS e UEFI
+  release. Repetido também o benchmark cooperativo em BIOS release.
+- **Resultados** — medianas de 1 473 ciclos TSC em BIOS e 1 247 em UEFI.
+  Medição emulada, sem limiar de regressão.
+- **Proteções** — reutiliza o autoteste existente do núcleo.

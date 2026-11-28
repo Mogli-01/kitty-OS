@@ -103,7 +103,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | PREP-15: campos `uid`/`gid` no processo e pontos de auditoria nas syscalls sensíveis (sem efeito até à Fase 15) | CLAUDE | TODO |
 | SEGURANÇA: SMEP, SMAP, UMIP ativos | CLAUDE | FEITO |
 | Biblioteca de syscalls para userland | CODEX | TODO |
-| Benchmark de ciclos por syscall | CODEX | TODO |
+| Benchmark de ciclos por syscall | CODEX | `cargo xtask bench-syscall` em BIOS e UEFI. A CI guarda o relatório BIOS/release. |
 | Fuzzing das syscalls | CODEX | TODO |
 | Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | TODO |
 
