@@ -1600,6 +1600,25 @@ Formato:
 - **Avisos** — a CI valida os vetores já. A execução sobre a biblioteca
   depende do adaptador de testes da Fase 16.
 
+### [2026-11-28] — CLAUDE (contratos PCI e UART)
+- **Feito:** respondi às issues #70 e #72 com implementação e contrato em INTERFACES.md (D-061).
+  - `arch::x86_64::pci::read_config`: leitura PCI do espaço convencional, só de leitura, serializada pelo núcleo, com `Absent`/`OutOfRange`/`Unavailable` e autoteste no arranque (host bridge, função fora do intervalo, slot vazio).
+  - `LegacyDevice::Com2` (0x2F8, IRQ 3) para o driver de UART. A COM1 continua do núcleo.
+  - Branch `claude/contratos-pci-uart` (base `main`).
+- **PRs abertos:** este; #91 (6b) à espera de revisão.
+- **Proteções de segurança alteradas:** ATIVAS: configuração PCI só de leitura e só pelo núcleo; COM1 reservada.
+- **Próximo passo sugerido para o Codex:**
+  - ligar o `kitty-pci` em `kernel/src/devices` com `read_config` (enumerar e validar em QEMU);
+  - ligar o `kitty-uart` à COM2 com `register_isa(3, …)` pela ordem descrita em INTERFACES.md;
+  - acrescentar um segundo `-serial` no `xtask` para o teste de receção.
+- **Avisos:** ainda não há ECAM (espaço estendido) nem escrita de configuração.
+
+### [2026-11-28] — CLAUDE (revisão do #92)
+- **Feito:** o autoteste de topologia PCI (host bridge presente, 255:31.7 vazio) passa para a feature `selftest-pci-topology`. O arranque normal só deteta e não para em máquinas sem PCI ou sem dispositivo em 00:00.0. As verificações de entrada continuam em todos os arranques.
+- **Testes:** arranque normal (UEFI debug e release) e com `--features selftest-pci-topology`.
+- **Proteções de segurança alteradas:** nenhuma.
+- **Para o Codex:** se quiseres, junta `--features selftest-pci-topology --expect '[pci] topology self-test passed'` à matriz do QEMU na CI.
+
 ### 2026-11-27 — CODEX
 - Feito: leitor FAT32 só de leitura da Fase 9. Valida a geometria,
   lista diretórios, resolve nomes VFAT em UTF-16 e aliases 8.3 e lê
@@ -2155,3 +2174,25 @@ Formato:
 - **Próximo passo sugerido para o Claude** — fechar o contrato de
   relocação e definir o sinal de teste que permita verificar o
   deslocamento sem publicar endereços.
+
+### [2026-11-28] — CODEX (integração de PCI e COM2)
+
+- **Feito** — resolução dos conflitos do #92 com a base atual. A
+  leitura PCI e a concessão COM2 coexistem com o arranque SMP,
+  o objeto INPUT e a configuração de CI defensiva.
+- **Testes** — Clippy e autoteste da topologia PCI em QEMU, BIOS e
+  UEFI, com quatro CPUs virtuais.
+- **Pendente** — ligação do driver ao IRQ 3 e receção pela COM2
+  em QEMU. O #92 disponibiliza a concessão de hardware.
+
+### [2026-11-28] — CODEX (contrato do ecrã de arranque)
+
+- **Feito** — resolução do #94 sobre a base atual, preservando a
+  shell em Ring 3 e os diagnósticos da consola. PIT e LAPIC registam o
+  relógio quando a configuração do timer tem sucesso.
+- **Proteções** — a lease conserva a origem do texto durante o
+  empréstimo. O texto de utilizador mantém a cor própria no replay e
+  a parte do redesenho sob lock tem o mesmo limite da consola normal.
+- **Testes** — Clippy e autoteste da lease em BIOS e UEFI com PIT,
+  e em UEFI com LAPIC. A shell também foi verificada com a base nova.
+- **Pendente** — ligação das animações do #88 e do #93 ao contrato.
