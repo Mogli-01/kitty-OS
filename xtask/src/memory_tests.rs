@@ -49,6 +49,7 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
     for &(feature, report) in FAULTS {
         let fault_opts = Opts {
             bios: opts.bios,
+            cpus: opts.cpus,
             release: opts.release,
             initrd: opts.initrd.clone(),
             features: vec![feature.into()],

@@ -1,12 +1,38 @@
 use crate::arch::irq::{self, Vector};
 use crate::arch::legacy::{self, LegacyDevice, LegacyPorts};
+use crate::input::{self, KIND_KEY, KIND_LOST, KIND_MOUSE};
 use crate::kprintln;
 use crate::sync::IrqSpinLock;
-use kitty_ps2::{ControllerError, Ps2Input};
+use kitty_ps2::mouse::MouseReport;
+use kitty_ps2::{ControllerError, InputEvent, KeyAction, PortugueseKeyboard, Ps2Input};
 
 const KEYBOARD_IRQ: u8 = 1;
 const AUXILIARY_IRQ: u8 = 12;
 static DEVICES: IrqSpinLock<Option<Ps2Input<LegacyPorts>>> = IrqSpinLock::new(None);
+
+#[derive(Default)]
+struct KeyboardState {
+    layout: PortugueseKeyboard,
+    pressed: u128,
+}
+
+impl KeyboardState {
+    fn key_value(&mut self, code: u16, action: KeyAction) -> u32 {
+        let bit = 1_u128.checked_shl(u32::from(code)).unwrap_or(0);
+        match action {
+            KeyAction::Pressed => {
+                let repeated = self.pressed & bit != 0;
+                self.pressed |= bit;
+                if repeated { 2 } else { 1 }
+            }
+            KeyAction::Released => {
+                self.pressed &= !bit;
+                0
+            }
+            KeyAction::Tapped => 1,
+        }
+    }
+}
 
 fn on_keyboard_irq(_: Vector) {
     on_interrupt(KEYBOARD_IRQ);
@@ -24,26 +50,74 @@ fn on_interrupt(_line: u8) {
     // The status byte determines the source because both IRQs share DATA.
     devices.on_interrupt();
 
+    let event = devices.next_input();
+    drop(state);
+    let Some(event) = event else {
+        return;
+    };
     #[cfg(feature = "selftest-ps2-input")]
-    {
-        let event = devices.next_input();
-        drop(state);
-        log_test_event(_line, event);
+    log_test_event(_line, event);
+
+    static KEYBOARD: IrqSpinLock<Option<KeyboardState>> = IrqSpinLock::new(None);
+    match event {
+        InputEvent::Key(key) => {
+            let code = key.key as u16;
+            let (text, value) = {
+                let mut state = KEYBOARD.lock();
+                let keyboard = state.get_or_insert_with(KeyboardState::default);
+                (
+                    keyboard.layout.push(event),
+                    keyboard.key_value(code, key.action),
+                )
+            };
+            let text = text.as_ref().map_or(&[][..], |text| text.as_bytes());
+            let event = input::InputEvent {
+                kind: KIND_KEY,
+                code,
+                value,
+                ..input::InputEvent::default()
+            };
+            input::push_key(event, text);
+            if key.action == KeyAction::Tapped {
+                input::push_key(input::InputEvent { value: 0, ..event }, &[]);
+            }
+            #[cfg(feature = "selftest-ps2-input")]
+            if !text.is_empty() {
+                crate::console::debug_print(format_args!("[kbd-test] text {:02x?}\n", text));
+            }
+        }
+        InputEvent::Mouse(report) => input::push(mouse_event(report)),
+        InputEvent::Lost => {
+            *KEYBOARD.lock() = None;
+            input::push(input::InputEvent {
+                kind: KIND_LOST,
+                ..input::InputEvent::default()
+            });
+        }
+    }
+}
+
+fn mouse_event(report: MouseReport) -> input::InputEvent {
+    input::InputEvent {
+        kind: KIND_MOUSE,
+        value: u32::from(report.buttons.left)
+            | (u32::from(report.buttons.right) << 1)
+            | (u32::from(report.buttons.middle) << 2),
+        dx: i32::from(report.delta_x.unwrap_or_default()),
+        // The decoder uses screen coordinates. INPUT preserves positive-up Y.
+        dy: -i32::from(report.delta_y.unwrap_or_default()),
+        ..input::InputEvent::default()
     }
 }
 
 #[cfg(feature = "selftest-ps2-input")]
-fn log_test_event(line: u8, event: Option<kitty_ps2::InputEvent>) {
-    use kitty_ps2::{InputEvent, PortugueseKeyboard};
-
-    static LAYOUT: IrqSpinLock<Option<PortugueseKeyboard>> = IrqSpinLock::new(None);
-
+fn log_test_event(line: u8, event: InputEvent) {
     match event {
-        Some(InputEvent::Key(event)) => crate::console::debug_print(format_args!(
+        InputEvent::Key(event) => crate::console::debug_print(format_args!(
             "[kbd-test] {:?} {:?}\n",
             event.key, event.action
         )),
-        Some(InputEvent::Mouse(report)) => crate::console::debug_print(format_args!(
+        InputEvent::Mouse(report) => crate::console::debug_print(format_args!(
             "[mouse-test] IRQ{line} dx={:?} dy={:?} left={} right={} middle={}\n",
             report.delta_x,
             report.delta_y,
@@ -51,22 +125,9 @@ fn log_test_event(line: u8, event: Option<kitty_ps2::InputEvent>) {
             report.buttons.right,
             report.buttons.middle
         )),
-        Some(InputEvent::Lost) => {
+        InputEvent::Lost => {
             crate::console::debug_print(format_args!(
                 "[kbd-test] input lost\n[mouse-test] input lost\n"
-            ));
-        }
-        None => {}
-    }
-    if let Some(event) = event {
-        let bytes = LAYOUT
-            .lock()
-            .get_or_insert_with(PortugueseKeyboard::default)
-            .push(event);
-        if let Some(bytes) = bytes {
-            crate::console::debug_print(format_args!(
-                "[kbd-test] text {:02x?}\n",
-                bytes.as_bytes()
             ));
         }
     }

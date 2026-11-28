@@ -463,6 +463,7 @@ de reservar memória para o índice.
 impl<'a> InitrdFs<'a> {
     pub fn mount(bytes: &'a [u8]) -> Result<Self, Error>;
     pub fn lookup(&self, path: &str) -> Result<Inode<'a>, Error>;
+    pub fn directory(&self, path: &str) -> Result<Directory<'_, 'a>, Error>;
     pub fn read_dir(&self, path: &str) -> Result<ReadDir<'_, 'a>, Error>;
 }
 impl File<'_> {
@@ -470,7 +471,7 @@ impl File<'_> {
 }
 ```
 
-`lookup` e `read_dir` recebem caminhos absolutos canónicos UTF-8. A raiz
+Os métodos de `InitrdFs` recebem caminhos absolutos canónicos UTF-8. A raiz
 é `/`. Os restantes caminhos têm até 256 bytes depois da barra inicial.
 `lookup` devolve `Inode::Directory` ou `Inode::File(File)`. `read_dir`
 enumera os filhos diretos por ordem das componentes, incluindo diretórios
@@ -478,8 +479,12 @@ implícitos. `read_at` lê para um buffer Rust já validado, devolve zero no
 fim do ficheiro e preserva o resto do buffer. O inode de ficheiro e as
 entradas de diretório conservam o tempo de vida dos bytes do arquivo.
 
-O caminho por syscall depende de validação de ponteiros e direitos pelo
-núcleo. Esta interface é a primeira implementação da raiz do VFS.
+`Directory::lookup` e `Directory::directory` recebem um caminho canónico
+relativo, não vazio, com até 256 bytes. Cada vista contém apenas as entradas
+abaixo desse diretório e `Directory::read_dir` enumera os seus filhos
+diretos. A vista dura enquanto o chamador puder emprestar o índice. O
+núcleo valida ponteiros e direitos do handle antes de usar esta pesquisa
+na futura syscall `open_at`. Esta interface é a primeira implementação da raiz do VFS.
 
 `devices::init` cria a raiz a partir de `Platform::initrd`. O marcador
 `[vfs] initrd mounted read-only` confirma que o índice foi publicado.
@@ -487,6 +492,108 @@ núcleo. Esta interface é a primeira implementação da raiz do VFS.
 continua o arranque sem a raiz. `selftest-initrd` verifica a listagem e
 os bytes de `/etc/kitty.txt` no arquivo de teste e emite
 `[vfs] initrd read verified (/etc/kitty.txt)` quando ambos coincidem.
+
+### Aleatoriedade: `rng` e `kitty-crypto` (Fase 8a) — INSTÁVEL
+Fornece: CLAUDE (`kernel/src/rng.rs`, crate `crypto/` = `kitty-crypto`, D-066). Usa: núcleo (ASLR, KASLR, chaves) e user space (`random_fill`).
+```rust
+pub fn rng::fill(out: &mut [u8]);     // seguro em qualquer contexto
+pub fn rng::u64() -> u64;
+pub fn rng::below(bound: u64) -> u64; // sem enviesamento
+pub fn kitty_crypto::sha256::sha256(data: &[u8]) -> [u8; 32];
+pub fn kitty_crypto::chacha20::{block, xor_stream};
+pub fn kitty_crypto::{wipe, ct_eq};   // apagar segredos; comparar em tempo constante
+```
+- **Syscall 8, `random_fill(buf, len)`:** até 512 bytes por chamada, sem handle (não dá autoridade nenhuma).
+- **Arranque:** `[rng] seeded (RDSEED n words, RDRAND n words, r rejected, j jitter samples)`, com `-- WARNING ... weak entropy` se não houver fonte de hardware de confiança.
+- **Testes no host:** `cargo test -p kitty-crypto` corre os vetores oficiais (FIPS 180-4, RFC 8439), o "um milhão de a" e as fronteiras do padding. Isto responde ao ponto 4 da revisão do #80: o adaptador de host deixa de ser preciso, porque o crate já é testável no host.
+
+### Syscalls (Fase 6c) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscalls em `userland/`, shell).
+- **Entrada:** `syscall`. O número vai em `rax`, os argumentos em `rdi, rsi, rdx, r10, r8, r9` e o resultado em `rax` (`< 0` = erro, D-049). O `rcx`/`r11` são destruídos; todos os outros registos são preservados.
+- **Números e erros:** ver a tabela em `docs/FASE6.md` §3. A ABI é estável.
+- O processo começa com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`).
+- Um handle é um `u32` (índice + geração). Depois de `handle_close`, o número **nunca mais** é válido.
+- **`console_write`:** até 4096 B. Os caracteres de controlo (exceto `\n` e `\t`) e os invisíveis aparecem como `?`; o texto de user tem `[u] ` na série. **`console_read`:** devolve no máximo 512 B por chamada.
+- **`console_read`:** bloqueia até haver pelo menos 1 byte. Um processo morto enquanto espera acaba na mesma.
+- **Do lado do kernel (driver de teclado):** `console::input_push(&[u8])`, que é seguro em IRQ e não usa heap. O buffer tem 4 KiB e, quando está cheio, descarta os bytes novos (`console::input_dropped()`).
+- **Marcador:** `[syscall] self-test passed`. Também aparece `[user] hello from ring 3 via syscall`, escrito pelo próprio programa.
+
+### INPUT: `input::push` e `input_read` (Fase 6e) — INSTÁVEL
+Fornece: CLAUDE (`kernel/src/input.rs`, D-065). Usa: CODEX (driver PS/2 e, mais tarde, USB HID e o compositor).
+```rust
+#[repr(C)] pub struct input::InputEvent { pub time_ns: u64, pub kind: u16, pub code: u16,
+                                          pub value: u32, pub dx: i32, pub dy: i32 } // 24 B
+pub const KIND_KEY: u16 = 1; pub const KIND_MOUSE: u16 = 2; pub const KIND_LOST: u16 = 3;
+pub fn input::push(event: InputEvent);                 // rato (e teclas sem texto): seguro em IRQ, sem heap
+pub fn input::push_key(event: InputEvent, text: &[u8]); // tecla + o texto do layout; o kernel decide o destino
+pub fn input::dropped() -> u64;          // eventos descartados (diagnóstico)
+```
+- **Driver (Codex):** converte cada `kitty_ps2::InputEvent` e chama `input::push_key`, para as teclas, ou `input::push`, para o rato. **Já não chama `console::input_push` diretamente.** O kernel encaminha o texto para a consola só enquanto ninguém estiver a ler o INPUT; depois da primeira `input_read` do dono, o texto deixa de chegar à consola (anti-keylogger).
+- **Conversão:** Uma tecla vira `kind=1`, `code=KeyCode` e `value` 0/1/2; o rato vira `kind=2`, com os botões em `value` e Y positivo para cima. Se um eixo PS/2 tiver overflow, o seu delta é zero e o outro eixo e os botões são preservados. Uma tecla momentânea (como Pause) publica pressão e libertação. O `time_ns` fica a 0 por agora; o kernel passa a preenchê-lo quando o relógio do #94 entrar.
+- **Leitor:** o handle INPUT tem `READ|TRANSFER`, **sem `DUP`**. O `/sbin/init` recebe-o como **handle 2** e passa-o ao compositor com `SPAWN_MOVE`. A syscall 13, `input_read(h, buf, max ≤ 32)`, bloqueia até haver pelo menos 1 evento.
+- **Perda:** a fila tem 256 eventos. Quando está cheia, os eventos novos são descartados. Depois de o leitor ter lido todos os eventos que estavam na fila, recebe um `KIND_LOST`, que serve para repor o estado das teclas e dos botões.
+- **Troca de dono:** a fila é esvaziada sempre que o handle é fechado, o dono morre ou o handle é movido. O dono seguinte nunca vê eventos do anterior.
+- **Marcador:** `[input] self-test passed`.
+
+### Ficheiros, ELF e `process_spawn` (Fase 6d) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/proc/{elf,fs,spawn}.rs`, D-064). Usa: CODEX (`/sbin/init`, shell, biblioteca de syscalls).
+- **O `/sbin/init`** é lido do initrd e arranca com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`), o handle `1` = DIR da raiz (`READ|EXEC|DUP|TRANSFER`) e o handle `2` = INPUT (`READ|TRANSFER`).
+  - Para lançar a shell: `open_at(1, "bin/sh", READ|EXEC)` → `process_spawn(h, grants, n)`.
+  - Linhas de arranque: `[init] /sbin/init started (pid N)` ou `[init] /sbin/init missing or invalid (<razão>)`.
+- **PIE estático (Fase 8b, D-067):** um `ET_DYN` sem intérprete é carregado numa **base aleatória** (a partir de 4 GiB, em 2^24 páginas).
+  - O `PT_DYNAMIC` só pode ter relocações `R_X86_64_RELATIVE`, alinhadas a 8 e em segmentos escrevíveis.
+  - É recusado se tiver `DT_NEEDED`, PLT/`DT_JMPREL` ou `TEXTREL`, ou relocações de outro tipo.
+  - A imagem pode ocupar no máximo 64 MiB.
+  - Para gerar: `-C relocation-model=pie` e ligar com `-static-pie` (ou `--pie --no-dynamic-linker`), sem PLT.
+- **Pilha (8b):** o topo é aleatório, até 256 MiB abaixo de `0x0000_7FFF_FFFF_0000`. O RSP inicial fica até 4 KiB abaixo do topo, alinhado a 16. Os programas não podem presumir nenhum endereço da pilha.
+- **Formato do executável:** ELF64 x86_64, `ET_EXEC` ou `ET_DYN` (PIE estático, ver acima), sem intérprete e sem TLS. Só o PIE pode ter `PT_DYNAMIC`. Um `ET_EXEC` não pode ter segmentos na janela da pilha (os ~256 MiB abaixo de `0x0000_7FFF_FFFF_0000`). Até 16 `PT_LOAD`, nunca W+X, sem dois segmentos na mesma página, todos entre 1 MiB e `0x7FFF_FFFF_F000`. A entrada fica num segmento executável. Até 64 MiB de memória e até 16 MiB de ficheiro.
+- **Pilha:** 64 KiB, com página de guarda por baixo e RSP alinhado a 16 na entrada. O topo é aleatório desde a 8b (ver acima).
+- **No arranque do processo:** todos os registos a zero; ainda não há `argv`/`envp` (virão num contrato próprio).
+- **Números das syscalls:** 9–12, ver a tabela em `docs/FASE6.md` §3.
+- **Marcador:** `[proc] ELF loader and process_spawn self-test passed`.
+- **Para a CI do Codex:** um caso com `--initrd` que contenha um `/sbin/init` mínimo, e as linhas `[init] /sbin/init started` e o que esse init escrever.
+
+### Processos e user mode: `proc`, `mm::uspace`, `sched::spawn_user` (Fase 6b) — INSTÁVEL
+Fornece: CLAUDE. Usa: núcleo (6c/6d: syscalls, ELF loader).
+```rust
+pub fn UserSpace::new() -> Result<UserSpace, MapError>;               // metade do kernel partilhada
+pub fn UserSpace::map_page(&mut self, virt: u64, perm: UserPerm, contents: &[u8]) -> Result<(), MapError>;
+pub fn UserSpace::audit(&self) -> UserAudit;                          // U em tudo, sem W+X, nada abaixo de 1 MiB
+pub fn sched::spawn_user(name, process: Arc<Process>, rip: u64, rsp: u64) -> Result<ThreadId, SpawnError>;
+pub fn Process::kill(&self);                                          // morre na próxima volta a ring 3
+pub fn Process::status(&self) -> Status;                              // Running | Killed | Fault(vector)
+```
+- Layout: nada abaixo de `USER_MIN = 1 MiB`; código a partir de 4 MiB; pilha
+  com topo em `0x0000_7FFF_FFFF_0000`.
+- Uma exceção causada por código de user mata o processo (relatório só na
+  série, linha `[proc] user fault: …`).
+- Marcador de arranque: `[proc] user-mode self-test passed`.
+- Um programa acaba por `exit` (6c), por falha ou por `kill`.
+
+### Vários CPUs (Fase 9a, D-069)
+Fornece: CLAUDE (`kernel/src/arch/x86_64/smp.rs`). Usa: a CI.
+- **Pedido ao Limine:** `MpRequest` com flags 0 (xAPIC). O kernel nunca envia INIT/SIPI.
+- **Até 16 CPUs** (`gdt::MAX_CPUS`); os outros ficam parados.
+- **Marcador de arranque:** `[smp] O of R CPUs online (F refused, S skipped, T silent)`.
+  - `R`: CPUs que o Limine reportou;
+  - `O`: CPUs a correr o kernel (com o BSP);
+  - `F`: APs que arrancaram mas recusaram ficar online (proteção em falta ou APIC ID errado);
+  - `S`: não arrancados (acima de 16, ID ≥ 0xFF ou sem memória);
+  - `T`: não responderam a tempo.
+  - Com 1 CPU: `[smp] 1 of 1 CPUs online (0 refused, 0 skipped, 0 silent)`.
+- **Feature de teste** `selftest-smp-refuse`: o primeiro AP recebe um APIC ID esperado errado e tem de recusar. Com 4 CPUs: `3 of 4 CPUs online (1 refused, ...)`.
+- **Para a CI (Codex):** casos com `-smp 4` (como no #111) a esperar `4 of 4 CPUs online`, e com `-smp 4` mais `selftest-smp-refuse` a esperar `1 refused`.
+
+### KASLR (Fase 8c, D-068)
+Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine) e a CI.
+- **Formato do kernel:** `kitty-kernel` é um ELF64 `ET_DYN` (PIE) com `PT_DYNAMIC` e **só** relocações `R_X86_64_RELATIVE`, sem PLT. Quem o carrega tem de o relocar (o Limine fá-lo).
+- **Configuração do Limine** (`LIMINE_CONF` no `xtask`): `kaslr: yes` e `randomise_hhdm_base: yes`. Tirar uma delas desliga a proteção e o arranque avisa.
+- **Pedidos ao Limine:** o kernel envia um `PagingModeRequest` com 4 níveis exatos (sem ele o Limine ignora `randomise_hhdm_base`).
+- **Marcadores de arranque** (para a CI):
+  - `[kaslr] kernel base randomized by the bootloader` (ou `[kaslr] WARNING: kernel at its link address (KASLR is off)`);
+  - `[kaslr] direct map (HHDM) base randomized` (ou `[kaslr] WARNING: direct map (HHDM) at its fixed address`);
+  - `[kaslr] WARNING: no UMIP, ...` em CPUs sem UMIP.
+- **Garantia:** nenhum output (ecrã, série, user space) escreve a base do kernel nem a do HHDM. Ninguém deve presumir endereços do kernel.
 
 ## Planeadas (assinaturas propostas, podem mudar)
 

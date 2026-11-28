@@ -315,8 +315,8 @@ alocação já vem a zeros); o link da lista livre guardado no pedaço é
 validado ao tirar da lista — um use-after-free que o reescreva é detetado
 em vez de devolver um endereço escolhido pelo atacante; libertar o pedaço
 que já está à cabeça da lista (double free comum) é detetado.
-**Limitações conhecidas:** o segredo vem do TSC (fraco) até haver RNG na
-Fase 8; o espaço virtual das alocações grandes não é reutilizado (1 TiB
+**Limitações conhecidas:** o segredo vinha do TSC (fraco); desde a Fase 8
+vem do RNG do kernel, semeado antes do heap (ver D-068); o espaço virtual das alocações grandes não é reutilizado (1 TiB
 chega por agora); o heap usa `SpinLock` sem desligar interrupções, por isso
 **não se pode alocar em handlers de interrupção** até à Fase 4.
 Ordem de locks: heap → espaço de endereçamento do kernel → PMM.
@@ -1209,3 +1209,209 @@ antiga e limpa apenas essa linha. A quebra automática fica pendente até
 ao carácter seguinte para que uma quebra explícita após a última coluna
 avance uma só linha. A apresentação PSF2 usa o recorte do `Canvas` e
 limita as pesquisas de glifos às células visíveis.
+
+### D-060 — Implementação da 6b: processos, ring 3, RSP0, swapgs, FPU (2026-11-28, CLAUDE)
+- **Espaço de endereçamento:** cada processo tem um PML4 próprio.
+  - As entradas 256–511 são **copiadas** do PML4 do kernel e apontam para as mesmas PDPTs, que foram pré-criadas na Fase 3. Por isso, um mapeamento novo do kernel é visto por todos os processos.
+  - A metade de user só se constrói com `map_user_frame`, que recusa tudo abaixo de 1 MiB, tudo a partir de 2^47, páginas sem o bit U, páginas globais e W+X.
+  - Cada folha é dona do seu frame, marcada com o bit de software 9 (`OWNED`). `destroy_user` liberta só essas folhas e as tabelas da metade de user, e recusa destruir o espaço que está em CR3.
+  - As folhas sem `OWNED` (no futuro, o framebuffer) são só desmapeadas.
+- **CR3 por thread:** uma thread de user corre com o CR3 do seu processo. As threads do kernel correm sempre com o CR3 do kernel, e não "emprestado" de um processo: se o fizessem, um processo morto podia ter as tabelas libertadas enquanto ainda estavam em uso.
+- **`TSS.RSP0`** passa a ser o topo da pilha de kernel da thread que vai correr, e é escrito em cada troca, com as interrupções desligadas.
+- **Entrada em ring 3:** a primeira entrada é por `iretq`, com todos os registos de uso geral a zero e RFLAGS = IF | bit 1 (IOPL 0).
+  - Os seletores de dados com DPL 0 que estavam em DS/ES/FS/GS ficam nulos ao descer para CPL 3.
+  - O GS base de user é 0; o do kernel aponta para um bloco por CPU.
+- **`swapgs`** acontece à entrada e à saída do `trap_common`, só quando o CS guardado tem RPL 3, seguido de `lfence` (CVE-2019-1125). Limite conhecido: um NMI ou #MC na primeira instrução da entrada vê CS = kernel com o GS de user. Hoje é inofensivo, porque nenhum handler usa o GS. A 6c tem de verificar o MSR nos handlers IST.
+- **Exceções de user** (todas menos NMI, #DF e #MC) matam o processo. O relatório vai só para a série. Um `kill` pendente é honrado em cada volta a ring 3.
+- **FPU/SSE:** o kernel é soft-float e nunca toca nesses registos.
+  - Liga-se `CR4.OSFXSR`/`OSXMMEXCPT` só para user space.
+  - Cada thread de user tem 512 B de estado `fxsave64`, guardado ao sair e reposto ao entrar. Uma thread nova parte do estado inicial arquitetural (FCW 0x037F, MXCSR 0x1F80, tudo a zero).
+  - O AVX/XSAVE fica desligado (dá #UD).
+  - **Porquê:** sem isto, um processo lia os XMM de outro depois de uma troca de contexto.
+- **Limites conhecidos:**
+  - a libertação de um processo morto acontece dentro do `schedule` seguinte, com as interrupções desligadas. É barato para processos pequenos; para processos grandes vai para uma thread "reaper";
+  - há uma só thread por processo;
+  - ainda não há PCID (cada troca para user limpa a TLB das páginas não globais).
+  - **Sem KPTI nem mitigações Meltdown/MDS/IBPB.** A metade do kernel, incluindo o HHDM, está mapeada (sem bit U) em todos os processos. Num CPU Intel vulnerável ao Meltdown, um processo em ring 3 pode ler a memória física por canal lateral. Fica para a revisão de canais laterais prevista no SECURITY.md.
+- **Revisto depois do `security-reviewer`:**
+  - `spawn_user` valida o RIP e o RSP (um `iretq` para um RIP não canónico falhava em ring 0 com o GS de user);
+  - `CR4.OSXSAVE` e `CR4.FSGSBASE` ficam **desligados** de forma explícita, porque podem vir ligados do firmware: os YMM altos fugiam entre processos, e o `wrgsbase` deixava o user escolher o GS que o `swapgs` dá ao kernel;
+  - `CR0.NE` ligado (as exceções x87 dão #MF);
+  - DS/ES/FS/GS ficam nulos antes de cada thread de user (canal encoberto entre processos);
+  - não se honra o `kill` dentro de NMI/#DF/#MC (pilhas IST);
+  - `set_kernel_stack` é `unsafe` e só aceita ser chamado com as interrupções desligadas;
+  - com a thread de boot, o RSP0 aponta para o fundo da pilha da thread idle (por cima da página de guarda), em vez de uma pilha possivelmente libertada;
+  - `map_page` recusa conteúdo maior do que uma página.
+
+  Os testes do autoteste confirmam a limpeza dos seletores e da FPU: tirar uma das duas linhas do scheduler faz o autoteste falhar.
+
+### D-063 — Implementação da 6c: `syscall`, handles e CONSOLE (2026-11-28, CLAUDE)
+- **Entrada `syscall`:** o FMASK limpa IF, DF, TF, AC, NT e IOPL.
+  - Sem IF, nenhuma interrupção chega antes da troca de pilha.
+  - Sem AC, o SMAP fica fechado mesmo depois de um `popf` de user. Esta era a nota da 6a.
+  - Sem TF, não há passo a passo no kernel. Sem NT, não há `iretq` de tarefa.
+  - Depois do `swapgs`, o RSP de user fica num slot por CPU e a pilha passa a ser a da thread (o mesmo valor de `TSS.RSP0`, escrito pelo scheduler). O frame construído é igual ao de uma trap de ring 3.
+- **Saída sempre por `iretq`**, pelo caminho comum das interrupções.
+  - **Porquê não `sysret`:** com um RCX não canónico, o `sysretq` faz #GP **em ring 0 com o GS de user** nos Intel (CVE-2012-0217); e o `sysret` não repõe RFLAGS e segmentos como o `iretq`.
+  - **Atenção:** o `iretq` para um RIP não canónico **também** falha em ring 0. Por isso, a última página de user (`0x7FFF_FFFF_F000`) nunca é mapeada (`USER_MAP_END`, como no Linux), e a saída da syscall mata o processo se o RIP não for de user.
+  - **Porquê o caminho comum:** um único caminho de saída já testado, que honra o `kill` e a preempção.
+  - **Custo:** medido no autoteste, cerca de 1400 ciclos por syscall vazia em release no QEMU TCG. Um caminho `sysret` só entra se for medido e valer a pena.
+- **Handles:** um `u32` com índice (16 bits) e geração (15 bits). Fechar um handle incrementa a geração, por isso um número fechado nunca chega ao objeto que reutiliza o slot (a geração só dá a volta ao fim de 32768 fechos no mesmo slot). Os direitos são de 32 bits: os bits genéricos 0–5 estão definidos, os 6–15 reservados (`E_INVAL`) e os 16–31 são por tipo (D-058). O `dup` exige `DUP` e só pode reduzir direitos.
+- **Spawn (#79), refina a D-058:**
+  - cada entrada leva `SPAWN_COPY` (exige `DUP`) ou `SPAWN_MOVE` (exige `TRANSFER` e tira o handle ao pai);
+  - é tudo ou nada: os handles só saem do pai no último passo, sob o lock;
+  - se o spawn falhar, o pai mantém tudo;
+  - um handle repetido numa lista que o move dá `E_INVAL`;
+  - os objetos exclusivos não têm `DUP`.
+
+  A implementação vem com o `process_spawn` (6d).
+- **CONSOLE:**
+  - **`console_write`:** copia de uma vez para o kernel (sem TOCTOU) e filtra os caracteres de controlo, exceto `\n` e `\t`. Um programa não consegue mandar sequências de escape para o terminal de quem lê a série, nem reescrever uma linha com `\r` para falsificar uma mensagem do kernel.
+  - **`console_read`:** bloqueia numa `WaitQueue`, alimentada por `input_push`, que é seguro em IRQ, não usa heap e tem 4 KiB que descartam os bytes novos quando estão cheios. Um `kill` acorda o leitor, que desiste.
+- **Revisto depois do `security-reviewer`:**
+  - **DoS:** o `console_write` prendia o lock da consola (IF = 0) durante 4096 caracteres, e cada `\n` fazia scroll do ecrã inteiro. Agora o lock é largado a cada 64 caracteres, e a cópia é feita em fatias de 512 B (menos pilha).
+  - **`console_read`:** repete a espera se outro leitor esvaziou o ring. Assim nunca dá `E_AGAIN` a um processo vivo, e um leitor cancelado não leva bytes.
+  - **Texto de user distinguível:** na série, cada linha de user começa por `[u] `; no ecrã, tem outra cor. Também passam a `?` os caracteres invisíveis e de bidi (Trojan Source).
+  - **Sem `sysenter`:** `SYSENTER_CS = 0`.
+  - **Invariante escrito:** nenhum código Rust usa endereçamento relativo ao GS.
+  - **Ordem de locks nova:** tabela de handles (SpinLock) → heap (`try_reserve` no `insert`).
+- **Decisão para a 6d:** a leitura da consola (CONSOLE `READ`) não é dada por omissão. O `process_spawn` só passa o que o pai pedir, e a ideia é que só a shell em primeiro plano tenha `READ`. Hoje o ring de input é global e todos os leitores competem; com o login (Fase 15), a leitura passa a ser de um só dono, tal como o INPUT.
+- **Auditoria:** ainda não há syscalls sensíveis (nenhuma abre ficheiros nem rede), por isso não há `audit::record`. Os pontos de auditoria entram com as syscalls que os justificam (Fases 7 e 15).
+- **Limites:**
+  - ainda não há `process_spawn` (6d);
+  - `clock_now` e `random_fill` estão reservados (`E_NOSYS`);
+  - um NMI ou #MC nas primeiras instruções da entrada `syscall` (antes do `swapgs`) corre com o GS de user. É inofensivo porque nenhum handler usa o GS; se um dia algum usar, tem de verificar o MSR.
+
+### D-064 — Implementação da 6d: ELF loader, ficheiros, `process_spawn`, `/sbin/init` (2026-11-28, CLAUDE)
+- **ELF loader:** o ELF é input não confiável. É validado **por inteiro** antes de se mapear uma página, com aritmética verificada e sem `unwrap`. As regras estão no FASE6 §6 e no INTERFACES.
+  - Os bytes são **copiados** para frames novos. O initrd é partilhado e só de leitura, e o programa nunca o pode alterar.
+  - O resto de cada página fica a zero (`.bss`).
+  - A pilha tem 64 KiB, com página de guarda.
+  - Não há `PT_INTERP`/`PT_DYNAMIC`/TLS: só executáveis estáticos.
+- **Raiz para processos:** o kernel monta a sua própria vista do initrd (`proc::fs`) com o `kitty-vfs` do Codex.
+  - **DIR** é um caminho canónico; **FILE** é a vista só de leitura do `kitty-vfs`.
+  - O `open_at` só aceita caminhos relativos ao DIR do handle, sem `.`, `..`, componentes vazios nem NUL. Os direitos são ⊆ os do diretório, e nunca `WRITE`/`MAP`, porque a raiz é só de leitura.
+  - **Porquê:** sem caminhos globais, a autoridade de um processo sobre ficheiros é exatamente o conjunto de diretórios que lhe deram (D-055).
+- **`process_spawn` tudo ou nada (#79):**
+  - todos os grants são validados (flags, direitos definidos, `DUP`/`TRANSFER`, direitos ⊆, nenhum handle movido repetido);
+  - a seguir é construído o filho, com o ELF carregado, a pilha, a tabela e uma thread **estacionada** (`sched::spawn_user_parked`);
+  - só depois, sob o lock da tabela do pai, os handles movidos são verificados de novo (o mesmo número garante a mesma geração), o pai recebe o handle PROCESS e os handles movidos saem do pai;
+  - se algo falhar, o pai fica como estava e a thread estacionada é descartada; só no fim o filho corre;
+  - **porquê a thread estacionada:** criar a thread é a última coisa que pode falhar por falta de memória. Fazê-lo antes do commit, sem a deixar correr, garante que o filho nunca usa handles que o pai ainda não perdeu.
+- **Morte de um processo:** os seus handles são libertados logo, e não quando a última referência ao `Process` desaparece. Os objetos são devolvidos já (importante para o DISPLAY e o INPUT exclusivos), e handles PROCESS entre processos não se mantêm vivos uns aos outros.
+- **`/sbin/init`:** recebe 0 = CONSOLE e 1 = DIR da raiz. Testado à mão com um initrd que tem um init de 61 bytes escrito em código máquina: `[init] /sbin/init started` e o init escreve pela syscall.
+- **Limites:** ainda não há `argv`/`envp`, `wait` bloqueante (só `process_status`), escrita em ficheiros, nem assinatura das imagens (Fase 16, `E_BADSIG` reservado).
+- **Revisto depois do `security-reviewer` (DoS por memória):**
+  - **Limites:** no máximo 256 processos ao mesmo tempo (`MAX_PROCESSES`). Ficam sempre 2048 frames (8 MiB) livres para o kernel: um spawn ou a leitura de uma imagem que os comesse dá `E_NOMEM`, e as alocações do próprio kernel nunca ficam sem memória por causa de pedidos de user.
+  - **Zombies:** o espaço de endereçamento de um processo é libertado quando a sua thread é recolhida. Um processo morto, preso a um handle PROCESS do pai, guarda só o pid e o estado.
+  - **Pilha:** um segmento ELF que toque na pilha ou na página de guarda é recusado (`OutOfRange`).
+  - **Locks:** `handle_close` e o commit do spawn largam os objetos depois de largar o lock.
+  - **Commit:** o commit compara também a identidade do objeto movido (`Object::same`), e não só o número, a pensar em quando houver várias threads por processo.
+  - **Erros:** uma falta de memória ao ler a imagem dá `E_NOMEM`, e não `E_TOOBIG`.
+  - **Limite que fica:** a libertação de um processo grande acontece no `schedule` seguinte, com as interrupções desligadas (D-060). Vai para uma thread "reaper" quando houver processos grandes.
+
+### D-065 — Implementação da 6e: objeto INPUT (2026-11-28, CLAUDE)
+- **Um único objeto INPUT:** o kernel dá no máximo **uma** `InputGrant` de cada vez (`input::grant()`). O handle que a guarda tem `READ|TRANSFER` e **nunca `DUP`**: pode passar de dono, mas não pode ser copiado, por isso em cada instante há um só leitor.
+  - **Porquê:** um "keylogger" é exatamente um segundo leitor do teclado. Com um só handle e sem `DUP`, isso deixa de ser possível por construção.
+- **Libertação:** quando a última referência à concessão desaparece (handle fechado, ou dono morto), a fila é esvaziada e a concessão volta a estar disponível.
+- **Troca de dono:** a fila é esvaziada também quando o handle é movido (`SPAWN_MOVE`). Um processo novo nunca vê eventos destinados ao anterior.
+- **Fila no kernel:** 256 eventos, um `IrqSpinLock` curto e nenhum heap, por isso o `push` é seguro em IRQ.
+  - Quando está cheia, os eventos novos são descartados e o leitor recebe primeiro um `KIND_LOST`, para repor o estado das teclas e dos botões.
+  - O `input_read` bloqueia numa `WaitQueue`, e um `kill` acorda o leitor, que desiste.
+- **`/sbin/init`:** recebe o INPUT como handle 2 (a ordem fixa é 0 CONSOLE, 1 raiz, 2 INPUT; o 3, DISPLAY, virá depois).
+- **Testes (modo `qemu-exit`):** o kernel espera, com limite, que o init termine antes de sair do QEMU, para que o output do init seja determinístico.
+- **Limite:** o `time_ns` fica a 0 até o relógio (#94) entrar.
+- **Revisto depois do `security-reviewer`:**
+  - **Anti-keylogger de ponta a ponta:** o driver passa as teclas ao kernel com `input::push_key(evento, texto)`, e é o kernel que decide para onde vai o texto. Vai para a consola enquanto o dono do INPUT ainda não leu nada, e deixa de ir depois da primeira `input_read`. Antes, a consola recebia sempre as teclas, e qualquer processo com CONSOLE as podia ler.
+  - **Marcador `KIND_LOST`:** passa a vir **depois** dos eventos que estavam na fila, para que o reset do leitor não seja desfeito por teclas antigas que ficaram "premidas".
+  - **Espera pelo init em `qemu-exit`:** passa a ter também um limite de tempo (cerca de 1 s de ticks).
+  - **Teste:** a corrida do autoteste (esperar que a concessão volte) foi corrigida.
+
+### D-066 — Fase 8a: gerador de aleatórios do kernel e crate `kitty-crypto` (2026-11-28, CLAUDE)
+- **A crypto fica num crate próprio**, `crypto/` = `kitty-crypto` (`no_std`, `forbid(unsafe_code)`, sem alocação), em vez de `kernel/src/crypto`.
+  - **Porquê:** o kernel tem `forced-target` e não pode ser testado no host; o crate pode, e usa exatamente o mesmo código (`cargo test -p kitty-crypto`). Isto resolve o "adaptador de host" que ficou pendente no #80.
+  - **Continua a ser educativa e não auditada (D-056):** os vetores oficiais são obrigatórios. Nesta fase: SHA-256 (FIPS 180-4: vazio, "abc", dois blocos, um milhão de "a", fronteiras do padding) e ChaCha20 (RFC 8439 §2.3.2 e §2.4.2).
+- **Sementes do gerador**, condensadas com SHA-256:
+  - RDSEED (8 palavras) e RDRAND (16, creditadas a metade);
+  - 256 amostras de jitter do TSC;
+  - valores do arranque;
+  - mais tarde, nos reseeds, o tempo de chegada de cada IRQ.
+- **Teste de saúde em cada palavra de hardware:** um valor igual ao anterior é rejeitado e contado.
+  - **Porquê:** houve CPUs com RDRAND avariado que devolviam sempre o mesmo valor (por exemplo tudo a 1). Um gerador "preso" não pode passar despercebido.
+- **Gerador ChaCha20 com fast key erasure:** cada pedido gera primeiro a chave seguinte e deita fora a anterior, por isso quem ler o estado mais tarde não recupera saídas antigas. Os nonces nunca se repetem para a mesma chave. A cada 1024 pedidos há reseed com hardware novo e com o pool das IRQs.
+- **Sem RDRAND/RDSEED de confiança**, o kernel **arranca na mesma**, só com jitter, e diz `WARNING: ... weak entropy`.
+  - Isto substitui o "recusa arrancar" que estava previsto no SECURITY.md.
+  - **Porquê:** recusar o arranque numa VM sem RDRAND tornava o sistema inutilizável por uma propriedade do host. O aviso torna a fraqueza visível, e na Fase 16 as chaves de longo prazo podem exigir `!weak`.
+- **`random_fill` (syscall 8):** até 512 bytes por chamada e sem handle. Ler aleatoriedade não dá autoridade sobre nada (D-058). A cópia na pilha do kernel é apagada no fim.
+- **Revisto depois do `security-reviewer`:**
+  - **Teste de saúde:** rejeita `0`, tudo-a-1 e qualquer palavra já vista no mesmo lote. Uma fonte que rejeite uma única palavra no arranque deixa de ser de confiança. Antes só se apanhavam repetições seguidas, e uma fonte a alternar dois valores passava.
+  - **Modo fraco:** o estado `weak` fica guardado (`rng::is_weak()`). Em modo fraco há um reseed a cada 16 pedidos. Para todos os modos há um reseed forçado depois de as interrupções terem corrido, antes do `/sbin/init`.
+  - **Contador do ChaCha20:** o `rng::fill` gera em pedaços de 4 KiB, um por chave, por isso o contador nunca dá a volta e o lock nunca fica preso muito tempo. O `xor_stream` recusa (`CounterOverflow`) em vez de repetir o keystream.
+  - **CPUID:** o leaf 7 só é lido se existir (antes, um max leaf < 7 podia ligar bits falsos); o suporte de RDRAND/RDSEED fica em cache; o reseed tenta o RDSEED só 4 vezes por palavra (o user pode esgotá-lo).
+  - **Higiene:** o `Sha256` apaga o seu estado no `Drop`, e o `compress` e o `collect` apagam as cópias intermédias. O `ct_eq` usa `black_box` em cada passo.
+  - **Testes:** vetores independentes do SHA-256 para 55, 56, 63, 64, 119 e 120 bytes.
+- **Limites:** ainda não há estimativa formal de entropia (NIST SP 800-90B). Sob emulação (QEMU TCG/`-icount`), o jitter vale cerca de 0 bits.
+
+### D-067 — Fase 8b: ASLR em user space (2026-11-28, CLAUDE)
+- **Pilha:**
+  - o topo é `STACK_TOP − k × 4096`, com `k` aleatório em 2^16 (16 bits, uma janela de 256 MiB);
+  - o RSP inicial fica `m × 16` bytes abaixo, com `m` em 2^8 (mais 8 bits);
+  - a página de guarda vai com a pilha;
+  - nenhum segmento ELF fixo pode ficar na janela inteira da pilha, por isso a guarda nunca é substituída, esteja a pilha onde estiver.
+- **Código:** o loader aceita **PIE estáticos** (`ET_DYN` sem intérprete), carregados numa base aleatória em `[4 GiB, 4 GiB + 2^24 × 4 KiB)` (24 bits).
+  - As relocações aceites são **só** `R_X86_64_RELATIVE` (escrever `base + addend`), alinhadas a 8 e dentro de segmentos **escrevíveis**. São aplicadas pelo HHDM antes de o processo existir, e o processo nunca vê o seu código escrevível.
+  - É recusado (`BadRelocation`) tudo o resto: `DT_NEEDED` (bibliotecas dinâmicas), PLT (`DT_JMPREL`/`DT_PLTRELSZ`), `TEXTREL`, outros tipos e entradas mal formadas.
+  - **Porquê só `RELATIVE`:** é o que um PIE estático precisa. Qualquer outro tipo pede símbolos, ou seja, um linker dinâmico no kernel: mais código não confiável e mais superfície de ataque.
+- **Os `ET_EXEC`** continuam a funcionar nos endereços fixos (só a pilha é aleatória). O Codex deve gerar o `/sbin/init` e a shell como PIE para terem ASLR completo.
+- **Ainda não há** heap por `mmap` (não há `mmap`), por isso não há nada mais a aleatorizar em user space por agora.
+- **A entropia vem do `rng` (8a).** Em modo `weak`, o ASLR é tão fraco como a semente.
+- **Revisto depois do `security-reviewer`:**
+  - **Heap:** a tabela de relocações já não é copiada para o heap do kernel (até ~11 MiB por spawn, fora do `can_commit`). É validada no `parse` e reaplicada diretamente dos bytes, que são imutáveis.
+  - **`poke_u64`:** é `pub(crate)` e recusa páginas que o processo não pode escrever, por isso nunca contorna o W^X.
+  - **Tags recusadas:** `DT_REL*` e `DT_RELR*` são recusadas, em vez de deixarem correr um PIE por relocar.
+  - **Testes:** o teste "PT_DYNAMIC em ET_EXEC" passa a testar mesmo isso, e há casos negativos novos (`relasz`, desalinhamento, segmento só de leitura, PLT, RELR, REL). O teste de ASLR só falha se a base **e** a pilha coincidirem.
+  - **Fica para depois:** o `PT_GNU_RELRO` é ignorado (o `.data.rel.ro` fica RW). Mapear essas páginas só de leitura depois das relocações é o próximo endurecimento.
+
+### D-068 — Fase 8c: KASLR (2026-11-28, CLAUDE)
+- **Kernel PIE:** o kernel passa a ser compilado com `-C relocation-model=pie` (mantendo `code-model=kernel`). O `rust-lld` produz um `ET_DYN` com `PT_DYNAMIC` e só relocações `R_X86_64_RELATIVE` (~2000, para tabelas com endereços absolutos, como os stubs de interrupção).
+- **Quem desloca:** o **Limine**, com `kaslr: yes` na configuração gerada pelo `xtask`. Escolhe uma base aleatória dentro dos 2 GiB de cima (como o `code-model=kernel` exige) e aplica as relocações antes de saltar para o kernel.
+  - O VMM mapeia a imagem a partir dos símbolos do linker (`__kernel_start`, `__text_start`, ...), lidos de forma relativa ao RIP, por isso seguem o deslocamento e o W^X e os alias continuam certos em qualquer base.
+  - O arranque verifica que `__kernel_start` coincide com a base que o Limine reporta (`ExecutableAddressRequest`) e para se não coincidir (sem escrever nenhum dos dois).
+  - **Porquê o Limine e não o próprio kernel:** o Limine já tem o código para relocar PIE, e corre antes de haver paginação nossa. Fazê-lo no kernel obrigava a um relocador em assembly a correr no endereço errado.
+- **Tabelas com endereços absolutos** (stubs, `&'static` em statics): vão para `.data.rel.ro`, que o linker script põe no segmento `rodata` (R). O Limine escreve as relocações na memória física antes de aplicar as permissões; para o kernel essa memória é só de leitura. Antes estavam em `.rodata`, o que num PIE seria uma "text relocation".
+- **Visibilidade:** o arranque escreve só `[kaslr] kernel base randomized by the bootloader` (ou um WARNING se o kernel estiver no endereço de ligação). **Nunca escreve a base**, nem no ecrã nem na série: escrevê-la anulava a proteção. Os relatórios de crash continuam a ter endereços, mas só na série (D-023).
+- **HHDM:** o `xtask` liga também `randomise_hhdm_base: yes`, para o mapa direto da memória física (por onde se chega às tabelas de páginas) não ficar em `0xFFFF_8000_0000_0000`. O arranque escreve `[kaslr] direct map (HHDM) base randomized` ou um WARNING.
+  - **Descoberta:** o Limine 11.4.1 só aplica esta opção se o kernel enviar o `PagingModeRequest` (no código do Limine, a decisão está dentro do tratamento desse pedido). Sem ele, a opção é ignorada em silêncio. O kernel passa a pedir **exatamente** paginação de 4 níveis (a que o VMM implementa) e para se o Limine responder outra coisa.
+  - O deslocamento é em passos de 1 GiB dentro de 32 TiB (2^15 posições, 15 bits, com 4 níveis).
+  - O VMM verifica que o HHDM deslocado acaba antes do heap do kernel (`0xFFFF_C000_0000_0000`) e para se não acabar: os dois nunca se sobrepõem.
+- **Sem PLT nem GOT escrevível:** a `.got` vai para o segmento só de leitura, e o linker script falha (`ASSERT`) se aparecer `.plt` ou `.got.plt`: seria uma tabela de ponteiros de código que um atacante podia reescrever.
+- **Entropia:** a base muda com o alinhamento dos segmentos dentro de ~2 GiB, ou seja, cerca de 19 bits. Quem a gera é o Limine, com um PRNG que **não** é criptográfico (semeado com RDRAND/RDSEED/TSC). Chega para obrigar a uma fuga de informação, não para resistir a força bruta local.
+- **Limites (conhecidos e documentados):**
+  - o **heap** do kernel (`HEAP_BASE`, `0xFFFF_C000_0000_0000`), a região das **pilhas** do kernel (`STACK_REGION`, `0xFFFF_E000_0000_0000`) e a janela de **MMIO** continuam em endereços fixos; aleatorizá-los fica para uma fase futura;
+  - **sem UMIP**, `sgdt`/`sidt` em ring 3 devolvem os endereços do GDT e do IDT, que estão na imagem do kernel e revelam a base. O arranque avisa (`[kaslr] WARNING: no UMIP ...`);
+  - sem KPTI (D-060), uma fuga por canal lateral revela a base.
+- **Correções da revisão de segurança:** a verificação da base, o HHDM aleatório, o aviso sem UMIP, a `.got` só de leitura e o `ASSERT` sem PLT vêm da revisão do `security-reviewer` a esta fase.
+- **Heap (depois da revisão dos PRs do Codex):** o segredo do "safe linking" da lista livre do heap (D-035) ainda vinha do TSC. O #109 do Codex apontou isto. Agora o `rng::init` corre **antes** do `heap::init` (o RNG não usa o heap) e o segredo é `rng::u64()`. Num arranque `weak`, é tão fraco como a semente do RNG, mas nunca pior do que o TSC sozinho.
+
+### D-069 — Fase 9a: arranque dos outros CPUs (2026-11-28, CLAUDE)
+- **Quem arranca os APs:** o **Limine** (`MpRequest`). Já os põe em 64 bits e deixa cada um à espera do seu `goto_address`. Fazer INIT-SIPI-SIPI à mão obrigava a um trampolim de 16 bits abaixo de 1 MiB e a mais `unsafe`, sem ganho.
+- **Um GDT, uma TSS e um bloco por CPU,** em arrays estáticos de `MAX_CPUS = 16` (8 KiB por CPU). O BSP preenche **todos** os GDT no `gdt::init`, antes de o VMM os mapear só de leitura. Cada AP faz o `lgdt`/`ltr` ainda nas tabelas do Limine, porque o `ltr` escreve o bit busy da TSS no GDT e nas nossas tabelas essa página é só de leitura. Assim nenhum GDT fica escrevível nas tabelas do kernel.
+- **Pilhas:** cada AP recebe uma pilha de kernel e três IST (#DF, NMI, #MC), todas `KernelStack` com página de guarda. Nunca são libertadas.
+- **Ordem no AP:**
+  1. GDT/TSS/GS;
+  2. NX (recusa se faltar), PAT e PGE desligado;
+  3. CR3 e RSP no mesmo bloco `asm`;
+  4. só então a IDT.
+  - A IDT vem depois porque as pilhas IST só existem nas tabelas do kernel: um NMI entregue antes cairia numa pilha por mapear e daria triple fault (revisão de segurança).
+  - Desligar o PGE antes do CR3 força um flush completo do TLB, globais incluídas. O BSP passa a fazer o mesmo.
+- **As mesmas proteções em todos os CPUs:**
+  - o AP liga **exatamente** o SMEP/SMAP/UMIP do BSP: limpa o que a firmware deixou e relê o CR4;
+  - um AP que não as suporte, ou cujo APIC ID (CPUID) não seja o que o Limine reportou, é **recusado** e fica parado;
+  - o AP nunca muda a flag global do SMAP, que descreve a escolha do BSP (`stac`/`clac` seriam inválidos num CPU sem SMAP).
+- **APs que não se usam** (acima de 16, ID ≥ 0xFF em modo xAPIC, sem memória) vão para `ap_park` (`cli; hlt`), para nenhum ficar a ler o `goto_address`: uma escrita perdida do kernel aí arrancaria um CPU nas tabelas do Limine, sem as nossas proteções. Um AP que responda depois do relatório também para (`CLOSED`).
+- **Se o APIC ID do BSP não for o que o Limine diz,** não se arranca nenhum AP.
+- **Limites da 9a (a resolver na 9b):**
+  - os APs não correm threads;
+  - não há IPIs nem TLB shootdown. Hoje é seguro porque um AP parado só toca na sua pilha;
+  - `set_kernel_stack`, o GS do user mode e a verificação de `swapgs` ainda usam o CPU 0;
+  - um pânico num AP só para esse AP (falta um "stop all").
