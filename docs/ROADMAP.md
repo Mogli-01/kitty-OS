@@ -57,7 +57,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | GUI-PREP: PMM com contagem de referências por frame (frames partilhados entre espaços de endereçamento; limpo a zero só quando a última referência sai) | CLAUDE | FEITO |
 | GUI-PREP: tipos de cache no VMM via PAT (WB, WC, UC) — `map_mmio(…, CacheType::WriteCombining)` | CLAUDE | FEITO |
 | Testes QEMU do PMM, heap, W^X, NX, WP, páginas de guarda, IDT e MMIO | CODEX | FEITO |
-| Testes e fuzzing do allocator no host | CODEX | Testes de limites e fuzzing defensivo da seleção de classes e páginas. O heap completo continua coberto pelos testes de memória em QEMU |
+| Testes e fuzzing do allocator no host | CODEX | FEITO (#125). Fuzzing das classes e do número de páginas no host, gestão do heap testada em QEMU |
 
 ## Fase 4 — Interrupções de hardware
 | Tarefa | Dono | Estado |
@@ -72,7 +72,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Driver do Local APIC + IO APIC | CODEX | FEITO (#82). I/O APIC validado e fallback para o PIC testado com MADT ausente, em BIOS e UEFI |
 | Driver do timer (APIC timer / HPET) → chama `sched::tick()` | CODEX | FEITO (#82). LAPIC calibrado pelo PIT, ligado a `sched::tick()` e validado em QEMU com fallback e reconhecimento de interrupções |
 | Driver do teclado PS/2 | CODEX | FEITO (#82 e #114). Teclado pelo IRQ1, com cobertura de PIC e I/O APIC |
-| Driver UART completo (interrupções, input) | CODEX | Driver 16550A no #59 e fontes de receção no #78. A receção COM2 está ligada ao IRQ 3 e validada em QEMU com PIC e I/O APIC. A COM1 continua reservada ao diagnóstico do núcleo |
+| Driver UART completo (interrupções, input) | CODEX | FEITO (#59, #78, #92, #121). Receção COM2 pelo IRQ 3 validada com PIC e I/O APIC. COM1 reservada ao diagnóstico |
 | Driver legado PIT periódico (IRQ0) | CODEX | FEITO (#19 e #48). PIT a 100 Hz ligado a `sched::tick()` |
 | Descodificador Set 2 do teclado PS/2, testes no host e Miri | CODEX | FEITO |
 | Transporte i8042 (configuração Set 2 e leitura de bytes) | CODEX | FEITO |
@@ -83,7 +83,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 |---|---|---|
 | Threads do kernel + troca de contexto mínima em assembly | CLAUDE | FEITO |
 | Scheduler preemptivo round-robin | CLAUDE | FEITO |
-| Prioridades no scheduler | CLAUDE | Quotas de um tick (`Normal`) ou dois (`High`) na mesma fila FIFO. Verificadas no QEMU |
+| Prioridades no scheduler | CLAUDE | FEITO (#124). Quotas de um tick (`Normal`) ou dois (`High`) na mesma fila FIFO |
 | DESEMPENHO: medir a troca de contexto em ciclos (rdtsc) | CLAUDE | FEITO (autoteste no arranque) |
 | SEGURANÇA: pilhas de thread com página de guarda, limpas ao libertar; sem preempção com spinlock preso | CLAUDE | FEITO |
 | GUI-PREP: filas de espera (bloquear/acordar threads) — base do IPC e dos eventos de input | CLAUDE | FEITO |
@@ -102,9 +102,9 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | CAPS: `process_spawn(imagem, grants)` com `SPAWN_COPY`/`SPAWN_MOVE`, tudo ou nada (#79, D-064) | CLAUDE | FEITO |
 | PREP-15: campos `uid`/`gid` no processo e pontos de auditoria nas syscalls sensíveis (sem efeito até à Fase 15) | CLAUDE | `uid` e `gid` a zero desde a Fase 6b (#91). Ligação dos pontos ao registo de auditoria pendente com a Fase 15 |
 | SEGURANÇA: SMEP, SMAP, UMIP ativos | CLAUDE | FEITO |
-| Biblioteca de syscalls para userland | CODEX | `kitty-syscall` expõe a ABI 0–13 e a shell usa-a em Ring 3. Testado em BIOS e UEFI, debug e release |
-| Benchmark de ciclos por syscall | CODEX | `cargo xtask bench-syscall` em BIOS e UEFI. A CI guarda o relatório BIOS/release. |
-| Fuzzing das syscalls | CODEX | Validadores de intervalos e registos de grants exercitados no host. O despacho e os direitos são verificados pelos autotestes em Ring 3 |
+| Biblioteca de syscalls para userland | CODEX | FEITO (#122). `kitty-syscall` expõe a ABI 0–13 e a shell usa-a em Ring 3. Testado em BIOS e UEFI, debug e release |
+| Benchmark de ciclos por syscall | CODEX | FEITO (#123). `cargo xtask bench-syscall` em BIOS e UEFI. A CI guarda o relatório BIOS/release |
+| Fuzzing das syscalls | CODEX | Fuzzing dos validadores de intervalos e grants no host (#127). Despacho e direitos verificados pelos autotestes em Ring 3 |
 | Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | TODO |
 
 ## Fase 7 — Sistema de ficheiros e shell
@@ -130,7 +130,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 |---|---|---|
 | SMP (vários núcleos), locks por CPU | CLAUDE | EM CURSO: 9a feita (APs arrancados pelo Limine com GDT/TSS/pilhas próprios e as mesmas proteções, depois parados; D-069). Falta 9b: scheduler nos APs, IPIs, TLB shootdown, `set_kernel_stack` e GS por CPU |
 | Cobertura de arranque SMP em QEMU | CODEX | Em revisão sobre o #118. A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
-| Descoberta de dispositivos PCI | CODEX | Enumeração só de leitura do #110 usa a concessão já integrada no #92. QEMU cobre o barramento principal e uma placa atrás de uma ponte. Validação em hardware real pendente |
+| Descoberta de dispositivos PCI | CODEX | Enumeração só de leitura (#110, #92), incluindo o barramento principal e uma placa atrás de uma ponte no QEMU. Validação em hardware real pendente |
 | Sistema de ficheiros em disco | CODEX | Leitor FAT32 só de leitura no #84. Partições GPT com validação e vistas limitadas em revisão. Leitura GPT → FAT32 verificada no host. Ligação ao VFS e ao driver de blocos pendente |
 | Mais drivers (AHCI/NVMe, rede) | CODEX | TODO |
 
@@ -144,9 +144,9 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Ecrã de arranque: lease do framebuffer, `time::monotonic_ms`, progresso do arranque e thread de splash (#87) | CLAUDE | FEITO |
 | Contrato do objeto `DISPLAY` em INTERFACES.md (#74) | CLAUDE | FEITO (implementação depois da 6c) |
 | Objeto `DISPLAY`: `display_map(h)` exige um handle com `MAP`, que o `init` dá só ao compositor; a consola do kernel larga o ecrã (D-058) | CLAUDE | TODO |
-| Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | Animação opcional de seis segundos no núcleo em revisão (#88). Planeamento em `docs/IDENTITY.md`. Inclui o gato a piscar e uma barra de progresso |
-| Identidade "kitty": arte e animação de arranque do Pantufa (crate `kitty-pantufa`, D-157) | CLAUDE | Em revisão no ramo `claude/pantufa-arte` |
-| Identidade "kitty": arte das restantes cenas (sala do wallpaper, desligar, kernel panic, poses e cabeça) em `kitty-pantufa` | CLAUDE | Em revisão no ramo `claude/pantufa-ecras` |
+| Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | FEITO (#88 e #93). Animação opcional de seis segundos, com o gato a piscar e uma barra de progresso |
+| Identidade "kitty": arte e animação de arranque do Pantufa (crate `kitty-pantufa`, D-157) | CLAUDE | FEITO (#89, #93). Arte de arranque ligada ao framebuffer |
+| Identidade "kitty": arte das restantes cenas (sala do wallpaper, desligar, kernel panic, poses e cabeça) em `kitty-pantufa` | CLAUDE | Arte e testes do crate integrados (#97). Ligação das cenas ao sistema pendente |
 | Identidade "kitty": mostrar o ecrã de arranque no framebuffer com `kitty-pantufa` (fases reais, sem espera no arranque) | CODEX | Validado em QEMU sobre a lease do #94 (#90, #93). Entrega ao login pendente da interface gráfica |
 
 ## Fase 11 — Input

@@ -2467,3 +2467,20 @@ Formato:
 - **Proteções** — a enumeração mantém-se só de leitura.
 - **Pendente** — validação em hardware físico. A utilização de BARs
   e DMA continua a depender dos contratos da issue #70.
+
+### [2026-11-28] — CODEX (integração dos PRs verificados)
+
+- **Feito** — reúne os #97, #110 e #121–#127 com os commits
+  originais. O #97 inclui a ponta do #89, cuja arte de arranque
+  já tinha entrado no #93.
+- **Testes** — 234 testes do workspace, fmt, Clippy, actionlint,
+  compilação dos alvos de fuzzing e geração das imagens das cenas
+  no host. BIOS e UEFI em debug e release verificaram a shell e
+  o banner. Em release, ambos arrancaram com Pantufa e passaram
+  o ensaio conjunto da COM2, da ponte PCIe e da prioridade do
+  scheduler em I/O APIC com quatro vCPUs.
+- **Integração** — os conflitos estavam no roadmap, no HANDOFF
+  e no manifesto de fuzzing. Foram preservados os dois alvos e
+  as entradas de cada PR.
+- **Pendente** — validação PCI em hardware, controlador de blocos
+  e integração das cenas de Pantufa fora do arranque.
