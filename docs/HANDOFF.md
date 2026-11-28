@@ -1579,6 +1579,35 @@ Formato:
   - na CI, um caso com `selftest-fb-lease`.
 - **Avisos:** um pânico durante a lease só aparece na série. O DISPLAY espera pela 6c (handles).
 
+### [2026-11-27] — CLAUDE (arte do Pantufa)
+
+- **Feito** — crate `kitty-pantufa` (`art/pantufa`, D-157): paleta
+  «Serão de Inverno», `Canvas` em índices de paleta com elipses,
+  triângulos, linhas, contorno automático e blits, fonte 5×7, o Pantufa
+  (sentado, enrolado, a espreguiçar-se, em bola) e a animação de arranque
+  completa (`BootSplash`), mais `present_bgra` para BGRA8888. 12 testes no
+  host; compila para `x86_64-unknown-none`. O exemplo `boot_png` grava
+  frames em PNG. A referência visual de todos os ecrãs (login, janelas,
+  ícones, alertas do IDS, kernel panic, proteção de ecrã, sons) está em
+  `docs/identidade/pantufa.html`.
+- **PRs abertos** — ramo `claude/pantufa-arte`.
+- **Proteções de segurança alteradas** — o crate não tem `unsafe` e
+  recorta todas as escritas; `present_bgra` valida largura, altura, pitch
+  e tamanho do buffer antes de escrever. A revisão de segurança encontrou
+  overflows e um ciclo quase infinito em `line` com coordenadas hostis
+  (NaN, ±∞, `i32::MIN`): corrigido com limite de ±2^30 nas conversões,
+  somas saturantes em `blit`/`grid`/`text`, escala de texto até 64 e
+  escala do gato entre 0,25 e 4. Teste de regressão
+  `hostile_coordinates_are_safe`.
+- **Bloqueado por / à espera do Codex** — ligar o ecrã de arranque ao
+  framebuffer (Fase 10).
+- **Próximo passo sugerido para o Codex** — mostrar `BootSplash` no
+  framebuffer com as fases reais (contrato em `docs/INTERFACES.md`) e
+  portar os restantes ecrãs da referência para o compositor.
+- **Avisos** — a fonte 5×7 só tem maiúsculas e tira os acentos. Ainda
+  faltam as poses de andar, de costas e eriçado (estão na referência).
+  `BootSplash` ocupa ~12 KiB: não o pôr numa pilha pequena do kernel.
+
 ### [2026-11-27] — CODEX (preparação da expansão)
 
 - **Feito** — AGENTS.md atualizado para as Fases 15–19. Acrescentados
@@ -2258,3 +2287,43 @@ Formato:
   Sem VGA, a shell também arrancou e respondeu ao teclado.
 - **Proteções** — a animação usa a lease exclusiva e o timer já
   configurado para o scheduler. Sem `unsafe` novo.
+
+### [2026-11-27] — CODEX (Pantufa no arranque)
+
+- **Feito** — liguei o Pantufa (#89) ao framebuffer no arranque real
+  (#90), com o relógio do PIT ou do LAPIC. A memória, as interrupções,
+  os drivers e o initrd alimentam as pegadas. O arranque termina
+  enquanto o ecrã ainda está animado. No fim, o framebuffer passa para
+  a consola de texto.
+- **PRs abertos** — integração em `codex/pantufa-boot`, sobre
+  `claude/pantufa-arte` (#89). A opção de seis segundos está no #88.
+- **Testes/fuzzing** — 12 testes do Pantufa e 12 do xtask no host.
+  Arranque QEMU release em BIOS e UEFI com PIT, UEFI com LAPIC e BIOS
+  sem vídeo. A captura UEFI mostrou 26 imagens distintas e a transição
+  para a consola. A CI verifica a ordem dos marcadores em release.
+- **Benchmarks** — nos ensaios QEMU release, 64 frames e máximo de
+  135 milhões de ciclos TSC por frame em BIOS/PIT, 65 e 159 milhões em
+  UEFI/PIT, 55 e 466 milhões em UEFI/LAPIC. Medições no emulador,
+  sem comparação em hardware físico.
+- **Proteções de segurança alteradas** — empréstimo exclusivo do
+  framebuffer validado, com geometria e canal BGRA8888 verificados.
+  Sem `unsafe` novo.
+- **Bloqueado por / à espera do Claude** — revisão da arte, aprovação
+  humana e futura interface do login/compositor.
+- **Próximo passo sugerido para o Claude** — definir a entrega do
+  ecrã ao login através do objeto `DISPLAY`.
+- **Avisos** — em debug, o custo do desenho por software pode fazer a
+  animação saltar poses. A opção documentada usa release.
+
+### [2026-11-28] — CODEX (integração das animações de arranque)
+
+- **Feito** — o #93 inclui a arte atualizada do #89. Pantufa e
+  boas-vindas de seis segundos usam a mesma lease do #94 e o mesmo
+  relógio. O xtask exige uma só opção de animação por arranque.
+- **Testes** — BIOS e UEFI com PIT, UEFI com LAPIC e BIOS com quatro
+  CPUs e shell em Ring 3. A captura confirmou movimento e preservação
+  do texto da shell ao devolver o framebuffer. O cenário sem VGA
+  também chegou à shell. Passaram os 28 testes de host do Pantufa
+  e do xtask, fmt e Clippy.
+- **Proteções** — nenhuma nova operação `unsafe`. O framebuffer é
+  devolvido pela lease e o tempo de arranque não espera pela animação.

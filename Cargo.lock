@@ -51,11 +51,16 @@ dependencies = [
  "kitty-apic",
  "kitty-crypto",
  "kitty-hal",
+ "kitty-pantufa",
  "kitty-pit",
  "kitty-ps2",
  "kitty-vfs",
  "limine",
 ]
+
+[[package]]
+name = "kitty-pantufa"
+version = "0.1.0"
 
 [[package]]
 name = "kitty-pci"
