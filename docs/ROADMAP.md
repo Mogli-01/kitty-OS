@@ -144,8 +144,9 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Ecrã de arranque: lease do framebuffer, `time::monotonic_ms`, progresso do arranque e thread de splash (#87) | CLAUDE | FEITO |
 | Contrato do objeto `DISPLAY` em INTERFACES.md (#74) | CLAUDE | FEITO (implementação depois da 6c) |
 | Objeto `DISPLAY`: `display_map(h)` exige um handle com `MAP`, que o `init` dá só ao compositor; a consola do kernel larga o ecrã (D-058) | CLAUDE | TODO |
+| Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | Animação opcional de seis segundos no núcleo em revisão (#88). Planeamento em `docs/IDENTITY.md`. Inclui o gato a piscar e uma barra de progresso |
 | Identidade "kitty": arte e animação de arranque do Pantufa (crate `kitty-pantufa`, D-157) | CLAUDE | Em revisão no ramo `claude/pantufa-arte` |
-| Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | Animação opcional de seis segundos no núcleo em revisão (#88). Planeamento em `docs/IDENTITY.md`. Inclui o gato a piscar e uma barra de progresso. Pode usar `BootSplash` do `kitty-pantufa` com as fases reais |
+| Identidade "kitty": mostrar o ecrã de arranque no framebuffer com `kitty-pantufa` (fases reais, sem espera no arranque) | CODEX | Validado em QEMU sobre a lease do #94 (#90, #93). Entrega ao login pendente da interface gráfica |
 
 ## Fase 11 — Input
 | Tarefa | Dono | Estado |
