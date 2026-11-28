@@ -393,7 +393,14 @@ Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).
 - **A ordem é obrigatória:** configurar com as interrupções da UART desligadas (IER = 0, OUT2 = 0) → publicar o estado do driver → `register_isa(3, …)` → ligar IER/OUT2. O núcleo envia o EOI.
 - **Para parar:** pôr IER e OUT2 a 0 → `irq::unregister_isa(3)` → largar o `LegacyPorts`. O `Drop` só liberta a posse das portas e não desliga a UART: se ficar ligada, as IRQ 3 continuam a chegar como inesperadas.
 - **A COM1 (0x3F8) não pode ser reclamada:** continua a ser o canal de diagnóstico e de pânico do núcleo. Os caminhos de emergência nunca reconfiguram uma UART que pertença a outro dono. A saída de diagnóstico nunca se mistura com dados de user space.
-- **No QEMU:** o primeiro `-serial` é a COM1 e o segundo é a COM2. O `xtask` precisa de um segundo `-serial` (por exemplo `file:` ou `pty`) para o teste de receção.
+- **Receção no núcleo:** `devices::uart::read(&mut [u8]) -> Result<usize, ReadError>`
+  espera em contexto de thread. Devolve `Unavailable` sem COM2 e
+  `DataLost` quando o hardware reporta um erro ou a fila de 256 bytes
+  descarta dados. A indicação de perda antecede a próxima leitura de
+  bytes em fila.
+- **No QEMU:** o primeiro `-serial` é a COM1 e o segundo é a COM2.
+  `cargo xtask test-uart` envia bytes para a segunda porta pela interface
+  local do host e verifica os marcadores pela primeira.
 
 ### `sync::IrqSpinLock<T>` — ESTÁVEL
 Fornece: CLAUDE (`kernel/src/sync/irq_spinlock.rs`). Usa: todos.

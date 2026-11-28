@@ -2327,3 +2327,17 @@ Formato:
   e do xtask, fmt e Clippy.
 - **Proteções** — nenhuma nova operação `unsafe`. O framebuffer é
   devolvido pela lease e o tempo de arranque não espera pela animação.
+
+### [2026-11-28] — CODEX (receção COM2 pelo IRQ 3)
+
+- **Feito** — o driver verifica se a COM2 existe antes de ativar as
+  interrupções. O handler entrega os bytes numa fila de 256 bytes e
+  acorda leitores em contexto de thread. Erros de receção são comunicados
+  ao leitor como perda de dados.
+- **Testes** — duas sequências externas chegaram em todas as combinações
+  de BIOS e UEFI em debug e release com PIC. Release também passou com
+  I/O APIC e sem COM2 nos dois firmwares. Passaram a shell em UEFI,
+  11 testes de UART no host e em Miri, 16 testes do xtask, fmt e Clippy.
+- **Proteções** — a COM1 mantém-se reservada. O handler tem trabalho
+  limitado por IRQ e usa a fila previamente reservada. Sem `unsafe` novo.
+- **Pendente** — validação em hardware físico.

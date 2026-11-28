@@ -72,7 +72,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Driver do Local APIC + IO APIC | CODEX | Drivers #21/#37, integração opcional #62 e testes do caminho PIC com MADT ausente simulada e firmware sem tabela em BIOS e UEFI no #65 |
 | Driver do timer (APIC timer / HPET) → chama `sched::tick()` | CODEX | Duas entregas e EOI no #76. LAPIC calibrado pelo PIT e ligado a `sched::tick()` em `codex/lapic-scheduler-tick`. LAPIC e fallback pelo PIT verificados em QEMU (BIOS/UEFI, debug/release), integração pendente |
 | Driver do teclado PS/2 | CODEX | Descodificador #14, transporte i8042 #16, teclado ligado ao IRQ1 no #17, testes com PIC e I/O APIC no #71. Em revisão |
-| Driver UART completo (interrupções, input) | CODEX | Driver 16550A no #59 e fontes de receção no #78. A concessão COM2 e IRQ 3 está disponível (#92). Faltam a ligação da receção no kernel e o teste QEMU |
+| Driver UART completo (interrupções, input) | CODEX | Driver 16550A no #59 e fontes de receção no #78. A receção COM2 está ligada ao IRQ 3 e validada em QEMU com PIC e I/O APIC. A COM1 continua reservada ao diagnóstico do núcleo |
 | Driver legado PIT periódico (IRQ0) | CODEX | Programação e paragem no #19. Ligação a `sched::tick` a 100 Hz no #48, verificada na revisão do #39 |
 | Descodificador Set 2 do teclado PS/2, testes no host e Miri | CODEX | FEITO |
 | Transporte i8042 (configuração Set 2 e leitura de bytes) | CODEX | FEITO |

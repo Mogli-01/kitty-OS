@@ -312,6 +312,13 @@ jobs:
           controller='[irq] interrupts enabled (controller: 8259 PIC)'
           cargo xtask test-keyboard "${flags[@]}" --expect "$controller"
           cargo xtask test-mouse "${flags[@]}" --expect "$controller"
+          cargo xtask test-uart "${flags[@]}" --expect "$controller"
+          if [[ "$PROFILE" == release ]]; then
+            cp "build/uart-tests/$FIRMWARE-$PROFILE/serial.log" build/serial-logs/uart-pic.log
+            run_case uart-absent --features selftest-uart-rx --expect '[uart] COM2 absent'
+            cargo xtask test-uart "${flags[@]}" --features xapic \
+              --expect 'controller: I/O APIC + xAPIC'
+          fi
           cargo xtask test-initrd "${flags[@]}"
           cargo xtask test-shell "${flags[@]}"
       - name: Upload serial logs and framebuffer capture
@@ -325,5 +332,6 @@ jobs:
             build/serial-keyboard.log
             build/shell-tests/*/serial.log
             build/serial-mouse.log
+            build/uart-tests/*/serial.log
             build/initrd-tests/*/*.log
           if-no-files-found: ignore

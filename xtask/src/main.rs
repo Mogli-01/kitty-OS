@@ -45,6 +45,7 @@ mod input_tests;
 mod memory_tests;
 mod scheduler_bench;
 mod shell_tests;
+mod uart_tests;
 mod visual_test;
 
 /// Limine binary release we boot with. Pinned to an exact commit of the
@@ -171,6 +172,7 @@ fn main() -> ExitCode {
         "bench-scheduler" => scheduler_bench::run(&opts),
         "test-initrd" => initrd_tests::run(&opts),
         "test-shell" => shell_tests::run(&opts),
+        "test-uart" => uart_tests::run(&opts),
         "shell-initrd" => shell_tests::package(&build_dir().join("shell"))
             .map(|path| println!("shell initrd: {}", path.display())),
 
@@ -188,6 +190,9 @@ fn main() -> ExitCode {
             eprintln!("       cargo xtask bench-scheduler [--release] [--bios]");
             eprintln!("       cargo xtask test-initrd [--release] [--bios]");
             eprintln!("       cargo xtask test-shell [--release] [--bios]");
+            eprintln!(
+                "       cargo xtask test-uart [--release] [--bios] [--features a,b] [--expect text]"
+            );
             eprintln!("       cargo xtask shell-initrd");
             eprintln!("       add --cpus <n> to specify the CPU count for QEMU commands");
             return ExitCode::FAILURE;
