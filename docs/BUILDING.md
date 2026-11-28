@@ -108,3 +108,17 @@ executar `help`, `echo "olá mundo"` e `cat etc/kitty.txt`. A consola
 de arranque apresenta a linha editada ao premir Enter. A edição usa
 o layout PT-PT. A série preserva UTF-8 e identifica as linhas do
 utilizador com o prefixo `[u]`.
+
+## Verificar o layout ELF do kernel
+
+```sh
+cargo xtask test-kernel-elf --release --expect-pie
+```
+
+O teste verifica o alinhamento ELF, a separação por página, W^X e a
+localização da entrada. Também recusa imagens que declarem um
+interpretador externo ou peçam uma pilha executável. Indica se a imagem
+é `ET_EXEC` ou `ET_DYN`. Ao testar a transição para PIE, acrescenta
+`--expect-pie` para exigir `ET_DYN`. A verificação lê o ficheiro
+compilado. A confirmação do deslocamento efetivo exige arrancar o
+kernel com o Limine.
