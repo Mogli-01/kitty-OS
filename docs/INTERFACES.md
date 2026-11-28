@@ -466,6 +466,7 @@ de reservar memória para o índice.
 impl<'a> InitrdFs<'a> {
     pub fn mount(bytes: &'a [u8]) -> Result<Self, Error>;
     pub fn lookup(&self, path: &str) -> Result<Inode<'a>, Error>;
+    pub fn directory(&self, path: &str) -> Result<Directory<'_, 'a>, Error>;
     pub fn read_dir(&self, path: &str) -> Result<ReadDir<'_, 'a>, Error>;
 }
 impl File<'_> {
@@ -473,7 +474,7 @@ impl File<'_> {
 }
 ```
 
-`lookup` e `read_dir` recebem caminhos absolutos canónicos UTF-8. A raiz
+Os métodos de `InitrdFs` recebem caminhos absolutos canónicos UTF-8. A raiz
 é `/`. Os restantes caminhos têm até 256 bytes depois da barra inicial.
 `lookup` devolve `Inode::Directory` ou `Inode::File(File)`. `read_dir`
 enumera os filhos diretos por ordem das componentes, incluindo diretórios
@@ -481,8 +482,12 @@ implícitos. `read_at` lê para um buffer Rust já validado, devolve zero no
 fim do ficheiro e preserva o resto do buffer. O inode de ficheiro e as
 entradas de diretório conservam o tempo de vida dos bytes do arquivo.
 
-O caminho por syscall depende de validação de ponteiros e direitos pelo
-núcleo. Esta interface é a primeira implementação da raiz do VFS.
+`Directory::lookup` e `Directory::directory` recebem um caminho canónico
+relativo, não vazio, com até 256 bytes. Cada vista contém apenas as entradas
+abaixo desse diretório e `Directory::read_dir` enumera os seus filhos
+diretos. A vista dura enquanto o chamador puder emprestar o índice. O
+núcleo valida ponteiros e direitos do handle antes de usar esta pesquisa
+na futura syscall `open_at`. Esta interface é a primeira implementação da raiz do VFS.
 
 `devices::init` cria a raiz a partir de `Platform::initrd`. O marcador
 `[vfs] initrd mounted read-only` confirma que o índice foi publicado.
@@ -527,7 +532,7 @@ pub fn input::push_key(event: InputEvent, text: &[u8]); // tecla + o texto do la
 pub fn input::dropped() -> u64;          // eventos descartados (diagnóstico)
 ```
 - **Driver (Codex):** converte cada `kitty_ps2::InputEvent` e chama `input::push_key`, para as teclas, ou `input::push`, para o rato. **Já não chama `console::input_push` diretamente.** O kernel encaminha o texto para a consola só enquanto ninguém estiver a ler o INPUT; depois da primeira `input_read` do dono, o texto deixa de chegar à consola (anti-keylogger).
-- **Conversão:** Uma tecla vira `kind=1`, `code=KeyCode` e `value` 0/1/2; o rato vira `kind=2`, com os botões em `value` e `dx`/`dy`. O `time_ns` fica a 0 por agora; o kernel passa a preenchê-lo quando o relógio do #94 entrar.
+- **Conversão:** Uma tecla vira `kind=1`, `code=KeyCode` e `value` 0/1/2; o rato vira `kind=2`, com os botões em `value` e Y positivo para cima. Se um eixo PS/2 tiver overflow, o seu delta é zero e o outro eixo e os botões são preservados. Uma tecla momentânea (como Pause) publica pressão e libertação. O `time_ns` fica a 0 por agora; o kernel passa a preenchê-lo quando o relógio do #94 entrar.
 - **Leitor:** o handle INPUT tem `READ|TRANSFER`, **sem `DUP`**. O `/sbin/init` recebe-o como **handle 2** e passa-o ao compositor com `SPAWN_MOVE`. A syscall 13, `input_read(h, buf, max ≤ 32)`, bloqueia até haver pelo menos 1 evento.
 - **Perda:** a fila tem 256 eventos. Quando está cheia, os eventos novos são descartados. Depois de o leitor ter lido todos os eventos que estavam na fila, recebe um `KIND_LOST`, que serve para repor o estado das teclas e dos botões.
 - **Troca de dono:** a fila é esvaziada sempre que o handle é fechado, o dono morre ou o handle é movido. O dono seguinte nunca vê eventos do anterior.

@@ -71,7 +71,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Driver do Local APIC + IO APIC | CODEX | Drivers #21/#37, integração opcional #62 e testes do caminho PIC com MADT ausente simulada e firmware sem tabela em BIOS e UEFI no #65 |
 | Driver do timer (APIC timer / HPET) → chama `sched::tick()` | CODEX | Duas entregas e EOI no #76. LAPIC calibrado pelo PIT e ligado a `sched::tick()` em `codex/lapic-scheduler-tick`. LAPIC e fallback pelo PIT verificados em QEMU (BIOS/UEFI, debug/release), integração pendente |
 | Driver do teclado PS/2 | CODEX | Descodificador #14, transporte i8042 #16, teclado ligado ao IRQ1 no #17, testes com PIC e I/O APIC no #71. Em revisão |
-| Driver UART completo (interrupções, input) | CODEX | Driver 16550A no #59 e fontes de receção no #78. Ligação ao IRQ4 e teste de receção em QEMU dependem da concessão COM1 no #72 |
+| Driver UART completo (interrupções, input) | CODEX | Driver 16550A no #59 e fontes de receção no #78. Ligação da receção à porta e ao IRQ no kernel e teste QEMU dependem da concessão de hardware (#72, #92) |
 | Driver legado PIT periódico (IRQ0) | CODEX | Programação e paragem no #19. Ligação a `sched::tick` a 100 Hz no #48, verificada na revisão do #39 |
 | Descodificador Set 2 do teclado PS/2, testes no host e Miri | CODEX | FEITO |
 | Transporte i8042 (configuração Set 2 e leitura de bytes) | CODEX | FEITO |
@@ -109,9 +109,9 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 ## Fase 7 — Sistema de ficheiros e shell
 | Tarefa | Dono | Estado |
 |---|---|---|
-| VFS | CODEX | Raiz só de leitura com índice limitado (#24). Montagem e leitura no QEMU em revisão no ramo `codex/montar-initrd-arranque` |
+| VFS | CODEX | Raiz só de leitura montada no arranque (#83). Pesquisa relativa por diretório em revisão em `codex/vfs-directorios` |
 | initrd (módulo do Limine) | CODEX | Parser USTAR, empacotamento e validação integrados. Montagem e leitura verificadas em BIOS e UEFI |
-| Shell em userland | CODEX | Analisador (#47), editor (#49) e sessão para ler o fluxo da consola (`codex/shell-consola`) em revisão. Faltam as syscalls e o arranque de `/sbin/init` |
+| Shell em userland | CODEX | Shell em Ring 3, teclado e leitura do initrd verificados em QEMU no #100, que inclui o transporte do #95. Empacotamento estático com o núcleo PIE |
 | Entrega do módulo initrd ao VFS (`Platform::initrd`, validado, só de leitura) (#22) | CLAUDE | FEITO |
 | Syscalls de ficheiros no núcleo: `open_at(dir_handle, caminho, direitos)`, `file_read` (raiz só de leitura do initrd; escrita quando houver FS de disco) (D-064) | CLAUDE | FEITO (só leitura) |
 
@@ -121,25 +121,27 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Gerador de números aleatórios do kernel (RDRAND/RDSEED + entropia, ChaCha20 com fast key erasure, `random_fill`) (8a, D-066) | CLAUDE | FEITO |
 | KASLR: kernel PIE (só relocações `RELATIVE`) deslocado pelo Limine (`kaslr: yes`) dentro dos 2 GiB de cima (8c, D-068) | CLAUDE | FEITO |
 | ASLR em user space: pilha aleatória (16 + 8 bits) e PIE estáticos numa base aleatória (24 bits) (8b, D-067) | CLAUDE | FEITO |
+| Validação do layout ELF do núcleo | CODEX | CI verifica a imagem PIE, as permissões dos segmentos e o ponto de entrada (#103) |
 | Modelo de capacidades/permissões por processo | CLAUDE | MOVIDA (base na Fase 6, D-058; utilizadores e permissões na Fase 15) |
 
 ## Fase 9 — Escala
 | Tarefa | Dono | Estado |
 |---|---|---|
 | SMP (vários núcleos), locks por CPU | CLAUDE | EM CURSO: 9a (APs arrancados com as mesmas proteções, D-069) e 9b (IPIs, TLB shootdown, paragem no pânico, D-070) feitas. Falta 9c: scheduler nos APs, `set_kernel_stack`/GS por CPU, shootdown dos espaços de user |
+| Cobertura de arranque SMP em QEMU | CODEX | Em revisão sobre o #118. A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
 | Descoberta de dispositivos PCI | CODEX | Descodificação de cabeçalhos e capacidades (#61) e interpretação de BARs em revisão. Enumeração no hardware pendente |
-| Sistema de ficheiros em disco | CODEX | TODO |
+| Sistema de ficheiros em disco | CODEX | Leitor FAT32 só de leitura no #84. Partições GPT com validação e vistas limitadas em revisão. Leitura GPT → FAT32 verificada no host. Ligação ao VFS e ao driver de blocos pendente |
 | Mais drivers (AHCI/NVMe, rede) | CODEX | TODO |
 
 ## Fase 10 — Gráficos base
 | Tarefa | Dono | Estado |
 |---|---|---|
 | Biblioteca gráfica em user space: píxeis, retângulos, linhas, blit | CODEX | Primitivas BGRA8888 em revisão no ramo `codex/graficos-base` |
-| Fontes bitmap, depois PSF e TrueType simples | CODEX | TODO |
+| Fontes bitmap, depois PSF e TrueType simples | CODEX | Fonte bitmap original (#27) e leitura PSF2 (`codex/fontes-psf2`) em revisão. Fuzzing da geometria PSF2 em revisão. TrueType pendente |
 | Double buffering | CODEX | Dois buffers com apresentação total ou parcial em revisão no ramo `codex/double-buffer` |
 | Framebuffer mapeado com write-combining (usa a API de PAT da Fase 3) | CODEX | TODO |
 | Objeto `DISPLAY`: `display_map(h)` exige um handle com `MAP`, que o `init` dá só ao compositor; a consola do kernel larga o ecrã (D-058) | CLAUDE | TODO |
-| Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | TODO |
+| Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | Planeamento em `docs/IDENTITY.md`. Implementação pendente |
 
 ## Fase 11 — Input
 | Tarefa | Dono | Estado |
@@ -147,7 +149,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Driver de rato PS/2 | CODEX | Ligação por IRQ12 em revisão (#34). A matriz PS/2 inclui verificação do controlador no ramo `codex/ps2-test-controller` |
 | Layout ISO PT-PT para a consola | CODEX | Tradução Set 2 para UTF-8 e controlos em revisão no ramo `codex/teclado-pt-pt`. Entrega à consola pendente |
 | Driver USB HID (teclado e rato) | CODEX | TODO |
-| Sistema de eventos de input unificado (`InputEvent`: teclado + rato) | CODEX | Fila PS/2 interna em revisão; timestamps e entrega por `INPUT` pendentes |
+| Sistema de eventos de input unificado (`InputEvent`: teclado + rato) | CODEX | Teclado e rato ligados a `INPUT` no #100, sobre o #114. Entrega em Ring 3 verificada em QEMU. Timestamps dependem do relógio monotónico |
 | Entrega dos eventos ao user space só a quem tem o handle do objeto `INPUT`, dado pelo `init` (sem `input_open` por nome; D-019, D-058); fila de 256 com marcador de perda, esvaziada na troca de dono, `input_read` (6e) | CLAUDE | FEITO (D-065) |
 
 ## Fase 12 — Memória partilhada e IPC rápido
@@ -171,11 +173,11 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Tarefa | Dono | Estado |
 |---|---|---|
 | Toolkit: botões, caixas de texto, menus | CODEX | TODO |
-| Terminal gráfico | CODEX | TODO |
+| Terminal gráfico | CODEX | Composição da grelha PSF2 numa janela verificada em memória e demonstração no host com validação dos glifos usados em revisão (#64). Ligação à consola e apresentação pendentes |
 | Explorador de ficheiros | CODEX | TODO |
 | Ambiente de trabalho com barra de tarefas e tema "kitty" | CODEX | TODO |
-| Identidade "kitty": tema de cores, ícones e cursor próprios; mascote no ambiente de trabalho; comando `meow` e outros easter eggs | CODEX | TODO |
-| Jogos feitos de raiz: snake e tetris (servem também para testar gráficos, input e desempenho) | CODEX | TODO |
+| Identidade "kitty": tema de cores, ícones e cursor próprios; mascote no ambiente de trabalho; comando `meow` e outros easter eggs | CODEX | Planeamento em `docs/IDENTITY.md`. Implementação pendente |
+| Jogos feitos de raiz: snake e tetris (servem também para testar gráficos, input e desempenho) | CODEX | Ensaios de input, gráficos e temporizador planeados em `docs/IDENTITY.md` |
 
 > **Gráficos da identidade "kitty":** todos originais, criados por nós
 > (logótipo, ícones, cursor, mascote, jogos). Nada de imagens, fontes ou
@@ -193,16 +195,16 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 ## Fase 16 — Criptografia, arranque verificado e disco encriptado
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Biblioteca de criptografia própria (crate `kitty-crypto`, educativa e não auditada, D-056/D-066): SHA-256 e ChaCha20 FEITOS (vetores FIPS 180-4 / RFC 8439); faltam Poly1305, Ed25519 e Argon2id | CLAUDE | EM CURSO |
+| Biblioteca de criptografia própria (crate `kitty-crypto`, educativa e não auditada, D-056/D-066): SHA-256 e ChaCha20 FEITOS (vetores FIPS 180-4 / RFC 8439); faltam Poly1305, Ed25519 e Argon2id. Vetores e CI em `tests/crypto/` (#80) | CLAUDE | EM CURSO |
 | CSPRNG sobre RDRAND/RDSEED + entropia (feito na Fase 8a) | CLAUDE | FEITO |
 | Binários assinados: o ELF loader recusa programas sem uma assinatura Ed25519 válida (`E_BADSIG`), com um modo de desenvolvimento explícito para testes | CLAUDE | TODO |
 | Ferramenta no xtask para gerar chaves e assinar o kernel e os programas (a chave privada nunca entra no repositório) | CODEX | TODO |
-| Camada de disco encriptado no sistema de ficheiros: password pedida no arranque, chave derivada com Argon2id | CODEX | TODO |
+| Camada de disco encriptado no sistema de ficheiros: password pedida no arranque, chave derivada com Argon2id | CODEX | Implementação pendente. Fuzzing do formato listado em `tests/fuzz-targets.md` |
 
 ## Fase 17 — Rede, firewall e IDS
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Driver virtio-net e stack de rede própria: Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP e DNS | CODEX | TODO |
+| Driver virtio-net e stack de rede própria: Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP e DNS | CODEX | Implementação pendente. Fuzzing de parsers em `tests/fuzz-targets.md` |
 | Firewall no kernel: regras por processo, porta e endereço; negar tudo por defeito na entrada (D-057) | CLAUDE | TODO |
 | IDS em user space, ligado ao firewall: deteção de scans de portas, floods e padrões suspeitos, com alertas na interface gráfica e no registo de auditoria | CODEX | TODO |
 | Mini browser só de texto (HTTP primeiro; HTTPS só quando houver TLS) | CODEX | TODO |
@@ -211,7 +213,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Tarefa | Dono | Estado |
 |---|---|---|
 | Driver Intel HDA (QEMU: `-device intel-hda`), sons do sistema e um leitor de música simples | CODEX | TODO |
-| Gestor de pacotes `kpkg` (install, remove, list, update): pacotes assinados e verificados com Ed25519; as capacidades de cada pacote vêm num manifesto que o utilizador aprova na instalação | CODEX | TODO |
+| Gestor de pacotes `kpkg` (install, remove, list, update): pacotes assinados e verificados com Ed25519; as capacidades de cada pacote vêm num manifesto que o utilizador aprova na instalação | CODEX | Implementação pendente. Fuzzing do manifesto em `tests/fuzz-targets.md` |
 
 ## Fase 19 — Hardware real
 **Objetivo:** arrancar a partir de uma pen USB num portátil real (ThinkPad
