@@ -2390,3 +2390,16 @@ Formato:
   o EOI. Sem `unsafe` novo.
 - **Pendente** — na Fase 9, o orçamento acompanha o estado por CPU
   quando os núcleos adicionais começarem a agendar threads.
+
+### [2026-11-28] — CODEX (testes do allocator)
+
+- **Feito** — o allocator usa a mesma seleção de tamanho e alinhamento
+  para alocar e libertar. A política pura corre no host.
+- **Testes** — dois testes de limites e 5 079 645 execuções em
+  libFuzzer com ASan. Fmt, Clippy e actionlint passaram. O conjunto
+  de memória em BIOS release e o autoteste do heap em UEFI release
+  passaram no QEMU.
+- **Cobertura** — o host verifica classes, arredondamento de páginas
+  e alinhamentos. Mapear, desalocar e reutilizar memória continua a
+  ser verificado no núcleo em QEMU.
+- **Proteções** — sem `unsafe` novo.
