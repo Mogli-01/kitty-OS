@@ -109,9 +109,9 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 ## Fase 7 — Sistema de ficheiros e shell
 | Tarefa | Dono | Estado |
 |---|---|---|
-| VFS | CODEX | Raiz só de leitura com índice limitado (#24). Montagem e leitura no QEMU em revisão no ramo `codex/montar-initrd-arranque` |
+| VFS | CODEX | Raiz só de leitura montada no arranque (#83). Pesquisa relativa por diretório em revisão em `codex/vfs-directorios` |
 | initrd (módulo do Limine) | CODEX | Parser USTAR, empacotamento e validação integrados. Montagem e leitura verificadas em BIOS e UEFI |
-| Shell em userland | CODEX | Analisador (#47), editor (#49) e sessão para ler o fluxo da consola (`codex/shell-consola`) em revisão. Faltam as syscalls e o arranque de `/sbin/init` |
+| Shell em userland | CODEX | Shell em Ring 3, teclado e leitura do initrd verificados em QEMU no #100, que inclui o transporte do #95. Empacotamento estático com o núcleo PIE |
 | Entrega do módulo initrd ao VFS (`Platform::initrd`, validado, só de leitura) (#22) | CLAUDE | FEITO |
 | Syscalls de ficheiros no núcleo: `open_at(dir_handle, caminho, direitos)`, `file_read` (raiz só de leitura do initrd; escrita quando houver FS de disco) (D-064) | CLAUDE | FEITO (só leitura) |
 
@@ -148,7 +148,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Driver de rato PS/2 | CODEX | Ligação por IRQ12 em revisão (#34). A matriz PS/2 inclui verificação do controlador no ramo `codex/ps2-test-controller` |
 | Layout ISO PT-PT para a consola | CODEX | Tradução Set 2 para UTF-8 e controlos em revisão no ramo `codex/teclado-pt-pt`. Entrega à consola pendente |
 | Driver USB HID (teclado e rato) | CODEX | TODO |
-| Sistema de eventos de input unificado (`InputEvent`: teclado + rato) | CODEX | Fila PS/2 interna em revisão; timestamps e entrega por `INPUT` pendentes |
+| Sistema de eventos de input unificado (`InputEvent`: teclado + rato) | CODEX | Teclado e rato ligados a `INPUT` no #100, sobre o #114. Entrega em Ring 3 verificada em QEMU. Timestamps dependem do relógio monotónico |
 | Entrega dos eventos ao user space só a quem tem o handle do objeto `INPUT`, dado pelo `init` (sem `input_open` por nome; D-019, D-058); fila de 256 com marcador de perda, esvaziada na troca de dono, `input_read` (6e) | CLAUDE | FEITO (D-065) |
 
 ## Fase 12 — Memória partilhada e IPC rápido
