@@ -1994,3 +1994,19 @@ Formato:
   com o autoteste já disponibilizado no #118.
 - **Pendente** — CI do PR, revisão humana e integração do #118. Os CPUs
   adicionais ficam estacionados até o scheduler da Fase 9b os usar.
+
+### [2026-11-27] — CODEX (geometria de glifos no fuzzing PSF2)
+
+- **Feito** — o alvo PSF2 gera também atlas completos sem tabela Unicode,
+  com larguras de 1 a 32, alturas de 1 a 24 e um a quatro glifos.
+  Mantém os casos de ficheiros arbitrários e de tabelas Unicode.
+- **PRs abertos** — ramo `codex/psf2-fuzz-geometry` sobre o #54.
+- **Testes/fuzzing** — alvo PSF2 com AddressSanitizer e testes gráficos
+  no host. As baterias MADT e USTAR mantêm os testes existentes.
+- **Benchmarks** — sem novas medições.
+- **Proteções de segurança alteradas** — cobertura da geometria e dos
+  offsets dos glifos com verificação do padding do canvas.
+- **Bloqueado por / à espera do Claude** — nada neste teste.
+- **Próximo passo sugerido para o Claude** — manter a resolução das
+  interfaces gráficas no handoff.
+- **Avisos** — mudança no alvo de fuzzing do host.
