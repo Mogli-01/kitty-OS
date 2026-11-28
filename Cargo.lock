@@ -14,6 +14,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kitty-crypto"
+version = "0.1.0"
+
+[[package]]
 name = "kitty-fat32"
 version = "0.1.0"
 dependencies = [
@@ -45,6 +49,7 @@ version = "0.1.0"
 dependencies = [
  "kitty-acpi",
  "kitty-apic",
+ "kitty-crypto",
  "kitty-hal",
  "kitty-pit",
  "kitty-ps2",
@@ -103,5 +108,6 @@ checksum = "29363c0f37e66e18575fadf7141c56ee7ea04ae5fecbeb25eff303f77af203a9"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "kitty-shell",
  "kitty-vfs",
 ]
