@@ -2334,8 +2334,10 @@ Formato:
   Fases 1, 4, 5, 6, 7 e 8, incluindo as contribuições integradas no #82.
 - **Testes** — em `273f532`, QEMU verificou a shell, o teclado e a
   leitura do initrd em UEFI release e a preempção via LAPIC em BIOS
-  release. As pontas dos #95, #98 e #99 já são ancestrais de `main`.
+  release. Os commits finais dos #95, #98 e #99 já pertencem ao
+  histórico de `main`. As alternativas dos #105–#109 correspondem
+  a trabalho integrado no núcleo pelo #115, #116 e #117.
 - **Pendente** — receção COM2 no #121. Os campos de identidade do
   processo já existem, mas a ligação ao registo depende da Fase 15.
-  A ronda de segurança do projeto continua aberta.
+  A primeira ronda de segurança do projeto continua por iniciar.
 - **Proteções** — atualização documental.
