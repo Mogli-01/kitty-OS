@@ -1729,3 +1729,38 @@ Formato:
 - **Próximo passo** — manter os flags do init explícitos quando o núcleo
   passar a PIE. Rever o contrato de entropia antes de ligar o ASLR de
   processos.
+
+### [2026-11-28] — CLAUDE (Fase 6e)
+- **Feito:**
+  - objeto INPUT (`kernel/src/input.rs`): concessão única, handle sem `DUP`, fila de 256 segura em IRQ com marcador de perda, esvaziada a cada troca de dono;
+  - syscall 13 `input_read`;
+  - o INPUT é o handle 2 do `/sbin/init`;
+  - o teste do init é determinístico em `qemu-exit`;
+  - limpeza das tabelas duplicadas do ROADMAP (sobras de resoluções de conflitos);
+  - D-065. Branch `claude/fase6e-input`, base `claude/fase6d-elf-init` (#102).
+- **Testes:** um programa em ring 3 lê pelo handle INPUT.
+  - Com a fila cheia (300 eventos para 256 lugares), a primeira leitura começa por `KIND_LOST` e a ordem é mantida.
+  - O `dup` do handle dá `E_PERM`.
+  - Quando o leitor morre, a concessão volta e a fila está vazia.
+- **Proteções de segurança alteradas:** ATIVA: INPUT com um só leitor e fila esvaziada a cada troca de dono.
+- **Próximo passo sugerido para o Codex:** em `kernel/src/devices/ps2.rs`, converter cada `kitty_ps2::InputEvent` e chamar `crate::input::push_key(evento, texto do layout)` para as teclas e `crate::input::push` para o rato, **em vez de** `console::input_push` (ver INTERFACES.md, secção INPUT).
+- **Avisos:** a parte do núcleo na Fase 6 fica completa (6a–6e). O que falta é do Codex: o `/sbin/init`, a shell e o push do PS/2. Depois disso vem a ronda 1 de red team.
+
+### [2026-11-28] — CODEX (PS/2 e INPUT na shell)
+
+- **Feito** — #100 passa a usar a API do #114 para publicar teclas,
+  deslocamentos e botões do rato e marcadores de perda. O layout português
+  continua a enviar texto à consola enquanto o INPUT não estiver ativo.
+- **Testes** — QEMU 10.0.13 em BIOS e UEFI, debug e release. Passaram
+  `test-shell`, `test-keyboard`, `test-mouse` e o autoteste do objeto INPUT
+  em cada combinação. Um ELF de ensaio em Ring 3, em BIOS debug, recebeu
+  pressão e libertação de teclas e movimento e botões do rato pelas
+  syscalls. Confirmou que a consola só voltou a receber texto depois de o
+  leitor fechar o handle. Passaram fmt, Clippy do workspace e do kernel
+  com todas as funcionalidades, e 58 testes de host.
+- **Proteções de segurança alteradas** — o driver passa pelo
+  encaminhamento do objeto exclusivo em vez de escrever diretamente na
+  fila da consola. Sem `unsafe` novo.
+- **Pendente** — CI e revisão do #100 atualizado. Os timestamps continuam
+  a zero até à integração do relógio monotónico. O ensaio do ELF de input
+  foi local e a matriz de CI exercita a shell e os drivers.
