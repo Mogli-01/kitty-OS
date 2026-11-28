@@ -366,6 +366,15 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         );
     }
 
+    #[cfg(feature = "selftest-sched-priority")]
+    {
+        assert!(
+            sched::priority_test::run(),
+            "scheduler priority self-test failed"
+        );
+        console::debug_print(format_args!("[sched] priority quantum self-test passed\n"));
+    }
+
     #[cfg(feature = "selftest-thread-stack-overflow")]
     arch::x86_64::selftest::thread_stack_overflow();
 

@@ -30,8 +30,10 @@
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
+#[cfg(feature = "selftest-sched-priority")]
+pub mod priority_test;
 pub mod wait;
 
 pub use wait::WaitQueue;
@@ -47,6 +49,22 @@ use crate::sync::{IrqSpinLock, preempt};
 /// thread is created by [`init`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ThreadId(pub u64);
+
+/// CPU time per dispatch. Both classes share the same FIFO order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Priority {
+    Normal,
+    High,
+}
+
+impl Priority {
+    const fn ticks(self) -> u8 {
+        match self {
+            Self::Normal => 1,
+            Self::High => 2,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -72,6 +90,7 @@ enum Leave {
 }
 
 struct Thread {
+    priority: Priority,
     name: &'static str,
     state: State,
     /// Saved RSP while not running.
@@ -126,6 +145,9 @@ struct Scheduler {
 
 static SCHED: IrqSpinLock<Option<Scheduler>> = IrqSpinLock::new(None);
 static NEED_RESCHED: AtomicBool = AtomicBool::new(false);
+// Only the CPU running the scheduler changes this budget, with interrupts
+// disabled. Phase 9 must keep it with the CPU's current thread.
+static TICKS_LEFT: AtomicU8 = AtomicU8::new(Priority::Normal.ticks());
 static SWITCHES: AtomicU64 = AtomicU64::new(0);
 static TICKS: AtomicU64 = AtomicU64::new(0);
 /// The kernel's page tables (CR3 for kernel threads), recorded by `init`.
@@ -163,6 +185,7 @@ pub fn init() {
         ThreadId(0),
         Box::new(Thread {
             name: "boot",
+            priority: Priority::Normal,
             state: State::Running,
             rsp: 0,
             stack: None,
@@ -214,7 +237,16 @@ fn idle_loop() {
 /// Creates a kernel thread that runs `entry` and is queued as ready.
 /// When `entry` returns, the thread exits.
 pub fn spawn(name: &'static str, entry: fn()) -> Result<ThreadId, SpawnError> {
-    spawn_inner(name, entry, None, true)
+    spawn_with_priority(name, entry, Priority::Normal)
+}
+
+/// Creates a kernel thread with an explicit timer quantum.
+pub fn spawn_with_priority(
+    name: &'static str,
+    entry: fn(),
+    priority: Priority,
+) -> Result<ThreadId, SpawnError> {
+    spawn_inner(name, entry, None, true, priority)
 }
 
 /// Whether `rip`/`rsp` may start a user thread. Both must lie strictly
@@ -319,7 +351,7 @@ fn spawn_user_with(
         fpu: Box::new(FpuState::initial()),
         entry: (rip, rsp),
     };
-    spawn_inner(name, user_thread_main, Some(user), run)
+    spawn_inner(name, user_thread_main, Some(user), run, Priority::Normal)
 }
 
 /// Kernel-side start of every user thread: leave for ring 3.
@@ -346,12 +378,14 @@ fn spawn_inner(
     entry: fn(),
     user: Option<UserThread>,
     run: bool,
+    priority: Priority,
 ) -> Result<ThreadId, SpawnError> {
     let frame = context::initial_frame(entry as *const () as usize as u64);
     let stack = KernelStack::new(&frame)?;
     let rsp = stack.top() - (context::INITIAL_FRAME_WORDS as u64) * 8;
     let thread = Box::new(Thread {
         name,
+        priority,
         state: if run { State::Ready } else { State::Parked },
         rsp,
         kstack_top: stack.top(),
@@ -386,10 +420,15 @@ pub fn yield_now() {
 }
 
 /// Called by the timer interrupt handler (Codex's timer driver): requests a
-/// reschedule at the end of the current interrupt. Cheap and lock-free.
+/// reschedule at the end of the interrupt once the current quantum expires.
+/// Called only on the scheduler CPU with interrupts disabled.
 pub fn tick() {
     TICKS.fetch_add(1, Ordering::Relaxed);
-    NEED_RESCHED.store(true, Ordering::Release);
+    let remaining = TICKS_LEFT.load(Ordering::Relaxed).saturating_sub(1);
+    TICKS_LEFT.store(remaining, Ordering::Relaxed);
+    if remaining == 0 {
+        NEED_RESCHED.store(true, Ordering::Release);
+    }
 }
 
 /// Number of timer ticks so far (0 if no timer drives the scheduler).
@@ -530,6 +569,11 @@ fn schedule(how: Leave) -> bool {
         // thread; a plain yield with nothing ready just keeps running.
         let fallback = if how == Leave::Requeue { None } else { s.idle };
         let Some(next) = s.ready.pop_front().or(fallback) else {
+            if TICKS_LEFT.load(Ordering::Relaxed) == 0
+                && let Some(thread) = s.threads.get(&cur)
+            {
+                TICKS_LEFT.store(thread.priority.ticks(), Ordering::Relaxed);
+            }
             drop(guard);
             drop(reap);
             restore(were_enabled);
@@ -575,6 +619,7 @@ fn schedule(how: Leave) -> bool {
             }
         };
         let mut next_env = SwitchEnv {
+            priority: Priority::Normal,
             kstack_top: NO_USER_RSP0.load(Ordering::Relaxed),
             root: KERNEL_ROOT.load(Ordering::Acquire),
             fpu: core::ptr::null(),
@@ -582,6 +627,7 @@ fn schedule(how: Leave) -> bool {
         let resume = match s.threads.get_mut(&next) {
             Some(t) => {
                 t.state = State::Running;
+                next_env.priority = t.priority;
                 if t.kstack_top != 0 {
                     next_env.kstack_top = t.kstack_top;
                 }
@@ -604,6 +650,8 @@ fn schedule(how: Leave) -> bool {
         // Inconsistent bookkeeping is a kernel bug; refuse to jump anywhere.
         panic!("sched: corrupted thread table");
     }
+    TICKS_LEFT.store(next_env.priority.ticks(), Ordering::Relaxed);
+    NEED_RESCHED.store(false, Ordering::Relaxed);
     SWITCHES.fetch_add(1, Ordering::Relaxed);
 
     if !save_fpu.is_null() {
@@ -649,6 +697,7 @@ fn schedule(how: Leave) -> bool {
 
 /// What the next thread needs from the CPU besides its stack.
 struct SwitchEnv {
+    priority: Priority,
     kstack_top: u64,
     root: u64,
     fpu: *const FpuState,
