@@ -75,11 +75,25 @@ const _: () = assert!(core::mem::size_of::<TrapFrame>() == 22 * 8);
 // `trap_common`:
 // - `cld`: the ABI requires the direction flag clear on function entry; the
 //   interrupted code may have set it.
-// - Phase 6 TODO: `swapgs` when coming from ring 3 (CS & 3 != 0).
+// - `swapgs` when the trap came from ring 3 (saved CS & 3 != 0), and again
+//   right before `iretq` when going back there (D-060). The kernel's GS
+//   base is its per-CPU block; user space only ever sees 0. At entry, the
+//   saved CS is at [rsp + 24] (above vector, error code and RIP); at exit,
+//   after dropping vector and error code, at [rsp + 8].
+// - `lfence` after the conditional `swapgs`, on both paths: without it the
+//   CPU may *speculatively* run kernel code with the wrong GS base
+//   (CVE-2019-1125, "SWAPGS" Spectre variant).
+// - Known limit: an NMI/#MC on the very first instruction of a ring-3
+//   entry (or of the `syscall` entry, before its `swapgs`) sees CS =
+//   kernel and the user GS base. Harmless because of an invariant: **no
+//   Rust code uses GS-relative addressing**; only the `syscall` entry
+//   assembly does, right after its own `swapgs`. If that ever changes, the
+//   IST handlers must decide by the GS base MSR, not by CS (D-063).
 global_asm!(
     r#"
 .macro TRAP_NOERR n
     .global kitty_trap_\n
+    .hidden kitty_trap_\n
 kitty_trap_\n:
     push 0
     push \n
@@ -88,6 +102,7 @@ kitty_trap_\n:
 
 .macro TRAP_ERR n
     .global kitty_trap_\n
+    .hidden kitty_trap_\n
 kitty_trap_\n:
     push \n
     jmp kitty_trap_common
@@ -107,6 +122,11 @@ kitty_trap_\n:
 
 kitty_trap_common:
     cld
+    test qword ptr [rsp + 24], 3
+    jz 1f
+    swapgs
+1:
+    lfence
     push rax
     push rbx
     push rcx
@@ -124,6 +144,8 @@ kitty_trap_common:
     push r15
     mov rdi, rsp
     call {dispatch}
+.global kitty_trap_restore
+kitty_trap_restore:
     pop r15
     pop r14
     pop r13
@@ -140,9 +162,16 @@ kitty_trap_common:
     pop rbx
     pop rax
     add rsp, 16
+    test qword ptr [rsp + 8], 3
+    jz 2f
+    swapgs
+2:
     iretq
 
-.section .rodata
+// `.data.rel.ro`: the table holds absolute addresses, which the bootloader
+// relocates when KASLR moves the kernel (Phase 8c); the linker script puts
+// it in the read-only segment, so it is never writable once we run.
+.section .data.rel.ro.kitty_trap_stubs, "aw"
 .balign 8
 .global kitty_trap_stubs
 kitty_trap_stubs:
@@ -163,8 +192,10 @@ unsafe extern "C" {
 /// Entry address of the stub for `vector`.
 pub fn stub_address(vector: usize) -> Option<u64> {
     // SAFETY: `kitty_trap_stubs` is defined in the global_asm above as
-    // exactly STUB_COUNT quadwords in .rodata; it is never written, so
-    // reading it (by value, bounds-checked by `get`) is sound.
+    // exactly STUB_COUNT quadwords in .data.rel.ro, which the linker script
+    // puts in the read-only rodata segment. Only the bootloader writes it
+    // (KASLR relocations, before the kernel runs); the kernel never does,
+    // so reading it (by value, bounds-checked by `get`) is sound.
     let table = unsafe { &TRAP_STUBS };
     table.get(vector).copied()
 }
@@ -181,5 +212,14 @@ extern "C" fn trap_dispatch(frame: &mut TrapFrame) {
     match u8::try_from(frame.vector) {
         Ok(v) if v >= super::irq::FIRST_INTERRUPT_VECTOR => super::irq::dispatch(v),
         _ => super::exceptions::handle(frame),
+    }
+    // Going back to ring 3: a process that was asked to die (`proc::kill`)
+    // dies here instead, before running another user instruction. Not on
+    // the IST vectors (NMI, #DF, #MC): dying there would switch threads on
+    // the shared IST stack, inside an NMI. The next normal trap (at the
+    // latest the timer) honours the kill.
+    const IST_VECTORS: [u64; 3] = [2, 8, 18];
+    if frame.cs & 3 != 0 && !IST_VECTORS.contains(&frame.vector) {
+        crate::proc::on_return_to_user();
     }
 }
