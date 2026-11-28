@@ -6,6 +6,7 @@
 //!   iso   [--release]            build a hybrid BIOS/UEFI ISO (needs xorriso)
 //!   run   [--release] [--bios]   boot in QEMU (UEFI from build/esp, or BIOS from the ISO)
 //!   test  [--release] [--bios]   boot headless, check serial output and exit code
+//!   test-kernel-elf [--release] [--expect-pie]   check the kernel ELF layout
 //!   test-memory [--release] [--bios]   check the Phase 3 memory protections in QEMU
 //!   test-visual [--release] [--bios]   check the framebuffer banner against a reference
 //!   bench-boot [--release] [--bios]    sample time to the boot-complete serial line
@@ -15,6 +16,7 @@
 //!   test-initrd [--release] [--bios]   check initrd mounting and rejection in QEMU
 //!
 //! Extra options:
+//!   --cpus <n>        set the number of virtual CPUs in QEMU
 //!   --features <a,b>   extra kernel cargo features (e.g. selftest-page-fault)
 //!   --initrd <path>    include a validated USTAR archive in the boot media
 //!   --expect-panic     (test) pass only if the kernel panics: QEMU exit code
@@ -29,17 +31,20 @@
 
 use std::env;
 use std::fs;
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
 mod boot_bench;
 mod boot_trace;
+mod elf_layout;
 mod initrd;
 mod initrd_tests;
 mod input_tests;
 mod memory_tests;
 mod scheduler_bench;
+mod shell_tests;
 mod visual_test;
 
 /// Limine binary release we boot with. Pinned to an exact commit of the
@@ -69,6 +74,9 @@ struct Opts {
     expect_panic: bool,
     expect: Vec<String>,
     initrd: Option<PathBuf>,
+    splash: bool,
+    pantufa: bool,
+    cpus: Option<NonZeroU16>,
 }
 
 impl Opts {
@@ -81,11 +89,22 @@ fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let cmd = args.next().unwrap_or_default();
     let mut opts = Opts::default();
+    let mut expect_pie = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--release" => opts.release = true,
             "--bios" => opts.bios = true,
+            "--splash" => opts.splash = true,
+            "--pantufa" => opts.pantufa = true,
+            "--expect-pie" if cmd == "test-kernel-elf" => expect_pie = true,
             "--expect-panic" => opts.expect_panic = true,
+            "--cpus" => match args.next().and_then(|value| value.parse().ok()) {
+                Some(count) if opts.cpus.is_none() => opts.cpus = Some(count),
+                _ => {
+                    eprintln!("xtask: --cpus requires one positive CPU count");
+                    return ExitCode::FAILURE;
+                }
+            },
             "--initrd" => match args.next() {
                 Some(path) if opts.initrd.is_none() => opts.initrd = Some(PathBuf::from(path)),
                 _ => {
@@ -116,8 +135,21 @@ fn main() -> ExitCode {
         }
     }
 
+    if matches!(cmd.as_str(), "build" | "esp" | "iso") && opts.cpus.is_some() {
+        eprintln!("xtask: --cpus requires a command that runs QEMU");
+        return ExitCode::FAILURE;
+    }
+
     if cmd == "build" && opts.initrd.is_some() {
         eprintln!("xtask: use --initrd with a command that prepares boot media");
+        return ExitCode::FAILURE;
+    }
+    if opts.splash && opts.pantufa {
+        eprintln!("xtask: choose one of --splash and --pantufa");
+        return ExitCode::FAILURE;
+    }
+    if (opts.splash || opts.pantufa) && !matches!(cmd.as_str(), "esp" | "iso" | "run") {
+        eprintln!("xtask: use --splash or --pantufa with esp, iso or run");
         return ExitCode::FAILURE;
     }
     let result = match cmd.as_str() {
@@ -130,6 +162,7 @@ fn main() -> ExitCode {
             .map(|_| ()),
         "run" => run(&opts),
         "test" => test(&opts),
+        "test-kernel-elf" => elf_layout::run(&opts, expect_pie),
         "test-memory" => memory_tests::run(&opts),
         "test-visual" => visual_test::run(&opts),
         "bench-boot" => boot_bench::run(&opts),
@@ -137,10 +170,15 @@ fn main() -> ExitCode {
         "test-mouse" => input_tests::run(&opts, input_tests::MOUSE),
         "bench-scheduler" => scheduler_bench::run(&opts),
         "test-initrd" => initrd_tests::run(&opts),
+        "test-shell" => shell_tests::run(&opts),
+        "shell-initrd" => shell_tests::package(&build_dir().join("shell"))
+            .map(|path| println!("shell initrd: {}", path.display())),
+
         _ => {
             eprintln!(
-                "usage: cargo xtask <build|esp|iso|run|test> [--release] [--bios] [--features a,b] [--initrd path] [--expect-panic] [--expect text]"
+                "usage: cargo xtask <build|esp|iso|run|test> [--release] [--bios] [--features a,b] [--initrd path] [--expect-panic] [--expect text] [--splash|--pantufa]"
             );
+            eprintln!("       cargo xtask test-kernel-elf [--release] [--expect-pie]");
             eprintln!("       cargo xtask test-memory [--release] [--bios]");
             eprintln!("       cargo xtask test-visual [--release] [--bios]");
             eprintln!("       cargo xtask bench-boot [--release] [--bios]");
@@ -149,6 +187,9 @@ fn main() -> ExitCode {
             );
             eprintln!("       cargo xtask bench-scheduler [--release] [--bios]");
             eprintln!("       cargo xtask test-initrd [--release] [--bios]");
+            eprintln!("       cargo xtask test-shell [--release] [--bios]");
+            eprintln!("       cargo xtask shell-initrd");
+            eprintln!("       add --cpus <n> to specify the CPU count for QEMU commands");
             return ExitCode::FAILURE;
         }
     };
@@ -205,6 +246,12 @@ fn build_kernel(opts: &Opts, qemu_exit: bool) -> Result<PathBuf> {
     let mut features = opts.features.clone();
     if qemu_exit {
         features.push("qemu-exit".into());
+    }
+    if opts.splash {
+        features.push("boot-splash".into());
+    }
+    if opts.pantufa {
+        features.push("pantufa".into());
     }
     if !features.is_empty() {
         cmd.arg("--features").arg(features.join(","));
@@ -289,6 +336,12 @@ timeout: 0
 /kitty-OS
     protocol: limine
     path: boot():/boot/kitty-kernel
+    # KASLR (Phase 8c, D-068): the kernel is a relocatable PIE; Limine
+    # loads it at a random virtual base on every boot.
+    kaslr: yes
+    # The direct map of physical memory (HHDM) also gets a random base, so
+    # page tables cannot be found at a fixed address either.
+    randomise_hhdm_base: yes
 ";
 
 // ------------------------------------------------------------ boot media ---
@@ -445,6 +498,9 @@ fn qemu_media_command(
     // q35 = modern chipset (PCIe, AHCI). `-cpu max` exposes every feature
     // TCG/KVM can emulate, including SMEP/SMAP/UMIP/NX needed by later phases.
     cmd.args(["-machine", "q35", "-cpu", "max", "-m", "256M", "-no-reboot"]);
+    if let Some(count) = opts.cpus {
+        cmd.arg("-smp").arg(count.to_string());
+    }
 
     if opts.bios {
         let iso = make_iso(kernel, archive, output)?;

@@ -42,11 +42,14 @@ jobs:
       - name: Install pinned toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - run: cargo fmt --all --check
+      - run: cargo test --locked -p kitty-pantufa
       - run: cargo clippy --workspace --locked -- -D warnings
       - run: cargo clippy -p kitty-kernel --locked --all-features -- -D warnings
       - run: cargo clippy --workspace --locked --release -- -D warnings
       - name: Build release without test features
         run: cargo build --workspace --locked --release
+      - name: Validate kernel ELF load segments
+        run: cargo xtask test-kernel-elf --release --expect-pie
 
   uart:
     name: UART driver (host and Miri)
@@ -145,6 +148,14 @@ jobs:
       - run: cargo clippy -p kitty-gfx --locked --all-targets -- -D warnings
       - run: cargo test -p kitty-gfx --locked
       - run: cargo miri test -p kitty-gfx --locked
+      - run: cargo fmt --manifest-path fuzz/graphics/Cargo.toml --all --check
+      - run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - run: cargo fetch --manifest-path fuzz/graphics/Cargo.toml --locked
+      - name: Fuzz PSF2 parsing and drawing under AddressSanitizer
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: cargo fuzz run --fuzz-dir fuzz/graphics psf2 -- -max_total_time=15 -timeout=5 -max_len=65536
+      - run: git diff --exit-code -- fuzz/graphics/Cargo.lock
 
   boot:
     name: QEMU (${{ matrix.firmware }}, ${{ matrix.profile }})
@@ -190,9 +201,24 @@ jobs:
           run_case boot \
             --expect '[sched] cooperative self-test passed' \
             --expect '[sched] wait queue self-test passed' \
-            --expect '[pci] enumerated '
+            --expect '[pci] enumerated ' \
+            --expect '[smp] 1 of 1 CPUs online (0 refused, 0 skipped, 0 silent)'
           grep -F -- '[cpu] breakpoint at rip=' build/serial-logs/boot.log
           grep -F -- '[cpu] breakpoint exception handled, execution resumed' build/serial-logs/boot.log
+
+          run_case animated-splash --features boot-splash \
+            --expect '[splash] animation complete' \
+            --expect '[sched] cooperative self-test passed'
+          run_case smp-four --cpus 4 --features selftest-preempt \
+            --expect '[smp] 4 of 4 CPUs online (0 refused, 0 skipped, 0 silent)' \
+            --expect '[sched] preemption self-test passed'
+          run_case smp-refused --cpus 4 --features selftest-smp-refuse \
+            --expect '[smp] 3 of 4 CPUs online (1 refused, 0 skipped, 0 silent)'
+
+          if [[ "$FIRMWARE" == uefi && "$PROFILE" == release ]]; then
+            run_case smp-limit --cpus 20 \
+              --expect '[smp] 16 of 20 CPUs online (0 refused, 4 skipped, 0 silent)'
+          fi
 
           if [[ "$PROFILE" == release ]]; then
             bridge_qemu="$RUNNER_TEMP/kitty-qemu-pci-bridge"
@@ -200,7 +226,7 @@ jobs:
             truncate -s 2M "$KITTY_TEST_DISK"
             cat > "$bridge_qemu" <<'EOF'
           #!/usr/bin/env bash
-          exec qemu-system-x86_64 "$@" \
+          exec qemu-system-x86_64 "$@" -nic none \
             -device pcie-root-port,id=rp1,chassis=1,slot=1 -device e1000e,bus=rp1,addr=0 \
             -drive "if=none,format=raw,id=kittyblk,file=$KITTY_TEST_DISK,readonly=on" \
             -device virtio-blk-pci,drive=kittyblk,disable-legacy=on
@@ -277,6 +303,17 @@ jobs:
           grep -F -- '=== Double Fault (#DF) (vector 8)' build/serial-logs/double-fault.log
           grep -F -- '(running on the IST double-fault stack)' build/serial-logs/double-fault.log
 
+          if [[ "$PROFILE" == release ]]; then
+            run_case pantufa --features pantufa \
+              --expect '[boot] boot complete' \
+              --expect '[pantufa] animation complete'
+            awk '
+              /\[boot\] boot complete/ { boot = NR }
+              /\[pantufa\] animation complete/ { animation = NR }
+              END { exit !(boot && animation > boot) }
+            ' build/serial-logs/pantufa.log
+          fi
+
           run_case preemption --features selftest-preempt \
             --expect '[sched] preemption self-test passed' \
             --expect 'idle + wake from IRQ work'
@@ -295,6 +332,7 @@ jobs:
           cargo xtask test-keyboard "${flags[@]}" --expect "$controller"
           cargo xtask test-mouse "${flags[@]}" --expect "$controller"
           cargo xtask test-initrd "${flags[@]}"
+          cargo xtask test-shell "${flags[@]}"
       - name: Upload serial logs and framebuffer capture
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -304,6 +342,7 @@ jobs:
             build/serial-logs/*.log
             build/visual/
             build/serial-keyboard.log
+            build/shell-tests/*/serial.log
             build/serial-mouse.log
             build/initrd-tests/*/*.log
           if-no-files-found: ignore
