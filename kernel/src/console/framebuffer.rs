@@ -41,6 +41,16 @@ impl FbConsole {
         }
     }
 
+    /// Text rows on screen.
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// Stops the text console and returns the framebuffer.
+    pub fn into_framebuffer(self) -> FrameBuffer {
+        self.fb
+    }
+
     /// Draws `s` in the colour used for **user** text, so a program cannot
     /// make its output look like a kernel message on screen.
     pub fn write_user_str(&mut self, s: &str) {

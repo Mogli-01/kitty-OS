@@ -11,6 +11,7 @@ mod font;
 mod framebuffer;
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
@@ -36,6 +37,11 @@ impl Console for SerialPort {
 struct Consoles {
     serial: Option<SerialPort>,
     fb: Option<FbConsole>,
+    /// Whether the framebuffer is lent out (`lend_framebuffer`).
+    lent: bool,
+    /// Text written while the framebuffer was lent, replayed on return
+    /// (bounded: the oldest text is dropped first).
+    pending: VecDeque<(char, bool)>,
     /// The user text stream is at the start of a line (serial prefix).
     user_at_line_start: bool,
     /// Consoles registered at runtime (drivers, Phase 4+).
@@ -49,6 +55,8 @@ impl Write for Consoles {
         }
         if let Some(fb) = self.fb.as_mut() {
             fb.write_str(s);
+        } else if self.lent {
+            self.remember_framebuffer_text(s, false);
         }
         for c in self.extra.iter_mut() {
             c.write_str(s);
@@ -57,9 +65,14 @@ impl Write for Consoles {
     }
 }
 
+/// Most text kept while the framebuffer is lent.
+const PENDING_CHARS: usize = 16 * 1024 / core::mem::size_of::<(char, bool)>();
+
 static CONSOLES: IrqSpinLock<Consoles> = IrqSpinLock::new(Consoles {
     serial: None,
     fb: None,
+    lent: false,
+    pending: VecDeque::new(),
     user_at_line_start: true,
     extra: Vec::new(),
 });
@@ -76,6 +89,160 @@ pub fn init(framebuffer: Option<FrameBuffer>) {
     let mut consoles = CONSOLES.lock();
     consoles.serial = SerialPort::init_com1();
     consoles.fb = framebuffer.map(FbConsole::new);
+}
+
+/// Pixel layout of the lent framebuffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PixelFormat {
+    /// 32 bits per pixel, bytes in memory B, G, R, unused (red at bit 16,
+    /// green at 8, blue at 0, 8 bits each): what Limine gives on QEMU and
+    /// on almost every UEFI GOP.
+    Bgra8888,
+    /// Any other 32-bpp layout; use `FramebufferLease::channels`.
+    Other,
+}
+
+/// Temporary, exclusive use of the boot framebuffer (issue #87, D-062).
+///
+/// While a lease exists the text console does not draw: kernel messages
+/// and user text still go to the serial port and are kept (in the 16 KiB buffer) to be shown when
+/// the lease ends. Dropping the lease gives the screen back to the console,
+/// which clears it and replays those messages.
+///
+/// The lease hands out the pixel memory as a plain `&mut [u8]` with a
+/// validated geometry, never a pointer: code using it stays safe Rust and
+/// cannot write outside the visible framebuffer.
+///
+/// Limits: during a lease a kernel panic is reported on the serial port
+/// only (the panic path cannot take the screen from the lease holder).
+pub struct FramebufferLease {
+    fb: Option<FrameBuffer>,
+}
+
+impl FramebufferLease {
+    /// Width in pixels.
+    pub fn width(&self) -> usize {
+        self.fb.as_ref().map_or(0, FrameBuffer::width)
+    }
+
+    /// Height in pixels.
+    pub fn height(&self) -> usize {
+        self.fb.as_ref().map_or(0, FrameBuffer::height)
+    }
+
+    /// Bytes per row (at least `width * 4`).
+    pub fn pitch(&self) -> usize {
+        self.fb.as_ref().map_or(0, FrameBuffer::pitch)
+    }
+
+    /// Pixel layout.
+    pub fn format(&self) -> PixelFormat {
+        let Some(fb) = self.fb.as_ref() else {
+            return PixelFormat::Other;
+        };
+        let (r, g, b) = fb.channels();
+        if (r.shift, r.size, g.shift, g.size, b.shift, b.size) == (16, 8, 8, 8, 0, 8) {
+            PixelFormat::Bgra8888
+        } else {
+            PixelFormat::Other
+        }
+    }
+
+    /// Channel layout (for [`PixelFormat::Other`]).
+    pub fn channels(
+        &self,
+    ) -> Option<(
+        crate::boot_info::ChannelMask,
+        crate::boot_info::ChannelMask,
+        crate::boot_info::ChannelMask,
+    )> {
+        self.fb.as_ref().map(FrameBuffer::channels)
+    }
+
+    /// The visible pixel memory: `pitch * height` bytes, row by row.
+    pub fn pixels_mut(&mut self) -> &mut [u8] {
+        match self.fb.as_mut() {
+            Some(fb) => fb.pixels_mut(),
+            None => &mut [],
+        }
+    }
+}
+
+impl Drop for FramebufferLease {
+    fn drop(&mut self) {
+        let Some(fb) = self.fb.take() else { return };
+        // Clearing the screen and redrawing text is slow (WC memory): do it
+        // *outside* the console lock, which disables interrupts (security
+        // review: a long replay under it lost timer ticks and keystrokes).
+        // 1. Take what was printed so far; keep collecting into a fresh
+        //    buffer while we redraw.
+        let mut fresh = VecDeque::new();
+        let _ = fresh.try_reserve_exact(PENDING_CHARS);
+        let earlier = core::mem::replace(&mut CONSOLES.lock().pending, fresh);
+        // 2. Redraw without the lock: only the last screenful of text, so
+        //    there is no scrolling.
+        let mut console = FbConsole::new(fb);
+        let skip = earlier
+            .iter()
+            .enumerate()
+            .rev()
+            .skip(usize::from(
+                earlier.back().is_some_and(|(ch, _)| *ch == '\n'),
+            ))
+            .filter(|&(_, &(ch, _))| ch == '\n')
+            .nth(console.rows().saturating_sub(1))
+            .map_or(0, |(i, _)| i + 1);
+        replay(&mut console, earlier.iter().skip(skip));
+        drop(earlier);
+        // 3. Under the lock: the little that arrived meanwhile, then hand
+        //    the screen back.
+        let mut consoles = CONSOLES.lock();
+        let late = core::mem::take(&mut consoles.pending);
+        // Cap the amount drawn with interrupts disabled, even if a user
+        // process printed continuously during the unlocked redraw.
+        replay(
+            &mut console,
+            late.iter()
+                .skip(late.len().saturating_sub(USER_CHARS_PER_LOCK)),
+        );
+        consoles.fb = Some(console);
+        consoles.lent = false;
+        drop(consoles);
+        drop(late);
+    }
+}
+
+fn replay<'a>(console: &mut FbConsole, output: impl Iterator<Item = &'a (char, bool)>) {
+    let mut utf8 = [0; 4];
+    for &(ch, user) in output {
+        let text = ch.encode_utf8(&mut utf8);
+        if user {
+            console.write_user_str(text);
+        } else {
+            console.write_str(text);
+        }
+    }
+}
+
+/// Whether the framebuffer is currently lent out.
+pub fn framebuffer_lent() -> bool {
+    CONSOLES.lock().lent
+}
+
+/// Takes the framebuffer away from the text console until the returned
+/// lease is dropped. `None` if there is no framebuffer or it is already
+/// lent. Thread context only (it allocates); never from a registered
+/// `Console`'s `write_str` (the console lock is not re-entrant).
+pub fn lend_framebuffer() -> Option<FramebufferLease> {
+    let mut consoles = CONSOLES.lock();
+    consoles.fb.as_ref()?;
+    let mut pending = VecDeque::new();
+    // Best effort: without memory the messages only go to the serial port.
+    let _ = pending.try_reserve_exact(PENDING_CHARS);
+    consoles.pending = pending;
+    let fb = consoles.fb.take()?.into_framebuffer();
+    consoles.lent = true;
+    Some(FramebufferLease { fb: Some(fb) })
 }
 
 /// Implementation detail of [`kprint!`]/[`kprintln!`].
@@ -215,6 +382,19 @@ pub fn write_user_text(bytes: &[u8]) {
 }
 
 impl Consoles {
+    fn remember_framebuffer_text(&mut self, text: &str, user: bool) {
+        let capacity = self.pending.capacity().min(PENDING_CHARS);
+        if capacity == 0 {
+            return;
+        }
+        for ch in text.chars() {
+            if self.pending.len() == capacity {
+                self.pending.pop_front();
+            }
+            self.pending.push_back((ch, user));
+        }
+    }
+
     fn write_user(&mut self, s: &str) {
         if let Some(serial) = self.serial.as_mut() {
             for piece in s.split_inclusive('\n') {
@@ -227,6 +407,8 @@ impl Consoles {
         }
         if let Some(fb) = self.fb.as_mut() {
             fb.write_user_str(s);
+        } else if self.lent {
+            self.remember_framebuffer_text(s, true);
         }
         for c in self.extra.iter_mut() {
             c.write_str(s);

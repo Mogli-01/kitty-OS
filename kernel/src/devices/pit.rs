@@ -43,6 +43,7 @@ pub(super) fn init() {
         kprintln!("[pit] IRQ0 registration failed: {:?}", error);
         return;
     }
+    crate::time::set_tick_rate(TICK_HZ);
     kprintln!(
         "[pit] scheduler timer ready on IRQ0 ({} Hz requested)",
         TICK_HZ
