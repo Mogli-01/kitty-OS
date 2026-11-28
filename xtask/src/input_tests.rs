@@ -133,6 +133,7 @@ pub(super) fn run(opts: &Opts, scenario: Scenario) -> Result<()> {
     let guest_opts = Opts {
         release: opts.release,
         bios: opts.bios,
+        cpus: opts.cpus,
         features,
         ..Opts::default()
     };

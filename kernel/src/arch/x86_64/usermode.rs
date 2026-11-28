@@ -422,8 +422,9 @@ kitty_ut_elf_start:
     lea rsi, [rip + 92f]
     mov edx, 24 // length of the message at 92:
     syscall
-    // touch the bottom of the 64 KiB stack
-    mov qword ptr [rsp - 0x10000 + 8], 1
+    // touch near the bottom of the 64 KiB stack (the initial RSP may sit
+    // up to 4 KiB below the top: ASLR, Phase 8b)
+    mov qword ptr [rsp - 0xF000], 1
     // .bss (second segment, zero-filled)
     mov rdx, 0x402000
     mov rcx, qword ptr [rdx]
@@ -467,6 +468,62 @@ kitty_ut_input_start:
 .global kitty_ut_input_end
 kitty_ut_input_end:
 
+// Phase 8a: random_fill twice (32 bytes each), once with a kernel pointer,
+// once with length 0. Results at DATA (+0, +8, +16, +24); bytes at
+// DATA + 0x100 and DATA + 0x200. Then exit(8).
+.global kitty_ut_random_start
+kitty_ut_random_start:
+    mov r12, 0x401000
+    mov eax, 8
+    lea rdi, [r12 + 0x100]
+    mov esi, 32
+    syscall
+    mov [r12 + 0], rax
+    mov eax, 8
+    lea rdi, [r12 + 0x200]
+    mov esi, 32
+    syscall
+    mov [r12 + 8], rax
+    mov eax, 8
+    movabs rdi, 0xFFFF800000000000
+    mov esi, 32
+    syscall
+    mov [r12 + 16], rax
+    mov eax, 8
+    lea rdi, [r12 + 0x300]
+    xor esi, esi
+    syscall
+    mov [r12 + 24], rax
+    mov eax, 0
+    mov edi, 8
+    syscall
+    ud2
+.global kitty_ut_random_end
+kitty_ut_random_end:
+
+// Phase 8b: a static-PIE image. Its data page (image base + 0x1000) holds
+// a pointer the loader relocated to `kitty_ut_pie_target`; exit(1) if it
+// matches the address computed rip-relatively, else exit(2).
+.global kitty_ut_pie_start
+kitty_ut_pie_start:
+    lea rdx, [rip + kitty_ut_pie_start]
+    lea rax, [rip + kitty_ut_pie_target]
+    mov rcx, qword ptr [rdx + 0x1000]
+    cmp rax, rcx
+    jne 7f
+    mov eax, 0
+    mov edi, 1
+    syscall
+7:
+    mov eax, 0
+    mov edi, 2
+    syscall
+.global kitty_ut_pie_target
+kitty_ut_pie_target:
+    ud2
+.global kitty_ut_pie_end
+kitty_ut_pie_end:
+
 // Blocks forever in console_read (to test killing a blocked process).
 .global kitty_ut_reader_start
 kitty_ut_reader_start:
@@ -508,6 +565,11 @@ unsafe extern "C" {
     static kitty_ut_elf_end: u8;
     static kitty_ut_input_start: u8;
     static kitty_ut_input_end: u8;
+    static kitty_ut_random_start: u8;
+    static kitty_ut_random_end: u8;
+    static kitty_ut_pie_start: u8;
+    static kitty_ut_pie_target: u8;
+    static kitty_ut_pie_end: u8;
 }
 
 /// The user test programs.
@@ -538,6 +600,17 @@ pub enum TestProgram {
     ElfMain,
     /// Reads INPUT events twice through handle 1, tries `dup`, `exit(5)`.
     InputReader,
+    /// Calls `random_fill` (good, bad pointer, empty), `exit(8)`.
+    Random,
+    /// Static-PIE code: checks a relocated pointer, `exit(1)` if right.
+    Pie,
+}
+
+/// Offset of `kitty_ut_pie_target` inside the PIE test program.
+pub fn pie_target_offset() -> u64 {
+    let start = (&raw const kitty_ut_pie_start).addr();
+    let target = (&raw const kitty_ut_pie_target).addr();
+    target.saturating_sub(start) as u64
 }
 
 /// Machine code of `program`.
@@ -569,6 +642,11 @@ pub fn test_program(program: TestProgram) -> &'static [u8] {
             &raw const kitty_ut_input_start,
             &raw const kitty_ut_input_end,
         ),
+        TestProgram::Random => (
+            &raw const kitty_ut_random_start,
+            &raw const kitty_ut_random_end,
+        ),
+        TestProgram::Pie => (&raw const kitty_ut_pie_start, &raw const kitty_ut_pie_end),
         TestProgram::Secret => (
             &raw const kitty_ut_secret_start,
             &raw const kitty_ut_secret_end,

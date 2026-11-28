@@ -315,8 +315,8 @@ alocação já vem a zeros); o link da lista livre guardado no pedaço é
 validado ao tirar da lista — um use-after-free que o reescreva é detetado
 em vez de devolver um endereço escolhido pelo atacante; libertar o pedaço
 que já está à cabeça da lista (double free comum) é detetado.
-**Limitações conhecidas:** o segredo vem do TSC (fraco) até haver RNG na
-Fase 8; o espaço virtual das alocações grandes não é reutilizado (1 TiB
+**Limitações conhecidas:** o segredo vinha do TSC (fraco); desde a Fase 8
+vem do RNG do kernel, semeado antes do heap (ver D-068); o espaço virtual das alocações grandes não é reutilizado (1 TiB
 chega por agora); o heap usa `SpinLock` sem desligar interrupções, por isso
 **não se pode alocar em handlers de interrupção** até à Fase 4.
 Ordem de locks: heap → espaço de endereçamento do kernel → PMM.
@@ -1295,3 +1295,92 @@ normal `--initrd` valida o arquivo no host antes de preparar o meio.
   - **Marcador `KIND_LOST`:** passa a vir **depois** dos eventos que estavam na fila, para que o reset do leitor não seja desfeito por teclas antigas que ficaram "premidas".
   - **Espera pelo init em `qemu-exit`:** passa a ter também um limite de tempo (cerca de 1 s de ticks).
   - **Teste:** a corrida do autoteste (esperar que a concessão volte) foi corrigida.
+
+### D-066 — Fase 8a: gerador de aleatórios do kernel e crate `kitty-crypto` (2026-11-28, CLAUDE)
+- **A crypto fica num crate próprio**, `crypto/` = `kitty-crypto` (`no_std`, `forbid(unsafe_code)`, sem alocação), em vez de `kernel/src/crypto`.
+  - **Porquê:** o kernel tem `forced-target` e não pode ser testado no host; o crate pode, e usa exatamente o mesmo código (`cargo test -p kitty-crypto`). Isto resolve o "adaptador de host" que ficou pendente no #80.
+  - **Continua a ser educativa e não auditada (D-056):** os vetores oficiais são obrigatórios. Nesta fase: SHA-256 (FIPS 180-4: vazio, "abc", dois blocos, um milhão de "a", fronteiras do padding) e ChaCha20 (RFC 8439 §2.3.2 e §2.4.2).
+- **Sementes do gerador**, condensadas com SHA-256:
+  - RDSEED (8 palavras) e RDRAND (16, creditadas a metade);
+  - 256 amostras de jitter do TSC;
+  - valores do arranque;
+  - mais tarde, nos reseeds, o tempo de chegada de cada IRQ.
+- **Teste de saúde em cada palavra de hardware:** um valor igual ao anterior é rejeitado e contado.
+  - **Porquê:** houve CPUs com RDRAND avariado que devolviam sempre o mesmo valor (por exemplo tudo a 1). Um gerador "preso" não pode passar despercebido.
+- **Gerador ChaCha20 com fast key erasure:** cada pedido gera primeiro a chave seguinte e deita fora a anterior, por isso quem ler o estado mais tarde não recupera saídas antigas. Os nonces nunca se repetem para a mesma chave. A cada 1024 pedidos há reseed com hardware novo e com o pool das IRQs.
+- **Sem RDRAND/RDSEED de confiança**, o kernel **arranca na mesma**, só com jitter, e diz `WARNING: ... weak entropy`.
+  - Isto substitui o "recusa arrancar" que estava previsto no SECURITY.md.
+  - **Porquê:** recusar o arranque numa VM sem RDRAND tornava o sistema inutilizável por uma propriedade do host. O aviso torna a fraqueza visível, e na Fase 16 as chaves de longo prazo podem exigir `!weak`.
+- **`random_fill` (syscall 8):** até 512 bytes por chamada e sem handle. Ler aleatoriedade não dá autoridade sobre nada (D-058). A cópia na pilha do kernel é apagada no fim.
+- **Revisto depois do `security-reviewer`:**
+  - **Teste de saúde:** rejeita `0`, tudo-a-1 e qualquer palavra já vista no mesmo lote. Uma fonte que rejeite uma única palavra no arranque deixa de ser de confiança. Antes só se apanhavam repetições seguidas, e uma fonte a alternar dois valores passava.
+  - **Modo fraco:** o estado `weak` fica guardado (`rng::is_weak()`). Em modo fraco há um reseed a cada 16 pedidos. Para todos os modos há um reseed forçado depois de as interrupções terem corrido, antes do `/sbin/init`.
+  - **Contador do ChaCha20:** o `rng::fill` gera em pedaços de 4 KiB, um por chave, por isso o contador nunca dá a volta e o lock nunca fica preso muito tempo. O `xor_stream` recusa (`CounterOverflow`) em vez de repetir o keystream.
+  - **CPUID:** o leaf 7 só é lido se existir (antes, um max leaf < 7 podia ligar bits falsos); o suporte de RDRAND/RDSEED fica em cache; o reseed tenta o RDSEED só 4 vezes por palavra (o user pode esgotá-lo).
+  - **Higiene:** o `Sha256` apaga o seu estado no `Drop`, e o `compress` e o `collect` apagam as cópias intermédias. O `ct_eq` usa `black_box` em cada passo.
+  - **Testes:** vetores independentes do SHA-256 para 55, 56, 63, 64, 119 e 120 bytes.
+- **Limites:** ainda não há estimativa formal de entropia (NIST SP 800-90B). Sob emulação (QEMU TCG/`-icount`), o jitter vale cerca de 0 bits.
+
+### D-067 — Fase 8b: ASLR em user space (2026-11-28, CLAUDE)
+- **Pilha:**
+  - o topo é `STACK_TOP − k × 4096`, com `k` aleatório em 2^16 (16 bits, uma janela de 256 MiB);
+  - o RSP inicial fica `m × 16` bytes abaixo, com `m` em 2^8 (mais 8 bits);
+  - a página de guarda vai com a pilha;
+  - nenhum segmento ELF fixo pode ficar na janela inteira da pilha, por isso a guarda nunca é substituída, esteja a pilha onde estiver.
+- **Código:** o loader aceita **PIE estáticos** (`ET_DYN` sem intérprete), carregados numa base aleatória em `[4 GiB, 4 GiB + 2^24 × 4 KiB)` (24 bits).
+  - As relocações aceites são **só** `R_X86_64_RELATIVE` (escrever `base + addend`), alinhadas a 8 e dentro de segmentos **escrevíveis**. São aplicadas pelo HHDM antes de o processo existir, e o processo nunca vê o seu código escrevível.
+  - É recusado (`BadRelocation`) tudo o resto: `DT_NEEDED` (bibliotecas dinâmicas), PLT (`DT_JMPREL`/`DT_PLTRELSZ`), `TEXTREL`, outros tipos e entradas mal formadas.
+  - **Porquê só `RELATIVE`:** é o que um PIE estático precisa. Qualquer outro tipo pede símbolos, ou seja, um linker dinâmico no kernel: mais código não confiável e mais superfície de ataque.
+- **Os `ET_EXEC`** continuam a funcionar nos endereços fixos (só a pilha é aleatória). O Codex deve gerar o `/sbin/init` e a shell como PIE para terem ASLR completo.
+- **Ainda não há** heap por `mmap` (não há `mmap`), por isso não há nada mais a aleatorizar em user space por agora.
+- **A entropia vem do `rng` (8a).** Em modo `weak`, o ASLR é tão fraco como a semente.
+- **Revisto depois do `security-reviewer`:**
+  - **Heap:** a tabela de relocações já não é copiada para o heap do kernel (até ~11 MiB por spawn, fora do `can_commit`). É validada no `parse` e reaplicada diretamente dos bytes, que são imutáveis.
+  - **`poke_u64`:** é `pub(crate)` e recusa páginas que o processo não pode escrever, por isso nunca contorna o W^X.
+  - **Tags recusadas:** `DT_REL*` e `DT_RELR*` são recusadas, em vez de deixarem correr um PIE por relocar.
+  - **Testes:** o teste "PT_DYNAMIC em ET_EXEC" passa a testar mesmo isso, e há casos negativos novos (`relasz`, desalinhamento, segmento só de leitura, PLT, RELR, REL). O teste de ASLR só falha se a base **e** a pilha coincidirem.
+  - **Fica para depois:** o `PT_GNU_RELRO` é ignorado (o `.data.rel.ro` fica RW). Mapear essas páginas só de leitura depois das relocações é o próximo endurecimento.
+
+### D-068 — Fase 8c: KASLR (2026-11-28, CLAUDE)
+- **Kernel PIE:** o kernel passa a ser compilado com `-C relocation-model=pie` (mantendo `code-model=kernel`). O `rust-lld` produz um `ET_DYN` com `PT_DYNAMIC` e só relocações `R_X86_64_RELATIVE` (~2000, para tabelas com endereços absolutos, como os stubs de interrupção).
+- **Quem desloca:** o **Limine**, com `kaslr: yes` na configuração gerada pelo `xtask`. Escolhe uma base aleatória dentro dos 2 GiB de cima (como o `code-model=kernel` exige) e aplica as relocações antes de saltar para o kernel.
+  - O VMM mapeia a imagem a partir dos símbolos do linker (`__kernel_start`, `__text_start`, ...), lidos de forma relativa ao RIP, por isso seguem o deslocamento e o W^X e os alias continuam certos em qualquer base.
+  - O arranque verifica que `__kernel_start` coincide com a base que o Limine reporta (`ExecutableAddressRequest`) e para se não coincidir (sem escrever nenhum dos dois).
+  - **Porquê o Limine e não o próprio kernel:** o Limine já tem o código para relocar PIE, e corre antes de haver paginação nossa. Fazê-lo no kernel obrigava a um relocador em assembly a correr no endereço errado.
+- **Tabelas com endereços absolutos** (stubs, `&'static` em statics): vão para `.data.rel.ro`, que o linker script põe no segmento `rodata` (R). O Limine escreve as relocações na memória física antes de aplicar as permissões; para o kernel essa memória é só de leitura. Antes estavam em `.rodata`, o que num PIE seria uma "text relocation".
+- **Visibilidade:** o arranque escreve só `[kaslr] kernel base randomized by the bootloader` (ou um WARNING se o kernel estiver no endereço de ligação). **Nunca escreve a base**, nem no ecrã nem na série: escrevê-la anulava a proteção. Os relatórios de crash continuam a ter endereços, mas só na série (D-023).
+- **HHDM:** o `xtask` liga também `randomise_hhdm_base: yes`, para o mapa direto da memória física (por onde se chega às tabelas de páginas) não ficar em `0xFFFF_8000_0000_0000`. O arranque escreve `[kaslr] direct map (HHDM) base randomized` ou um WARNING.
+  - **Descoberta:** o Limine 11.4.1 só aplica esta opção se o kernel enviar o `PagingModeRequest` (no código do Limine, a decisão está dentro do tratamento desse pedido). Sem ele, a opção é ignorada em silêncio. O kernel passa a pedir **exatamente** paginação de 4 níveis (a que o VMM implementa) e para se o Limine responder outra coisa.
+  - O deslocamento é em passos de 1 GiB dentro de 32 TiB (2^15 posições, 15 bits, com 4 níveis).
+  - O VMM verifica que o HHDM deslocado acaba antes do heap do kernel (`0xFFFF_C000_0000_0000`) e para se não acabar: os dois nunca se sobrepõem.
+- **Sem PLT nem GOT escrevível:** a `.got` vai para o segmento só de leitura, e o linker script falha (`ASSERT`) se aparecer `.plt` ou `.got.plt`: seria uma tabela de ponteiros de código que um atacante podia reescrever.
+- **Entropia:** a base muda com o alinhamento dos segmentos dentro de ~2 GiB, ou seja, cerca de 19 bits. Quem a gera é o Limine, com um PRNG que **não** é criptográfico (semeado com RDRAND/RDSEED/TSC). Chega para obrigar a uma fuga de informação, não para resistir a força bruta local.
+- **Limites (conhecidos e documentados):**
+  - o **heap** do kernel (`HEAP_BASE`, `0xFFFF_C000_0000_0000`), a região das **pilhas** do kernel (`STACK_REGION`, `0xFFFF_E000_0000_0000`) e a janela de **MMIO** continuam em endereços fixos; aleatorizá-los fica para uma fase futura;
+  - **sem UMIP**, `sgdt`/`sidt` em ring 3 devolvem os endereços do GDT e do IDT, que estão na imagem do kernel e revelam a base. O arranque avisa (`[kaslr] WARNING: no UMIP ...`);
+  - sem KPTI (D-060), uma fuga por canal lateral revela a base.
+- **Correções da revisão de segurança:** a verificação da base, o HHDM aleatório, o aviso sem UMIP, a `.got` só de leitura e o `ASSERT` sem PLT vêm da revisão do `security-reviewer` a esta fase.
+- **Heap (depois da revisão dos PRs do Codex):** o segredo do "safe linking" da lista livre do heap (D-035) ainda vinha do TSC. O #109 do Codex apontou isto. Agora o `rng::init` corre **antes** do `heap::init` (o RNG não usa o heap) e o segredo é `rng::u64()`. Num arranque `weak`, é tão fraco como a semente do RNG, mas nunca pior do que o TSC sozinho.
+
+### D-069 — Fase 9a: arranque dos outros CPUs (2026-11-28, CLAUDE)
+- **Quem arranca os APs:** o **Limine** (`MpRequest`). Já os põe em 64 bits e deixa cada um à espera do seu `goto_address`. Fazer INIT-SIPI-SIPI à mão obrigava a um trampolim de 16 bits abaixo de 1 MiB e a mais `unsafe`, sem ganho.
+- **Um GDT, uma TSS e um bloco por CPU,** em arrays estáticos de `MAX_CPUS = 16` (8 KiB por CPU). O BSP preenche **todos** os GDT no `gdt::init`, antes de o VMM os mapear só de leitura. Cada AP faz o `lgdt`/`ltr` ainda nas tabelas do Limine, porque o `ltr` escreve o bit busy da TSS no GDT e nas nossas tabelas essa página é só de leitura. Assim nenhum GDT fica escrevível nas tabelas do kernel.
+- **Pilhas:** cada AP recebe uma pilha de kernel e três IST (#DF, NMI, #MC), todas `KernelStack` com página de guarda. Nunca são libertadas.
+- **Ordem no AP:**
+  1. GDT/TSS/GS;
+  2. NX (recusa se faltar), PAT e PGE desligado;
+  3. CR3 e RSP no mesmo bloco `asm`;
+  4. só então a IDT.
+  - A IDT vem depois porque as pilhas IST só existem nas tabelas do kernel: um NMI entregue antes cairia numa pilha por mapear e daria triple fault (revisão de segurança).
+  - Desligar o PGE antes do CR3 força um flush completo do TLB, globais incluídas. O BSP passa a fazer o mesmo.
+- **As mesmas proteções em todos os CPUs:**
+  - o AP liga **exatamente** o SMEP/SMAP/UMIP do BSP: limpa o que a firmware deixou e relê o CR4;
+  - um AP que não as suporte, ou cujo APIC ID (CPUID) não seja o que o Limine reportou, é **recusado** e fica parado;
+  - o AP nunca muda a flag global do SMAP, que descreve a escolha do BSP (`stac`/`clac` seriam inválidos num CPU sem SMAP).
+- **APs que não se usam** (acima de 16, ID ≥ 0xFF em modo xAPIC, sem memória) vão para `ap_park` (`cli; hlt`), para nenhum ficar a ler o `goto_address`: uma escrita perdida do kernel aí arrancaria um CPU nas tabelas do Limine, sem as nossas proteções. Um AP que responda depois do relatório também para (`CLOSED`).
+- **Se o APIC ID do BSP não for o que o Limine diz,** não se arranca nenhum AP.
+- **Limites da 9a (a resolver na 9b):**
+  - os APs não correm threads;
+  - não há IPIs nem TLB shootdown. Hoje é seguro porque um AP parado só toca na sua pilha;
+  - `set_kernel_stack`, o GS do user mode e a verificação de `swapgs` ainda usam o CPU 0;
+  - um pânico num AP só para esse AP (falta um "stop all").

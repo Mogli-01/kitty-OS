@@ -111,22 +111,23 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 |---|---|---|
 | VFS | CODEX | Raiz só de leitura montada no arranque (#83). Pesquisa relativa por diretório em revisão em `codex/vfs-directorios` |
 | initrd (módulo do Limine) | CODEX | Parser USTAR, empacotamento e validação integrados. Montagem e leitura verificadas em BIOS e UEFI |
-| Shell em userland | CODEX | Parser, editor e sessão no main. Transporte em revisão no #95. Shell em Ring 3 em revisão no #100, validada em QEMU sobre o #114 com teclado e leitura do initrd. Empacotamento estático independente dos flags PIE do núcleo |
+| Shell em userland | CODEX | Shell em Ring 3, teclado e leitura do initrd verificados em QEMU no #100, que inclui o transporte do #95. Empacotamento estático com o núcleo PIE |
 | Entrega do módulo initrd ao VFS (`Platform::initrd`, validado, só de leitura) (#22) | CLAUDE | FEITO |
 | Syscalls de ficheiros no núcleo: `open_at(dir_handle, caminho, direitos)`, `file_read` (raiz só de leitura do initrd; escrita quando houver FS de disco) (D-064) | CLAUDE | FEITO (só leitura) |
 
 ## Fase 8 — Aleatoriedade e permissões
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Gerador de números aleatórios do kernel (RDRAND/RDSEED + entropia); é a base do CSPRNG da Fase 16 | CLAUDE | TODO |
-| KASLR (kernel PIE + deslocamento do Limine) | CLAUDE | TODO |
-| ASLR em user space | CLAUDE | TODO |
+| Gerador de números aleatórios do kernel (RDRAND/RDSEED + entropia, ChaCha20 com fast key erasure, `random_fill`) (8a, D-066) | CLAUDE | FEITO |
+| KASLR: kernel PIE (só relocações `RELATIVE`) deslocado pelo Limine (`kaslr: yes`) dentro dos 2 GiB de cima (8c, D-068) | CLAUDE | FEITO |
+| ASLR em user space: pilha aleatória (16 + 8 bits) e PIE estáticos numa base aleatória (24 bits) (8b, D-067) | CLAUDE | FEITO |
 | Modelo de capacidades/permissões por processo | CLAUDE | MOVIDA (base na Fase 6, D-058; utilizadores e permissões na Fase 15) |
 
 ## Fase 9 — Escala
 | Tarefa | Dono | Estado |
 |---|---|---|
-| SMP (vários núcleos), locks por CPU | CLAUDE | TODO |
+| SMP (vários núcleos), locks por CPU | CLAUDE | EM CURSO: 9a feita (APs arrancados pelo Limine com GDT/TSS/pilhas próprios e as mesmas proteções, depois parados; D-069). Falta 9b: scheduler nos APs, IPIs, TLB shootdown, `set_kernel_stack` e GS por CPU |
+| Cobertura de arranque SMP em QEMU | CODEX | Em revisão sobre o #118. A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
 | Descoberta de dispositivos PCI | CODEX | Descodificação de cabeçalhos e capacidades (#61) e interpretação de BARs em revisão. Enumeração no hardware pendente |
 | Sistema de ficheiros em disco | CODEX | TODO |
 | Mais drivers (AHCI/NVMe, rede) | CODEX | TODO |
@@ -193,8 +194,8 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 ## Fase 16 — Criptografia, arranque verificado e disco encriptado
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Biblioteca de criptografia própria (`kernel/src/crypto`, educativa e não auditada, D-056): SHA-256, ChaCha20-Poly1305, Ed25519, Argon2id, com os vetores de teste oficiais | CLAUDE | TODO |
-| CSPRNG sobre RDRAND/RDSEED + entropia (evolui o RNG da Fase 8) | CLAUDE | TODO |
+| Biblioteca de criptografia própria (crate `kitty-crypto`, educativa e não auditada, D-056/D-066): SHA-256 e ChaCha20 FEITOS (vetores FIPS 180-4 / RFC 8439); faltam Poly1305, Ed25519 e Argon2id | CLAUDE | EM CURSO |
+| CSPRNG sobre RDRAND/RDSEED + entropia (feito na Fase 8a) | CLAUDE | FEITO |
 | Binários assinados: o ELF loader recusa programas sem uma assinatura Ed25519 válida (`E_BADSIG`), com um modo de desenvolvimento explícito para testes | CLAUDE | TODO |
 | Ferramenta no xtask para gerar chaves e assinar o kernel e os programas (a chave privada nunca entra no repositório) | CODEX | TODO |
 | Camada de disco encriptado no sistema de ficheiros: password pedida no arranque, chave derivada com Argon2id | CODEX | TODO |

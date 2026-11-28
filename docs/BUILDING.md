@@ -30,6 +30,19 @@ cargo xtask test --bios --release # teste automático em BIOS
 `cargo xtask iso --release` escreve `build/kitty-os.iso`. O xtask obtém
 a versão de Limine fixada pelo projeto na primeira preparação da imagem.
 
+## Verificar o arranque de vários CPUs
+
+Usa `--cpus` para definir o número de CPUs virtuais do QEMU.
+
+```sh
+cargo xtask test --cpus 4 --expect '[smp] 4 of 4 CPUs online (0 refused, 0 skipped, 0 silent)'
+cargo xtask test --cpus 4 --features selftest-smp-refuse --expect '[smp] 3 of 4 CPUs online (1 refused, 0 skipped, 0 silent)'
+```
+
+Acrescenta `--bios` para testar com SeaBIOS ou `--release` para usar o
+kernel otimizado. A Fase 9a verifica que os CPUs adicionais arrancaram e
+ficaram estacionados. A execução de threads nesses CPUs pertence à Fase 9b.
+
 ## Empacotar um initrd
 
 Crie uma pasta com ficheiros regulares e diretórios. Pode gerar o arquivo

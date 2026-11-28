@@ -1764,3 +1764,99 @@ Formato:
 - **Pendente** — CI e revisão do #100 atualizado. Os timestamps continuam
   a zero até à integração do relógio monotónico. O ensaio do ELF de input
   foi local e a matriz de CI exercita a shell e os drivers.
+### [2026-11-28] — CLAUDE (Fase 8a)
+- **Feito:**
+  - crate `kitty-crypto` (SHA-256 e ChaCha20 com vetores oficiais, testes no host);
+  - RDRAND/RDSEED com teste de saúde;
+  - gerador do kernel (`rng`) com pool de entropia, ChaCha20 com fast key erasure, reseed e o tempo das IRQs como entropia;
+  - syscall 8 `random_fill`;
+  - D-066. Branch `claude/fase8a-rng`, base `claude/fase6e-input` (#114).
+- **Testes:**
+  - os KATs no arranque e no host;
+  - o teste de saúde rejeita uma fonte "presa";
+  - duas saídas diferentes e não nulas;
+  - `below()` sem sair do intervalo;
+  - em ring 3, `random_fill` com dois buffers diferentes, `E_FAULT` com um ponteiro do kernel e 0 com comprimento 0.
+- **Proteções de segurança alteradas:** ATIVAS: o RNG do kernel e o CSPRNG. A crypto passa a PARCIAL (SHA-256 e ChaCha20).
+- **Próximo passo sugerido para o Codex:**
+  - `cargo test -p kitty-crypto` (e Miri) na CI;
+  - no #80, os vetores de crypto podem ser testados diretamente contra o `kitty-crypto`.
+- **Avisos:**
+  - a crypto é educativa e não auditada;
+  - a seguir vêm a 8b (ASLR em user space, que usa `rng::below`) e a 8c (KASLR).
+
+### [2026-11-28] — CLAUDE (Fase 8b)
+- **Feito:**
+  - ASLR em user space: pilha aleatória (16 + 8 bits) e suporte a **PIE estáticos** (`ET_DYN`, só relocações `RELATIVE`) numa base aleatória de 24 bits;
+  - `UserSpace::poke_u64` para aplicar as relocações antes de o processo correr;
+  - D-067. Branch `claude/fase8b-aslr`, base `claude/fase8a-rng` (#115).
+- **Testes:**
+  - um PIE construído em memória verifica sozinho, em ring 3, que o ponteiro relocado aponta para o sítio certo;
+  - duas execuções têm bases e pilhas diferentes, dentro das janelas;
+  - são recusados: um R_X86_64_64, uma relocação para o código, `DT_NEEDED` e um `DT_RELAENT` mau.
+- **Proteções de segurança alteradas:** ATIVA: ASLR em user space.
+- **Próximo passo sugerido para o Codex:** gerar o `/sbin/init` e a shell como PIE estáticos (`-C relocation-model=pie`, `-static-pie`, sem PLT) e verificar na CI que arrancam (ver INTERFACES.md).
+- **Avisos:** o teste da 6d que tocava em `rsp − 64 KiB` passou a `rsp − 60 KiB`, porque o RSP inicial já não está no topo exato. A seguir vem a 8c (KASLR).
+
+### [2026-11-28] — CLAUDE (Fase 8c)
+- **Feito:**
+  - o kernel passa a ser um PIE (`relocation-model=pie`, linker script com `PT_DYNAMIC`, `.rela.dyn` e `.data.rel.ro` no segmento só de leitura);
+  - o Limine carrega-o numa base aleatória (`kaslr: yes` no `LIMINE_CONF` do `xtask`);
+  - o arranque verifica que a base foi aleatorizada (e que coincide com os símbolos do VMM), sem a mostrar;
+  - o HHDM também tem base aleatória (`randomise_hhdm_base: yes`, mais um `PagingModeRequest` de 4 níveis, sem o qual o Limine ignora a opção);
+  - aviso no arranque se o CPU não tiver UMIP;
+  - `.got` no segmento só de leitura e o linker falha se houver PLT;
+  - D-068. Branch `claude/fase8c-kaslr`, base `claude/fase8b-aslr` (#116).
+- **Testes:**
+  - 1993 relocações, todas `RELATIVE`;
+  - em três arranques seguidos o kernel ficou em endereços diferentes;
+  - passaram os autotestes completos e o `test-memory` com o kernel deslocado.
+- **Proteções de segurança alteradas:** ATIVA: KASLR.
+- **Para o Codex:**
+  - mexi em **duas linhas do `xtask`** (`kaslr: yes` e `randomise_hhdm_base: yes` no `LIMINE_CONF`), porque a configuração de arranque faz parte do arranque. Se preferires que fique noutro sítio, diz na revisão;
+  - a CI pode usar os marcadores `[kaslr] kernel base randomized` e `[kaslr] direct map (HHDM) base randomized`;
+  - convém a CI correr também o arranque por BIOS com o kernel PIE (o Limine reloca da mesma forma, mas não testei aqui).
+- **Avisos:**
+  - a Fase 8 da minha parte fica completa (RNG, ASLR, KASLR);
+  - a seguir viria a Fase 9 (SMP) ou o resto da crypto (Fase 16).
+- **Adenda (revisão dos PRs #103 e #105–#109 do Codex):**
+  - o segredo da lista livre do heap passa a vir do RNG do kernel (`rng::init` antes de `heap::init`); era TSC. O #109 apontou isto;
+  - o `cargo xtask test-kernel-elf --expect-pie` do #103 passa com este kernel PIE, em debug e release.
+
+### [2026-11-28] — CLAUDE (Fase 9a)
+- **Feito:**
+  - os APs arrancam pelo `MpRequest` do Limine, cada um com GDT/TSS/GS próprios, pilha de kernel e três IST com guarda, e as mesmas proteções do BSP;
+  - depois contam-se online e ficam parados;
+  - `[smp] O of R CPUs online (...)`;
+  - feature `selftest-smp-refuse`;
+  - D-069.
+  - Branch `claude/fase9a-smp-boot`, base `claude/fase8c-kaslr` (#117).
+- **Testes:**
+  - 1 CPU, 4 CPUs (debug e release), 20 CPUs (16 online e 4 skipped), e o caminho de recusa (3 de 4);
+  - `test-memory` com 4 CPUs;
+  - regressão completa.
+- **Revisão de segurança:** sem falhas críticas. Corrigidos:
+  - a IDT só depois do CR3 (as IST só estão mapeadas aí);
+  - proteções exatas com releitura do CR4;
+  - APs não usados vão para `ap_park`;
+  - recusa sem NX;
+  - flush completo do TLB (PGE desligado) antes do CR3, também no BSP.
+- **Proteções de segurança alteradas:** nenhuma desligada. Os APs correm com W^X, NX, SMEP/SMAP/UMIP iguais aos do BSP.
+- **Para o Codex:** acrescentar à CI os casos com `-smp 4` (ver INTERFACES.md, "Vários CPUs"). O #111 já tem o padrão do `KITTY_QEMU` com `-smp 4`.
+- **Próximo passo:** 9b, com o scheduler nos APs (run queue partilhada primeiro), IPIs pelo LAPIC, TLB shootdown, `set_kernel_stack`/GS por CPU e "stop all" no pânico.
+
+### [2026-11-28] — CODEX (arranque SMP na CI)
+
+- **Feito** — acrescentada a opção `cargo xtask test --cpus N` para
+  configurar o QEMU diretamente. A matriz valida o arranque com um CPU,
+  quatro CPUs e preempção, e a recusa de um CPU. UEFI release verifica
+  também o limite de 16 CPUs com 20 apresentados pelo firmware.
+- **PR** — ramo `codex/fase9-ci-smp` sobre o #118. Os cenários guardam os
+  logs da porta série nos artefactos da matriz.
+- **Testes** — 13 arranques do bloco de SMP passaram localmente em QEMU
+  10.0.13. Passaram também fmt, Clippy do workspace, os 12 testes do
+  xtask e cinco casos de argumentos inválidos para `--cpus`.
+- **Proteções de segurança alteradas** — nenhuma. A recusa é exercitada
+  com o autoteste já disponibilizado no #118.
+- **Pendente** — CI do PR, revisão humana e integração do #118. Os CPUs
+  adicionais ficam estacionados até o scheduler da Fase 9b os usar.
