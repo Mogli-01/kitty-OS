@@ -72,7 +72,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Driver do Local APIC + IO APIC | CODEX | FEITO (#82). I/O APIC validado e fallback para o PIC testado com MADT ausente, em BIOS e UEFI |
 | Driver do timer (APIC timer / HPET) → chama `sched::tick()` | CODEX | FEITO (#82). LAPIC calibrado pelo PIT, ligado a `sched::tick()` e validado em QEMU com fallback e reconhecimento de interrupções |
 | Driver do teclado PS/2 | CODEX | FEITO (#82 e #114). Teclado pelo IRQ1, com cobertura de PIC e I/O APIC |
-| Driver UART completo (interrupções, input) | CODEX | Driver, fontes de receção e concessão COM2 em `main` (#59, #78, #92). Ligação ao IRQ3 verificada em QEMU e em revisão no #121 |
+| Driver UART completo (interrupções, input) | CODEX | Driver 16550A no #59 e fontes de receção no #78. A receção COM2 está ligada ao IRQ 3 e validada em QEMU com PIC e I/O APIC. A COM1 continua reservada ao diagnóstico do núcleo |
 | Driver legado PIT periódico (IRQ0) | CODEX | FEITO (#19 e #48). PIT a 100 Hz ligado a `sched::tick()` |
 | Descodificador Set 2 do teclado PS/2, testes no host e Miri | CODEX | FEITO |
 | Transporte i8042 (configuração Set 2 e leitura de bytes) | CODEX | FEITO |

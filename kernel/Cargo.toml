@@ -16,6 +16,7 @@ test = false
 bench = false
 
 [features]
+selftest-uart-rx = []
 boot-splash = []
 pantufa = ["dep:kitty-pantufa"]
 # Only for automated tests: lets the kernel power off QEMU through the
@@ -78,4 +79,5 @@ kitty-apic = { path = "../drivers/apic", optional = true }
 
 kitty-pit = { path = "../drivers/pit" }
 kitty-ps2 = { path = "../drivers/ps2" }
+kitty-uart = { path = "../drivers/uart" }
 kitty-vfs = { path = "../fs/vfs" }
