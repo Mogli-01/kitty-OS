@@ -43,6 +43,25 @@ Acrescenta `--bios` para testar com SeaBIOS ou `--release` para usar o
 kernel otimizado. A Fase 9a verifica que os CPUs adicionais arrancaram e
 ficaram estacionados. A execução de threads nesses CPUs pertence à Fase 9b.
 
+## Ver o ecrã de boas-vindas
+
+```sh
+cargo xtask run --release --splash         # UEFI
+cargo xtask run --release --bios --splash  # BIOS
+cargo xtask iso --release --splash         # build/kitty-os.iso
+```
+
+A opção inclui o ecrã animado no kernel. Durante seis segundos, o gato
+pisca duas vezes, a barra avança e aparece «A iniciar o kittyOS».
+A animação corre enquanto o núcleo continua a arrancar. A seguir, o
+kernel entrega o ecrã à consola. O arranque normal segue
+diretamente para a consola. Se faltar o ecrã ou o temporizador necessário,
+o kernel prossegue com o arranque.
+
+A [pré-visualização](../assets/boot/kitty-welcome-preview.gif) também pode
+ser vista fora do QEMU. Para atualizar a imagem embutida após editar o
+PNG, usa `python3 assets/boot/encode-splash.py` com Pillow no host.
+
 ## Empacotar um initrd
 
 Crie uma pasta com ficheiros regulares e diretórios. Pode gerar o arquivo

@@ -2,7 +2,7 @@
 //!
 //! The kernel records which boot stages are done ([`Stage`]); a boot screen
 //! registered by `kernel/src/devices` (Codex) with [`register_splash`] runs
-//! in its own thread from the moment interrupts are on, so it animates
+//! in its own thread after the scheduler self-tests, so it animates
 //! *while* the kernel keeps booting and never delays it. It draws through a
 //! [`crate::console::FramebufferLease`] and paces itself with
 //! [`crate::time`].
@@ -56,6 +56,7 @@ pub fn progress() -> (u8, bool) {
 }
 
 static SPLASH: IrqSpinLock<Option<fn()>> = IrqSpinLock::new(None);
+static SPLASH_RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Registers the boot screen. Call it from `devices::init`; only the first
 /// registration counts. The function runs in its own kernel thread once
@@ -70,14 +71,34 @@ pub fn register_splash(splash: fn()) {
     }
 }
 
-/// Called by `kmain` right after interrupts are enabled: starts the boot
-/// screen thread if one was registered.
+/// Starts the registered boot screen after the scheduler self-tests.
 pub fn start_splash() {
+    if SPLASH.lock().is_none() {
+        return;
+    }
+    SPLASH_RUNNING.store(true, Ordering::Release);
+    if let Err(error) = crate::sched::spawn("boot-splash", run_splash) {
+        SPLASH_RUNNING.store(false, Ordering::Release);
+        crate::kprintln!("[boot] boot screen not started ({:?})", error);
+    }
+}
+
+fn run_splash() {
     let splash = SPLASH.lock().take();
-    if let Some(splash) = splash
-        && let Err(e) = crate::sched::spawn("boot-splash", splash)
-    {
-        crate::kprintln!("[boot] boot screen not started ({:?})", e);
+    if let Some(splash) = splash {
+        splash();
+    }
+    SPLASH_RUNNING.store(false, Ordering::Release);
+}
+
+/// Give the opt-in animation time to finish before a test exits QEMU.
+/// The normal boot never waits for the animation.
+#[cfg(feature = "qemu-exit")]
+pub fn wait_for_splash() {
+    for _ in 0..1000 {
+        if !SPLASH_RUNNING.load(Ordering::Acquire) || !crate::time::sleep_ms(10) {
+            break;
+        }
     }
 }
 

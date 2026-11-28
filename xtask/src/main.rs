@@ -74,6 +74,7 @@ struct Opts {
     expect_panic: bool,
     expect: Vec<String>,
     initrd: Option<PathBuf>,
+    splash: bool,
     cpus: Option<NonZeroU16>,
 }
 
@@ -92,6 +93,7 @@ fn main() -> ExitCode {
         match a.as_str() {
             "--release" => opts.release = true,
             "--bios" => opts.bios = true,
+            "--splash" => opts.splash = true,
             "--expect-pie" if cmd == "test-kernel-elf" => expect_pie = true,
             "--expect-panic" => opts.expect_panic = true,
             "--cpus" => match args.next().and_then(|value| value.parse().ok()) {
@@ -140,6 +142,10 @@ fn main() -> ExitCode {
         eprintln!("xtask: use --initrd with a command that prepares boot media");
         return ExitCode::FAILURE;
     }
+    if opts.splash && !matches!(cmd.as_str(), "esp" | "iso" | "run") {
+        eprintln!("xtask: use --splash with esp, iso or run");
+        return ExitCode::FAILURE;
+    }
     let result = match cmd.as_str() {
         "build" => build_kernel(&opts, false).map(|p| println!("kernel: {}", p.display())),
         "esp" => build_kernel(&opts, false)
@@ -164,7 +170,7 @@ fn main() -> ExitCode {
 
         _ => {
             eprintln!(
-                "usage: cargo xtask <build|esp|iso|run|test> [--release] [--bios] [--features a,b] [--initrd path] [--expect-panic] [--expect text]"
+                "usage: cargo xtask <build|esp|iso|run|test> [--release] [--bios] [--features a,b] [--initrd path] [--expect-panic] [--expect text] [--splash]"
             );
             eprintln!("       cargo xtask test-kernel-elf [--release] [--expect-pie]");
             eprintln!("       cargo xtask test-memory [--release] [--bios]");
@@ -234,6 +240,9 @@ fn build_kernel(opts: &Opts, qemu_exit: bool) -> Result<PathBuf> {
     let mut features = opts.features.clone();
     if qemu_exit {
         features.push("qemu-exit".into());
+    }
+    if opts.splash {
+        features.push("boot-splash".into());
     }
     if !features.is_empty() {
         cmd.arg("--features").arg(features.join(","));

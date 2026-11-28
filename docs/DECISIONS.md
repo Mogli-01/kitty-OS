@@ -1488,3 +1488,21 @@ limita as pesquisas de glifos às células visíveis.
   - não há IPIs nem TLB shootdown. Hoje é seguro porque um AP parado só toca na sua pilha;
   - `set_kernel_stack`, o GS do user mode e a verificação de `swapgs` ainda usam o CPU 0;
   - um pânico num AP só para esse AP (falta um "stop all").
+
+### D-154 — Ecrã de boas-vindas opcional no Limine (2026-11-27, CODEX)
+
+O xtask inclui a arte estática na ESP ou na ISO quando se seleciona
+`--splash`. O Limine apresenta-a antes de lançar o kernel, com uma
+contagem de seis segundos que se pode interromper. Isto permite
+experimentar o tema com BIOS e UEFI sem depender da API de ecrã do
+compositor. Os comandos de teste, benchmark e arranque sem a opção
+usam o tempo de espera predefinido de zero segundos.
+
+### D-155 — Reproduzir o ecrã animado antes da consola (2026-11-27, CODEX)
+
+A decisão D-154 é substituída para `--splash`. O núcleo empresta o
+framebuffer ao driver antes de o entregar à consola. A espera do Limine
+regressa a zero. O driver usa o PIT enquanto as interrupções estão
+desligadas, desenha os quadros com operações seguras e devolve as portas
+antes da inicialização normal. Cada espera pelo contador tem um limite.
+O resto do ecrã fica estático enquanto só os olhos e a barra são redesenhados.

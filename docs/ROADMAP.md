@@ -144,7 +144,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Ecrã de arranque: lease do framebuffer, `time::monotonic_ms`, progresso do arranque e thread de splash (#87) | CLAUDE | FEITO |
 | Contrato do objeto `DISPLAY` em INTERFACES.md (#74) | CLAUDE | FEITO (implementação depois da 6c) |
 | Objeto `DISPLAY`: `display_map(h)` exige um handle com `MAP`, que o `init` dá só ao compositor; a consola do kernel larga o ecrã (D-058) | CLAUDE | TODO |
-| Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | Planeamento em `docs/IDENTITY.md`. Implementação pendente |
+| Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | Animação opcional de seis segundos no núcleo em revisão (#88). Planeamento em `docs/IDENTITY.md`. Inclui o gato a piscar e uma barra de progresso |
 
 ## Fase 11 — Input
 | Tarefa | Dono | Estado |
