@@ -2327,3 +2327,15 @@ Formato:
   e do xtask, fmt e Clippy.
 - **Proteções** — nenhuma nova operação `unsafe`. O framebuffer é
   devolvido pela lease e o tempo de arranque não espera pela animação.
+
+### [2026-11-28] — CODEX (estado das Fases 1 a 8)
+
+- **Feito** — atualizei o estado do que já entrou em `main` nas
+  Fases 1, 4, 5, 6, 7 e 8, incluindo as contribuições integradas no #82.
+- **Testes** — em `273f532`, QEMU verificou a shell, o teclado e a
+  leitura do initrd em UEFI release e a preempção via LAPIC em BIOS
+  release. As pontas dos #95, #98 e #99 já são ancestrais de `main`.
+- **Pendente** — receção COM2 no #121. Os campos de identidade do
+  processo já existem, mas a ligação ao registo depende da Fase 15.
+  A ronda de segurança do projeto continua aberta.
+- **Proteções** — atualização documental.
