@@ -15,6 +15,7 @@
 //!   test-initrd [--release] [--bios]   check initrd mounting and rejection in QEMU
 //!
 //! Extra options:
+//!   --cpus <n>        set the number of virtual CPUs in QEMU
 //!   --features <a,b>   extra kernel cargo features (e.g. selftest-page-fault)
 //!   --initrd <path>    include a validated USTAR archive in the boot media
 //!   --expect-panic     (test) pass only if the kernel panics: QEMU exit code
@@ -29,6 +30,7 @@
 
 use std::env;
 use std::fs;
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
@@ -69,6 +71,7 @@ struct Opts {
     expect_panic: bool,
     expect: Vec<String>,
     initrd: Option<PathBuf>,
+    cpus: Option<NonZeroU16>,
 }
 
 impl Opts {
@@ -86,6 +89,13 @@ fn main() -> ExitCode {
             "--release" => opts.release = true,
             "--bios" => opts.bios = true,
             "--expect-panic" => opts.expect_panic = true,
+            "--cpus" => match args.next().and_then(|value| value.parse().ok()) {
+                Some(count) if opts.cpus.is_none() => opts.cpus = Some(count),
+                _ => {
+                    eprintln!("xtask: --cpus requires one positive CPU count");
+                    return ExitCode::FAILURE;
+                }
+            },
             "--initrd" => match args.next() {
                 Some(path) if opts.initrd.is_none() => opts.initrd = Some(PathBuf::from(path)),
                 _ => {
@@ -114,6 +124,11 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+    }
+
+    if matches!(cmd.as_str(), "build" | "esp" | "iso") && opts.cpus.is_some() {
+        eprintln!("xtask: --cpus requires a command that runs QEMU");
+        return ExitCode::FAILURE;
     }
 
     if cmd == "build" && opts.initrd.is_some() {
@@ -149,6 +164,7 @@ fn main() -> ExitCode {
             );
             eprintln!("       cargo xtask bench-scheduler [--release] [--bios]");
             eprintln!("       cargo xtask test-initrd [--release] [--bios]");
+            eprintln!("       add --cpus <n> to specify the CPU count for QEMU commands");
             return ExitCode::FAILURE;
         }
     };
@@ -451,6 +467,9 @@ fn qemu_media_command(
     // q35 = modern chipset (PCIe, AHCI). `-cpu max` exposes every feature
     // TCG/KVM can emulate, including SMEP/SMAP/UMIP/NX needed by later phases.
     cmd.args(["-machine", "q35", "-cpu", "max", "-m", "256M", "-no-reboot"]);
+    if let Some(count) = opts.cpus {
+        cmd.arg("-smp").arg(count.to_string());
+    }
 
     if opts.bios {
         let iso = make_iso(kernel, archive, output)?;

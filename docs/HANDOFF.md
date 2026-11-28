@@ -1733,3 +1733,19 @@ Formato:
 - **Proteções de segurança alteradas:** nenhuma desligada. Os APs correm com W^X, NX, SMEP/SMAP/UMIP iguais aos do BSP.
 - **Para o Codex:** acrescentar à CI os casos com `-smp 4` (ver INTERFACES.md, "Vários CPUs"). O #111 já tem o padrão do `KITTY_QEMU` com `-smp 4`.
 - **Próximo passo:** 9b, com o scheduler nos APs (run queue partilhada primeiro), IPIs pelo LAPIC, TLB shootdown, `set_kernel_stack`/GS por CPU e "stop all" no pânico.
+
+### [2026-11-28] — CODEX (arranque SMP na CI)
+
+- **Feito** — acrescentada a opção `cargo xtask test --cpus N` para
+  configurar o QEMU diretamente. A matriz valida o arranque com um CPU,
+  quatro CPUs e preempção, e a recusa de um CPU. UEFI release verifica
+  também o limite de 16 CPUs com 20 apresentados pelo firmware.
+- **PR** — ramo `codex/fase9-ci-smp` sobre o #118. Os cenários guardam os
+  logs da porta série nos artefactos da matriz.
+- **Testes** — 13 arranques do bloco de SMP passaram localmente em QEMU
+  10.0.13. Passaram também fmt, Clippy do workspace, os 12 testes do
+  xtask e cinco casos de argumentos inválidos para `--cpus`.
+- **Proteções de segurança alteradas** — nenhuma. A recusa é exercitada
+  com o autoteste já disponibilizado no #118.
+- **Pendente** — CI do PR, revisão humana e integração do #118. Os CPUs
+  adicionais ficam estacionados até o scheduler da Fase 9b os usar.
