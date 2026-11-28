@@ -27,6 +27,7 @@ extern crate alloc;
 #[allow(unsafe_code)]
 pub mod arch;
 pub mod boot_info;
+pub mod bootstage;
 pub mod console;
 pub mod devices;
 pub mod firmware;
@@ -42,6 +43,7 @@ pub mod security;
 #[allow(unsafe_code)]
 pub mod sync;
 pub mod syscall;
+pub mod time;
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -50,10 +52,7 @@ use boot_info::BootInfo;
 /// Architecture-independent kernel entry point, called by the arch layer once
 /// the bootloader hand-off has been validated.
 pub fn kmain(mut boot: BootInfo) -> ! {
-    let framebuffer = boot.framebuffer.take();
-    #[cfg(feature = "pantufa")]
-    let framebuffer = framebuffer.and_then(devices::pantufa::begin);
-    console::init(framebuffer);
+    console::init(boot.framebuffer.take());
 
     kprintln!("Hello from kitty-OS");
     if let Some(loader) = boot.bootloader {
@@ -90,6 +89,7 @@ pub fn kmain(mut boot: BootInfo) -> ! {
     kprintln!("[cpu] breakpoint exception handled, execution resumed");
 
     let vmm = mm::init(&boot);
+    bootstage::reached(bootstage::Stage::Memory);
     let stats = mm::pmm::stats();
     kprintln!(
         "[mm] physical memory: {} MiB managed, {} MiB free; frame allocator self-test passed",
@@ -132,8 +132,6 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     let seed = rng::init();
     mm::heap::init();
     mm::heap::selftest();
-    #[cfg(feature = "pantufa")]
-    devices::pantufa::stage(devices::pantufa::Stage::Memory);
     sched::init();
     kprintln!(
         "[mm] kernel heap ready ({} pages mapped); heap self-test passed",
@@ -200,6 +198,28 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         arch::legacy::selftest(),
         "legacy port filter self-test failed"
     );
+    if let Err(why) = arch::x86_64::pci::validation_selftest() {
+        panic!("PCI input validation self-test failed: {}", why);
+    }
+    match arch::x86_64::pci::probe_host_bridge() {
+        arch::x86_64::pci::Probe::HostBridge(vendor) => kprintln!(
+            "[pci] read-only configuration access ready (host bridge vendor {:#06x})",
+            vendor
+        ),
+        arch::x86_64::pci::Probe::NoHostBridge => {
+            kprintln!("[pci] configuration mechanism #1 present, no device at 00:00.0")
+        }
+        arch::x86_64::pci::Probe::Unavailable => {
+            kprintln!("[pci] no configuration mechanism #1 on this machine")
+        }
+    }
+    #[cfg(feature = "selftest-pci-topology")]
+    match arch::x86_64::pci::topology_selftest() {
+        Ok(_) => {
+            kprintln!("[pci] topology self-test passed (host bridge present, empty slot absent)")
+        }
+        Err(why) => panic!("PCI topology self-test failed: {}", why),
+    }
 
     // ACPI: find and validate the MADT. Without it, stay on the 8259 PIC.
     let acpi = firmware::acpi::discover(rsdp_phys());
@@ -259,17 +279,20 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     };
     devices::init(&platform);
     // The processes' read-only root (their own view of the initrd).
-    if let Some(bytes) = platform.initrd
-        && let Err(e) = proc::fs::mount(bytes)
-    {
-        kprintln!("[init] initrd not usable as the process root ({:?})", e);
-    }
+    let files_mounted = platform
+        .initrd
+        .is_some_and(|bytes| match proc::fs::mount(bytes) {
+            Ok(()) => true,
+            Err(error) => {
+                kprintln!("[init] initrd not usable as the process root ({error:?})");
+                false
+            }
+        });
     arch::enable_interrupts();
-    #[cfg(feature = "pantufa")]
-    {
-        devices::pantufa::stage(devices::pantufa::Stage::Interrupts);
-        devices::pantufa::stage(devices::pantufa::Stage::Drivers);
-        devices::pantufa::refresh();
+    bootstage::reached(bootstage::Stage::Interrupts);
+    bootstage::reached(bootstage::Stage::Drivers);
+    if files_mounted {
+        bootstage::reached(bootstage::Stage::Files);
     }
     assert!(
         sync::irq_spinlock::selftest(),
@@ -296,6 +319,11 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         "user entry validation self-test failed"
     );
     kprintln!("[sched] user entry validation self-test passed (RIP/RSP strictly below USER_END)");
+
+    // The scheduler self-tests measure the lifetime of their own threads.
+    // Start the optional worker afterwards, so its lifetime cannot change
+    // the test's baseline thread count.
+    bootstage::start_splash();
 
     match proc::selftest::run() {
         Ok(r) => {
@@ -362,6 +390,19 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     #[cfg(feature = "selftest-heap-overflow")]
     arch::x86_64::selftest::heap_overflow();
 
+    assert!(
+        bootstage::selftest_time(),
+        "monotonic clock self-test failed"
+    );
+    #[cfg(feature = "selftest-fb-lease")]
+    {
+        assert!(
+            bootstage::selftest_lease(),
+            "framebuffer lease self-test failed"
+        );
+        kprintln!("[boot] framebuffer lease self-test passed");
+    }
+
     // Interrupts have been running for a while: their timing is in the
     // pool. Mix it in before the first real process gets random bytes.
     rng::reseed_now();
@@ -388,17 +429,12 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         Err(why) => kprintln!("[init] /sbin/init missing or invalid ({})", why),
     }
 
+    bootstage::mark_ready();
     kprintln!("[boot] boot complete, idling with interrupts enabled");
-
-    #[cfg(feature = "pantufa")]
-    devices::pantufa::boot_ready();
 
     #[cfg(feature = "qemu-exit")]
     {
-        #[cfg(feature = "pantufa")]
-        while devices::pantufa::refresh() {
-            arch::x86_64::cpu::enable_interrupts_and_halt();
-        }
+        bootstage::wait_for_splash();
         arch::qemu::exit(arch::qemu::ExitCode::Success);
     }
 
@@ -406,8 +442,6 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     // sleep (interrupts on) when nothing is.
     #[cfg(not(feature = "qemu-exit"))]
     loop {
-        #[cfg(feature = "pantufa")]
-        devices::pantufa::refresh();
         sched::yield_now();
         arch::x86_64::cpu::enable_interrupts_and_halt();
     }

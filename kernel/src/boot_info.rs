@@ -174,18 +174,22 @@ impl FrameBuffer {
         self.height
     }
 
-    /// Borrows the validated rows of a BGRA8888 framebuffer and its pitch.
-    #[cfg(feature = "pantufa")]
-    pub(crate) fn bgra_view(&mut self) -> Option<(&mut [u8], usize)> {
-        if [
-            (self.red.shift, self.red.size),
-            (self.green.shift, self.green.size),
-            (self.blue.shift, self.blue.size),
-        ] != [(16, 8), (8, 8), (0, 8)]
-        {
-            return None;
-        }
-        Some((&mut self.pixels[..self.height * self.pitch], self.pitch))
+    /// Bytes from one row to the next.
+    pub fn pitch(&self) -> usize {
+        self.pitch
+    }
+
+    /// Channel layout of a pixel: `(red, green, blue)`.
+    pub fn channels(&self) -> (ChannelMask, ChannelMask, ChannelMask) {
+        (self.red, self.green, self.blue)
+    }
+
+    /// The visible pixel memory: exactly `pitch * height` bytes, so every
+    /// `(x < width, y < height)` pixel is inside it.
+    pub fn pixels_mut(&mut self) -> &mut [u8] {
+        let visible = self.pitch * self.height;
+        let len = visible.min(self.pixels.len());
+        &mut self.pixels[..len]
     }
 
     /// Converts an 8-bit-per-channel RGB colour into the native pixel value.

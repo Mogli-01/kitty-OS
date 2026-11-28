@@ -74,6 +74,7 @@ struct Opts {
     expect_panic: bool,
     expect: Vec<String>,
     initrd: Option<PathBuf>,
+    splash: bool,
     pantufa: bool,
     cpus: Option<NonZeroU16>,
 }
@@ -93,6 +94,7 @@ fn main() -> ExitCode {
         match a.as_str() {
             "--release" => opts.release = true,
             "--bios" => opts.bios = true,
+            "--splash" => opts.splash = true,
             "--pantufa" => opts.pantufa = true,
             "--expect-pie" if cmd == "test-kernel-elf" => expect_pie = true,
             "--expect-panic" => opts.expect_panic = true,
@@ -142,8 +144,12 @@ fn main() -> ExitCode {
         eprintln!("xtask: use --initrd with a command that prepares boot media");
         return ExitCode::FAILURE;
     }
-    if opts.pantufa && !matches!(cmd.as_str(), "esp" | "iso" | "run") {
-        eprintln!("xtask: use --pantufa with esp, iso or run");
+    if opts.splash && opts.pantufa {
+        eprintln!("xtask: choose one of --splash and --pantufa");
+        return ExitCode::FAILURE;
+    }
+    if (opts.splash || opts.pantufa) && !matches!(cmd.as_str(), "esp" | "iso" | "run") {
+        eprintln!("xtask: use --splash or --pantufa with esp, iso or run");
         return ExitCode::FAILURE;
     }
     let result = match cmd.as_str() {
@@ -170,7 +176,7 @@ fn main() -> ExitCode {
 
         _ => {
             eprintln!(
-                "usage: cargo xtask <build|esp|iso|run|test> [--release] [--bios] [--features a,b] [--initrd path] [--expect-panic] [--expect text] [--pantufa]"
+                "usage: cargo xtask <build|esp|iso|run|test> [--release] [--bios] [--features a,b] [--initrd path] [--expect-panic] [--expect text] [--splash|--pantufa]"
             );
             eprintln!("       cargo xtask test-kernel-elf [--release] [--expect-pie]");
             eprintln!("       cargo xtask test-memory [--release] [--bios]");
@@ -238,11 +244,14 @@ fn build_kernel(opts: &Opts, qemu_exit: bool) -> Result<PathBuf> {
         cmd.arg("--release");
     }
     let mut features = opts.features.clone();
-    if opts.pantufa {
-        features.push("pantufa".into());
-    }
     if qemu_exit {
         features.push("qemu-exit".into());
+    }
+    if opts.splash {
+        features.push("boot-splash".into());
+    }
+    if opts.pantufa {
+        features.push("pantufa".into());
     }
     if !features.is_empty() {
         cmd.arg("--features").arg(features.join(","));

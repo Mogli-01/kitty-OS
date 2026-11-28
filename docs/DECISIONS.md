@@ -1192,6 +1192,29 @@ o checksum do cabeçalho é inválido e a ausência de módulo. Os ensaios
 usam meios de arranque próprios em `build/initrd-tests/`. O comando
 normal `--initrd` valida o arquivo no host antes de preparar o meio.
 
+### D-062 — Ecrã de arranque por lease do framebuffer; contrato do DISPLAY (2026-11-28, CLAUDE)
+- **Lease em vez de acesso partilhado (#87):** `console::lend_framebuffer()` **tira** o `FrameBuffer` à consola e entrega-o, dentro de uma `FramebufferLease`, a quem o pediu. O `Drop` devolve-o.
+  - **Porquê não desenhar sob o lock da consola:** é um `IrqSpinLock`, e desenhar um quadro com as interrupções desligadas atrasava o timer e o teclado.
+  - **Porquê não dar um ponteiro:** a lease entrega um `&mut [u8]` com geometria validada, por isso o código de splash é Rust seguro e não consegue escrever fora do framebuffer.
+- **Mensagens durante a lease:** vão para a série e para um buffer de 16 KiB, **reservado no momento do empréstimo**. Escrever nele nunca aloca, porque o `kprintln` pode correr num handler de IRQ.
+- **Thread própria:** o splash corre numa thread criada logo depois de ligar as interrupções, porque é o primeiro ponto com ecrã e relógio ao mesmo tempo. Isto cumpre "nunca atrasar o arranque".
+- **Relógio:** `time::monotonic_ms` = ticks × 1000 / Hz. O driver do timer regista a frequência (`set_tick_rate`). Sem timer, a resposta é `None` e nunca um valor inventado.
+- **Limite conhecido:** um pânico durante a lease só aparece na série.
+- **Revisto depois do `security-reviewer`:**
+  - a devolução do ecrã redesenha fora do lock da consola e só o último ecrã de texto (antes, centenas de scrolls corriam com IF = 0);
+  - o `sleep_ms` recusa ser chamado com as interrupções desligadas ou com um spinlock preso;
+  - o tempo 0 é o momento do `set_tick_rate`;
+  - o autoteste distingue "sem ecrã" de "ecrã emprestado";
+  - o contrato do DISPLAY passa a ter: `E_BUSY` para mover um DISPLAY mapeado e com uma lease ativa; o intervalo inteiro dentro da entrada FRAMEBUFFER; PTEs imutáveis e registadas; e o ecrã limpo antes de cada mapeamento.
+- **DISPLAY (#74):**
+  - um objeto único, cujo handle não tem `DUP` e só pode passar de dono por `SPAWN_MOVE`;
+  - mapeado WC + NX, sem `OWNED`;
+  - a geometria vem do núcleo;
+  - desmapeado quando o handle fecha;
+  - a consola recupera o ecrã limpo.
+
+  A implementação vem depois da 6c.
+
 ### D-157 — Arte do sistema num crate próprio, em índices de paleta (2026-11-27, CLAUDE)
 
 A identidade visual (paleta de 16 cores, Pantufa, animação de arranque)
@@ -1220,6 +1243,20 @@ kitty-OS (D-112, #27). O projeto desenha os glifos adicionais, o logótipo,
 os ícones, o cursor, a mascote e os recursos dos jogos. A grelha ASCII
 do logótipo mantém o esboço legível e independente do formato de píxel
 do framebuffer. Ver [IDENTITY.md](IDENTITY.md).
+
+### D-061 — Configuração PCI só de leitura; COM2 para drivers, COM1 do núcleo (2026-11-28, CLAUDE)
+- **PCI (#70):** o núcleo é o único dono do mecanismo #1 (0xCF8/0xCFC). Expõe `pci::read_config(endereço, dst: &mut [u8])`, com `dst.len()` de 64 ou 256 bytes, verificado em runtime. A seleção e as leituras de cada pedido são feitas sob um `IrqSpinLock`.
+  - **Erros:** `OutOfRange`, `Absent` (vendor 0xFFFF) e `Unavailable`.
+  - **Porquê só leitura:** a escrita de configuração é a forma clássica de um driver comprometido fazer DMA (bus mastering) ou de pôr uma BAR por cima da RAM do kernel. Fica para o contrato de atribuição de recursos, com verificação dos intervalos contra o mapa de memória e, mais tarde, IOMMU.
+  - **Porquê não dar as portas ao driver:** a seleção e a leitura são dois passos. Com as portas no driver, a exclusão mútua dependeria de todos os utilizadores cooperarem.
+- **UART (#72):** os drivers recebem a **COM2** (0x2F8–0x2FF, IRQ 3) como `LegacyDevice::Com2`. A COM1 fica para sempre do núcleo.
+  - **Porquê:** o caminho de pânico e de diagnóstico tem de funcionar mesmo com um driver avariado ou comprometido, e sem reconfigurar registos que estejam na posse de outro dono.
+  - **Alternativa rejeitada:** passar a COM1 para o driver. Obrigaria a um protocolo de devolução no pânico, e um driver mau poderia calar o diagnóstico.
+- **Invariante:** o controlador de DMA ISA (8237: portas 0x00–0x0F, 0x80–0x8F, 0xC0–0xDF) nunca pode ser reclamado. Sem ele, nenhum dispositivo legado concedido consegue fazer DMA.
+- **Revisto depois do `security-reviewer`:**
+  - o teste do PCI só repõe 0xCF8 se o mecanismo existir;
+  - o autoteste faz pânico se uma verificação falhar;
+  - o contrato da COM2 obriga a testar a presença e explica como parar o driver.
 
 ### D-152 — FAT32 só de leitura sobre uma fonte de bytes (2026-11-27, CODEX)
 
@@ -1473,16 +1510,31 @@ limita as pesquisas de glifos às células visíveis.
   - `set_kernel_stack`, o GS do user mode e a verificação de `swapgs` ainda usam o CPU 0;
   - um pânico num AP só para esse AP (falta um "stop all").
 
+### D-154 — Ecrã de boas-vindas opcional no Limine (2026-11-27, CODEX)
+
+O xtask inclui a arte estática na ESP ou na ISO quando se seleciona
+`--splash`. O Limine apresenta-a antes de lançar o kernel, com uma
+contagem de seis segundos que se pode interromper. Isto permite
+experimentar o tema com BIOS e UEFI sem depender da API de ecrã do
+compositor. Os comandos de teste, benchmark e arranque sem a opção
+usam o tempo de espera predefinido de zero segundos.
+
+### D-155 — Reproduzir o ecrã animado de boas-vindas (2026-11-27, CODEX)
+
+A opção `--splash` segue a D-062. O núcleo continua a arrancar durante
+a animação, que usa a lease exclusiva e o relógio do scheduler. A fase
+inicial representa a proposta da D-154, que usava arte estática no
+Limine. Agora o gato pisca e a barra avança ao longo de trinta quadros
+com intervalos de 200 ms.
+
 ### D-156 — Apresentação opcional do Pantufa no arranque
 
-O núcleo empresta o framebuffer validado à apresentação até ao fim da
-animação. O PIT ou o LAPIC fornece os ticks do relógio do scheduler.
-O desenho é feito no contexto da thread de arranque, com um mínimo de
-quatro ticks entre apresentações (25 fps pretendidos a 100 Hz). Se
-um frame se atrasar, o seguinte usa o tempo atual e pode saltar poses.
+O Pantufa usa a mesma lease e o relógio do scheduler (D-062). A sua
+thread desenha a cena em RAM e apresenta a imagem no framebuffer. O
+estado do renderizador fica fora da pilha e o desenho não segura o lock
+da consola. O objetivo são 25 quadros por segundo. Se um quadro se
+atrasar, o seguinte usa o tempo atual.
 
-O estado e a cena ficam em armazenamento estático, fora da pilha do
-núcleo. A consola série continua a receber os diagnósticos e a consola
-gráfica recebe o framebuffer no fim. As pegadas de memória,
-interrupções, drivers e ficheiros refletem marcos reais. As restantes
-dependem dos respetivos subsistemas.
+As pegadas de memória, interrupções, drivers e ficheiros correspondem
+às etapas registadas no núcleo. A consola apresenta as mensagens
+guardadas assim que a lease acaba.

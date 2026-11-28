@@ -51,20 +51,17 @@ pub(in crate::devices) fn init() -> bool {
             return false;
         }
     }
+    crate::time::set_tick_rate(TICK_HZ);
     #[cfg(all(feature = "selftest-lapic-scheduler", feature = "qemu-exit"))]
     if let Err(error) = sched::spawn("lapic-probe", || {
         crate::devices::timer_probe::verify_preemption("lapic");
     }) {
         kprintln!("[lapic] probe thread unavailable: {:?}", error);
     }
-    #[cfg(feature = "pantufa")]
-    crate::devices::pantufa::clock_ready();
     true
 }
 
 fn on_tick(_: Vector) {
-    #[cfg(feature = "pantufa")]
-    crate::devices::pantufa::tick();
     #[cfg(all(feature = "selftest-lapic-scheduler", feature = "qemu-exit"))]
     crate::devices::timer_probe::count_irq();
     sched::tick();
