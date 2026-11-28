@@ -104,7 +104,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | SEGURANÇA: SMEP, SMAP, UMIP ativos | CLAUDE | FEITO |
 | Biblioteca de syscalls para userland | CODEX | `kitty-syscall` expõe a ABI 0–13 e a shell usa-a em Ring 3. Testado em BIOS e UEFI, debug e release |
 | Benchmark de ciclos por syscall | CODEX | `cargo xtask bench-syscall` em BIOS e UEFI. A CI guarda o relatório BIOS/release. |
-| Fuzzing das syscalls | CODEX | TODO |
+| Fuzzing das syscalls | CODEX | Validadores de intervalos e registos de grants exercitados no host. O despacho e os direitos são verificados pelos autotestes em Ring 3 |
 | Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | TODO |
 
 ## Fase 7 — Sistema de ficheiros e shell

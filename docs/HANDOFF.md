@@ -2403,3 +2403,14 @@ Formato:
   e alinhamentos. Mapear, desalocar e reutilizar memória continua a
   ser verificado no núcleo em QEMU.
 - **Proteções** — sem `unsafe` novo.
+
+### [2026-11-28] — CODEX (validação defensiva da ABI)
+
+- **Feito** — extrai os validadores de intervalos de cópia e os
+  descodificadores dos registos de grants que o núcleo já usa. A CI
+  verifica as fronteiras e faz fuzzing das duas funções puras.
+- **Testes** — dois testes de limites no host, 3 315 389 execuções
+  de fuzzing com ASan e Clippy. BIOS e UEFI release confirmaram no
+  QEMU os autotestes de syscalls e `process_spawn`.
+- **Proteções** — sem `unsafe` novo. A política de endereços, o formato
+  dos registos e a validação dos direitos mantêm-se.

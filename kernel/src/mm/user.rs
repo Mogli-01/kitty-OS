@@ -15,11 +15,10 @@
 
 use crate::arch::x86_64::usercopy;
 
-/// First address of the kernel (upper) half; user ranges must end at or
-/// below it.
-const USER_END: u64 = 0x0000_8000_0000_0000;
-/// Largest single copy (a syscall argument should never need more).
-pub const MAX_COPY: usize = 1 << 20;
+#[path = "user_range.rs"]
+mod range;
+
+use range::{USER_END, accepts_user_range};
 
 /// Why a user memory access failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,17 +39,12 @@ pub struct UserSlice {
 
 impl UserSlice {
     /// Validates that `[addr, addr + len)` lies in the user half and that
-    /// `len <= MAX_COPY`. Does not check that the memory is mapped: that is
+    /// the 1 MiB copy limit. Does not check that the memory is mapped: that is
     /// discovered (safely) by the copy itself.
     pub fn new(addr: u64, len: usize) -> Result<Self, UserError> {
-        if len > MAX_COPY {
-            return Err(UserError::BadRange);
-        }
-        let end = addr.checked_add(len as u64).ok_or(UserError::BadRange)?;
-        if end > USER_END {
-            return Err(UserError::BadRange);
-        }
-        Ok(Self { addr, len })
+        accepts_user_range(addr, len)
+            .then_some(Self { addr, len })
+            .ok_or(UserError::BadRange)
     }
 
     /// Length in bytes.
