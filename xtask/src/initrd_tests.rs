@@ -46,6 +46,7 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
     ] {
         let case = Opts {
             bios: opts.bios,
+            cpus: opts.cpus,
             release: opts.release,
             expect: markers
                 .iter()
@@ -70,6 +71,7 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
     fs::write(&path, archive).map_err(|e| format!("writing {}: {e}", path.display()))?;
     let case = Opts {
         bios: opts.bios,
+        cpus: opts.cpus,
         release: opts.release,
         initrd: Some(path),
         features: vec!["selftest-initrd".into()],
