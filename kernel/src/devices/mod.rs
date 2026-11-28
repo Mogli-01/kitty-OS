@@ -16,6 +16,8 @@
 #[cfg(feature = "xapic")]
 mod apic;
 mod initrd;
+#[cfg(feature = "pantufa")]
+mod pantufa;
 mod pit;
 mod ps2;
 #[cfg(feature = "boot-splash")]
@@ -46,6 +48,9 @@ pub struct Platform<'a> {
 /// para APIC"): the interrupt controller first, then the devices that
 /// register IRQ lines.
 pub fn init(_platform: &Platform<'_>) {
+    // The first registration wins when both Cargo features are enabled.
+    #[cfg(feature = "pantufa")]
+    crate::bootstage::register_splash(pantufa::show);
     #[cfg(feature = "boot-splash")]
     crate::bootstage::register_splash(splash::show);
     initrd::init(_platform.initrd);

@@ -277,18 +277,21 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         madt: acpi.as_ref().ok().map(|t| &t.madt[..]),
         initrd,
     };
-    let has_initrd = platform.initrd.is_some();
     devices::init(&platform);
     // The processes' read-only root (their own view of the initrd).
-    if let Some(bytes) = platform.initrd
-        && let Err(e) = proc::fs::mount(bytes)
-    {
-        kprintln!("[init] initrd not usable as the process root ({:?})", e);
-    }
+    let files_mounted = platform
+        .initrd
+        .is_some_and(|bytes| match proc::fs::mount(bytes) {
+            Ok(()) => true,
+            Err(error) => {
+                kprintln!("[init] initrd not usable as the process root ({error:?})");
+                false
+            }
+        });
     arch::enable_interrupts();
     bootstage::reached(bootstage::Stage::Interrupts);
     bootstage::reached(bootstage::Stage::Drivers);
-    if has_initrd {
+    if files_mounted {
         bootstage::reached(bootstage::Stage::Files);
     }
     assert!(

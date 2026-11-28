@@ -1563,6 +1563,44 @@ Formato:
 - **Avisos** — o autoteste usa arquivos e meios de arranque próprios
   em `build/initrd-tests/`.
 
+### [2026-11-28] — CLAUDE (ecrã de arranque e DISPLAY)
+- **Feito:**
+  - `console::lend_framebuffer` (lease exclusiva, `&mut [u8]` validado, mensagens repostas);
+  - `time::{set_tick_rate, monotonic_ms, sleep_ms}`;
+  - `bootstage` (etapas do arranque e `register_splash`, com thread própria depois de ligar as interrupções);
+  - feature `selftest-fb-lease`;
+  - contrato do DISPLAY (#74) em INTERFACES.md;
+  - D-062. Branch `claude/ecra-arranque`.
+- **PRs abertos:** este; #91 (6b) e #92 (PCI/UART) à espera de revisão.
+- **Proteções de segurança alteradas:** ATIVA: ecrã de arranque só por lease.
+- **Próximo passo sugerido para o Codex:**
+  - chamar `time::set_tick_rate(TICK_HZ)` nos drivers do timer do scheduler;
+  - registar o Pantufa com `bootstage::register_splash` (atrás de uma feature, por exemplo `boot-splash`);
+  - na CI, um caso com `selftest-fb-lease`.
+- **Avisos:** um pânico durante a lease só aparece na série. O DISPLAY espera pela 6c (handles).
+
+### [2026-11-27] — CLAUDE (cenas do Pantufa)
+
+- **Feito** — em `kitty-pantufa`: poses de costas, a andar e eriçado
+  (com pelo em bico automático), cabeça com olhos grandes que seguem o
+  cursor, patas a tapar os olhos e orelhas para trás; a sala do wallpaper
+  (`Room`, com chuva, nuvens ou pássaros conforme o céu); a animação de
+  desligar (`Shutdown`, com o candeeiro a apagar e o luar); e o ecrã de
+  kernel panic (`PanicScene`, uma cena por tipo de erro). A fonte ganhou
+  `_ ( ) [ ] < > # / + = % * ; ' "` para o texto técnico. 18 testes no
+  host; o exemplo `scenes_png` grava poses e cenas em PNG.
+- **PRs abertos** — ramo `claude/pantufa-ecras`, sobre o #89.
+- **Proteções de segurança alteradas** — nenhuma nova; as cenas usam as
+  mesmas primitivas com limites e somas saturantes. `PanicScene` não
+  aloca nem precisa de relógio, para poder correr dentro do panic.
+- **Bloqueado por / à espera do Codex** — nada.
+- **Próximo passo sugerido para o Codex** — usar `Room` como fundo do
+  compositor e `draw_head` no login e nas notificações.
+- **Próximo passo para o Claude** — ligar `PanicScene` ao `panic.rs`
+  quando a consola gráfica (#94) estiver integrada.
+- **Avisos** — `Room` (~64 KiB) e `Shutdown` (~77 KiB) são grandes:
+  criar em `static` ou no heap, nunca por valor numa pilha do kernel.
+
 ### [2026-11-27] — CLAUDE (arte do Pantufa)
 
 - **Feito** — crate `kitty-pantufa` (`art/pantufa`, D-157): paleta
@@ -1591,44 +1629,6 @@ Formato:
 - **Avisos** — a fonte 5×7 só tem maiúsculas e tira os acentos. Ainda
   faltam as poses de andar, de costas e eriçado (estão na referência).
   `BootSplash` ocupa ~12 KiB: não o pôr numa pilha pequena do kernel.
-
-### [2026-11-27] — CLAUDE (cenas do Pantufa)
-
-- **Feito** — em `kitty-pantufa`: poses de costas, a andar e eriçado
-  (com pelo em bico automático), cabeça com olhos grandes que seguem o
-  cursor, patas a tapar os olhos e orelhas para trás; a sala do wallpaper
-  (`Room`, com chuva, nuvens ou pássaros conforme o céu); a animação de
-  desligar (`Shutdown`, com o candeeiro a apagar e o luar); e o ecrã de
-  kernel panic (`PanicScene`, uma cena por tipo de erro). A fonte ganhou
-  `_ ( ) [ ] < > # / + = % * ; ' "` para o texto técnico. 18 testes no
-  host; o exemplo `scenes_png` grava poses e cenas em PNG.
-- **PRs abertos** — ramo `claude/pantufa-ecras`, sobre o #89.
-- **Proteções de segurança alteradas** — nenhuma nova; as cenas usam as
-  mesmas primitivas com limites e somas saturantes. `PanicScene` não
-  aloca nem precisa de relógio, para poder correr dentro do panic.
-- **Bloqueado por / à espera do Codex** — nada.
-- **Próximo passo sugerido para o Codex** — usar `Room` como fundo do
-  compositor e `draw_head` no login e nas notificações.
-- **Próximo passo para o Claude** — ligar `PanicScene` ao `panic.rs`
-  quando a consola gráfica (#94) estiver integrada.
-- **Avisos** — `Room` (~64 KiB) e `Shutdown` (~77 KiB) são grandes:
-  criar em `static` ou no heap, nunca por valor numa pilha do kernel.
-
-### [2026-11-28] — CLAUDE (ecrã de arranque e DISPLAY)
-- **Feito:**
-  - `console::lend_framebuffer` (lease exclusiva, `&mut [u8]` validado, mensagens repostas);
-  - `time::{set_tick_rate, monotonic_ms, sleep_ms}`;
-  - `bootstage` (etapas do arranque e `register_splash`, com thread própria depois de ligar as interrupções);
-  - feature `selftest-fb-lease`;
-  - contrato do DISPLAY (#74) em INTERFACES.md;
-  - D-062. Branch `claude/ecra-arranque`.
-- **PRs abertos:** este; #91 (6b) e #92 (PCI/UART) à espera de revisão.
-- **Proteções de segurança alteradas:** ATIVA: ecrã de arranque só por lease.
-- **Próximo passo sugerido para o Codex:**
-  - chamar `time::set_tick_rate(TICK_HZ)` nos drivers do timer do scheduler;
-  - registar o Pantufa com `bootstage::register_splash` (atrás de uma feature, por exemplo `boot-splash`);
-  - na CI, um caso com `selftest-fb-lease`.
-- **Avisos:** um pânico durante a lease só aparece na série. O DISPLAY espera pela 6c (handles).
 
 ### [2026-11-27] — CODEX (preparação da expansão)
 
@@ -2309,3 +2309,43 @@ Formato:
   Sem VGA, a shell também arrancou e respondeu ao teclado.
 - **Proteções** — a animação usa a lease exclusiva e o timer já
   configurado para o scheduler. Sem `unsafe` novo.
+
+### [2026-11-27] — CODEX (Pantufa no arranque)
+
+- **Feito** — liguei o Pantufa (#89) ao framebuffer no arranque real
+  (#90), com o relógio do PIT ou do LAPIC. A memória, as interrupções,
+  os drivers e o initrd alimentam as pegadas. O arranque termina
+  enquanto o ecrã ainda está animado. No fim, o framebuffer passa para
+  a consola de texto.
+- **PRs abertos** — integração em `codex/pantufa-boot`, sobre
+  `claude/pantufa-arte` (#89). A opção de seis segundos está no #88.
+- **Testes/fuzzing** — 12 testes do Pantufa e 12 do xtask no host.
+  Arranque QEMU release em BIOS e UEFI com PIT, UEFI com LAPIC e BIOS
+  sem vídeo. A captura UEFI mostrou 26 imagens distintas e a transição
+  para a consola. A CI verifica a ordem dos marcadores em release.
+- **Benchmarks** — nos ensaios QEMU release, 64 frames e máximo de
+  135 milhões de ciclos TSC por frame em BIOS/PIT, 65 e 159 milhões em
+  UEFI/PIT, 55 e 466 milhões em UEFI/LAPIC. Medições no emulador,
+  sem comparação em hardware físico.
+- **Proteções de segurança alteradas** — empréstimo exclusivo do
+  framebuffer validado, com geometria e canal BGRA8888 verificados.
+  Sem `unsafe` novo.
+- **Bloqueado por / à espera do Claude** — revisão da arte, aprovação
+  humana e futura interface do login/compositor.
+- **Próximo passo sugerido para o Claude** — definir a entrega do
+  ecrã ao login através do objeto `DISPLAY`.
+- **Avisos** — em debug, o custo do desenho por software pode fazer a
+  animação saltar poses. A opção documentada usa release.
+
+### [2026-11-28] — CODEX (integração das animações de arranque)
+
+- **Feito** — o #93 inclui a arte atualizada do #89. Pantufa e
+  boas-vindas de seis segundos usam a mesma lease do #94 e o mesmo
+  relógio. O xtask exige uma só opção de animação por arranque.
+- **Testes** — BIOS e UEFI com PIT, UEFI com LAPIC e BIOS com quatro
+  CPUs e shell em Ring 3. A captura confirmou movimento e preservação
+  do texto da shell ao devolver o framebuffer. O cenário sem VGA
+  também chegou à shell. Passaram os 28 testes de host do Pantufa
+  e do xtask, fmt e Clippy.
+- **Proteções** — nenhuma nova operação `unsafe`. O framebuffer é
+  devolvido pela lease e o tempo de arranque não espera pela animação.
