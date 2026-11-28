@@ -50,6 +50,7 @@ selftest-lapic-scheduler = ["lapic-scheduler-timer"]
 # Two busy threads that never yield must both make progress (PIT ticks call
 # sched::tick). Does not panic: expect exit code 33.
 selftest-preempt = []
+selftest-sched-priority = []
 # A kernel thread recurses into its stack guard page: expect a double fault.
 selftest-thread-stack-overflow = []
 

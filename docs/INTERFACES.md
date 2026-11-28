@@ -410,6 +410,9 @@ Fornece: CLAUDE (`kernel/src/sched/`). Usa: CODEX (timer, drivers com
 threads), núcleo.
 ```rust
 pub fn sched::spawn(name: &'static str, entry: fn()) -> Result<ThreadId, SpawnError>;
+pub fn sched::spawn_with_priority(
+    name: &'static str, entry: fn(), priority: Priority,
+) -> Result<ThreadId, SpawnError>;
 pub fn sched::yield_now();
 pub fn sched::exit() -> !;          // também acontece quando `entry` volta
 pub fn sched::tick();               // chamar no handler do timer
@@ -419,6 +422,10 @@ pub fn sched::switches() -> u64;
 - **Timer (Codex):** o handler do IRQ do timer só tem de chamar
   `sched::tick()` (não aloca nem toma locks). Não troca de thread dentro do handler: o núcleo fá-lo no
   fim do dispatch, depois do EOI. Frequência sugerida: 100–1000 Hz.
+- **Prioridade:** `Normal` recebe um tick por vez e `High` recebe dois.
+  Ambas usam a mesma fila FIFO, pelo que uma thread normal pronta mantém
+  a sua vez. Um `yield` voluntário cede logo o CPU quando há outra thread
+  pronta. `spawn` e os processos de user space mantêm `Normal`.
 - Cada thread tem 32 KiB de pilha com página de guarda; um overflow dá
   double fault com relatório (não corrompe outra thread).
 - **Não preempta** enquanto houver um `SpinLock` simples preso; por isso,

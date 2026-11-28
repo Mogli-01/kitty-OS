@@ -2327,3 +2327,17 @@ Formato:
   e do xtask, fmt e Clippy.
 - **Proteções** — nenhuma nova operação `unsafe`. O framebuffer é
   devolvido pela lease e o tempo de arranque não espera pela animação.
+
+### [2026-11-28] — CODEX (prioridades no scheduler)
+
+- **Feito** — `spawn_with_priority` permite escolher um quantum de
+  um ou dois ticks sem mudar a fila de prontas. Processos de user
+  space mantêm o quantum normal.
+- **Testes** — fmt, Clippy do núcleo com todas as features. O teste
+  de prioridade passou em BIOS e UEFI, debug e release, junto com
+  o teste de preempção pelo PIT. Passou também em UEFI release com
+  o autoteste do scheduler através do LAPIC.
+- **Proteções** — a expiração é pedida pelo timer e tratada após
+  o EOI. Sem `unsafe` novo.
+- **Pendente** — na Fase 9, o orçamento acompanha o estado por CPU
+  quando os núcleos adicionais começarem a agendar threads.

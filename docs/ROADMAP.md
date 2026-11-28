@@ -83,7 +83,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 |---|---|---|
 | Threads do kernel + troca de contexto mínima em assembly | CLAUDE | FEITO |
 | Scheduler preemptivo round-robin | CLAUDE | FEITO |
-| Prioridades no scheduler | CLAUDE | TODO |
+| Prioridades no scheduler | CLAUDE | Quotas de um tick (`Normal`) ou dois (`High`) na mesma fila FIFO. Verificadas no QEMU |
 | DESEMPENHO: medir a troca de contexto em ciclos (rdtsc) | CLAUDE | FEITO (autoteste no arranque) |
 | SEGURANÇA: pilhas de thread com página de guarda, limpas ao libertar; sem preempção com spinlock preso | CLAUDE | FEITO |
 | GUI-PREP: filas de espera (bloquear/acordar threads) — base do IPC e dos eventos de input | CLAUDE | FEITO |
