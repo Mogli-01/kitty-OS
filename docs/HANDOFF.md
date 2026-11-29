@@ -2234,3 +2234,16 @@ Formato:
   - `set_kernel_stack`/GS/TSS por CPU;
   - shootdown dos espaços de user (que CPUs os carregaram);
   - baixar o TPR dos APs quando o I/O APIC puder mandar IRQs para eles.
+
+### [2026-11-29] — CODEX (banner de arranque e autoteste de IPIs)
+
+- **Feito** — os resultados do autoteste SMP passam para a série.
+  A CI verifica a ausência de APs com um CPU e as respostas dos APs
+  e a visibilidade do remapeamento com quatro CPUs. Verifica ainda
+  as duas respostas quando um AP é recusado.
+- **Testes** — 16 arranques QEMU 10.0.13 em BIOS e UEFI, debug e
+  release. Em cada configuração passaram os três cenários SMP e
+  a comparação visual com o banner de referência. Passaram também
+  16 testes do xtask no host, fmt, Clippy e actionlint.
+- **Pendente** — revisão da correção no ramo da Fase 9b antes de
+  atualizar o #120 para `main`.

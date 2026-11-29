@@ -696,13 +696,16 @@ Fornece: CLAUDE (`kernel/src/arch/x86_64/smp.rs`). Usa: a CI.
   - Com 1 CPU: `[smp] 1 of 1 CPUs online (0 refused, 0 skipped, 0 silent)`.
 - **Desde a 9b:**
   - com IPIs, os APs ficam à espera com interrupções ligadas, só para vetores do kernel (TPR 0xE0);
-  - marcador `[smp] IPI self-test passed: N APs answered, TLB shootdown made a remap visible (...)`, ou `[smp] IPI self-test skipped (no AP serves IPIs)` com 1 CPU;
+  - a porta série regista `[smp] IPI self-test passed: N APs answered, TLB shootdown made a remap visible (...)`, ou `[smp] IPI self-test skipped (no AP serves IPIs)` com 1 CPU;
   - sem LAPIC utilizável ou sem `rdtscp`, a linha `[smp]` acaba em `-- APs parked without IPIs`.
 - **Features de teste da 9b:**
   - `selftest-tlb-stale` desliga o shootdown e espera `an AP kept a stale entry`; prova que o teste deteta a falha;
   - `selftest-smp-ap-panic`: o AP 1 entra em pânico. Usa `--expect-panic` e espera `AP panic self-test`.
 - **Feature de teste** `selftest-smp-refuse`: o primeiro AP recebe um APIC ID esperado errado e tem de recusar. Com 4 CPUs: `3 of 4 CPUs online (1 refused, ...)`.
-- **Para a CI (Codex):** casos com `-smp 4` (como no #111) a esperar `4 of 4 CPUs online`, e com `-smp 4` mais `selftest-smp-refuse` a esperar `1 refused`.
+- **Para a CI (Codex):** com um CPU, o autoteste regista a ausência de
+  APs que atendam IPIs. Com quatro CPUs, confirma três respostas e a
+  visibilidade do remapeamento. Com `selftest-smp-refuse`, confirma
+  duas respostas depois de um AP ser recusado.
 
 ### KASLR (Fase 8c, D-068)
 Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine) e a CI.

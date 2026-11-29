@@ -188,15 +188,17 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     );
     match arch::x86_64::smp::selftest() {
         Ok(r) => match r.tlb {
-            Some(mm::vmm::TlbTest::Coherent) => kprintln!(
-                "[smp] IPI self-test passed: {} APs answered, TLB shootdown made a remap visible ({} shootdowns so far)",
+            Some(mm::vmm::TlbTest::Coherent) => console::debug_print(format_args!(
+                "[smp] IPI self-test passed: {} APs answered, TLB shootdown made a remap visible ({} shootdowns so far)\n",
                 r.answered,
                 arch::x86_64::tlb::count()
-            ),
-            Some(mm::vmm::TlbTest::Stale) => kprintln!(
-                "[smp] TLB self-test: an AP kept a stale entry (shootdown disabled by selftest-tlb-stale)"
-            ),
-            None => kprintln!("[smp] IPI self-test skipped (no AP serves IPIs)"),
+            )),
+            Some(mm::vmm::TlbTest::Stale) => console::debug_print(format_args!(
+                "[smp] TLB self-test: an AP kept a stale entry (shootdown disabled by selftest-tlb-stale)\n"
+            )),
+            None => console::debug_print(format_args!(
+                "[smp] IPI self-test skipped (no AP serves IPIs)\n"
+            )),
         },
         Err(why) => panic!("SMP IPI self-test failed: {}", why),
     }

@@ -130,6 +130,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 |---|---|---|
 | SMP (vários núcleos), locks por CPU | CLAUDE | EM CURSO: 9a (APs arrancados com as mesmas proteções, D-069) e 9b (IPIs, TLB shootdown, paragem no pânico, D-070) feitas. Falta 9c: scheduler nos APs, `set_kernel_stack`/GS por CPU, shootdown dos espaços de user |
 | Cobertura de arranque SMP em QEMU | CODEX | Em revisão sobre o #118. A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
+| Cobertura de IPIs e invalidação do TLB em QEMU | CODEX | Em revisão no ramo da Fase 9b. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP. |
 | Descoberta de dispositivos PCI | CODEX | Descodificação de cabeçalhos e capacidades (#61) e interpretação de BARs em revisão. Enumeração no hardware pendente |
 | Sistema de ficheiros em disco | CODEX | Leitor FAT32 só de leitura no #84. Partições GPT com validação e vistas limitadas em revisão. Leitura GPT → FAT32 verificada no host. Ligação ao VFS e ao driver de blocos pendente |
 | Mais drivers (AHCI/NVMe, rede) | CODEX | TODO |
