@@ -42,7 +42,8 @@ Verificação rápida: `git grep -n "unsafe" -- kernel/src`.
 | `kernel/src/arch/x86_64/selftest.rs` | blocos de falha propositada: ler endereço não mapeado; `mov rsp` inválido + `int3`; escrever em `.text`; executar `.data`; escrever na IDT; escrever depois do fim de uma alocação grande | provocar falhas de propósito | só existe com as features `selftest-*`; o handler nunca volta. Cada acesso que falha é **uma instrução em `asm!`** sem `nomem`/`nostack` (e não `read_volatile`/`write_volatile` ou chamar um ponteiro de dados), porque o handler escreve memória Rust e usa a pilha antes do panic (issue #7) | CLAUDE |
 | `kernel/src/arch/x86_64/serial.rs` | 1 bloco: `Port::new` para 0x3F8..0x3FD | aceder à UART COM1 | a 16550 não faz DMA; o pior caso é output corrompido | CLAUDE |
 | `kernel/src/arch/x86_64/qemu.rs` | 1 bloco: `Port::new(0xF4)` | sair do QEMU nos testes | só existe com a feature `qemu-exit`; a escrita termina a VM | CLAUDE |
-| `kernel/src/arch/x86_64/boot.rs` | atributos `#[unsafe(link_section)]` (5) e `#[unsafe(no_mangle)]` (1); 1 bloco `slice::from_raw_parts_mut` do framebuffer | o Limine encontra os requests pela secção; o linker encontra `kernel_entry` pelo nome; o framebuffer só nos chega como ponteiro | secções dedicadas só com estes statics; nome único; o Limine garante o mapeamento de `pitch*height` bytes, validamos ponteiro/tamanho e um `AtomicBool` garante que o `&'static mut` só é criado uma vez | CLAUDE |
+| `kernel/src/arch/x86_64/boot.rs` | atributos dos requests e da entrada; empréstimo do slice de framebuffer e limpeza do intervalo alinhado | o Limine entrega um ponteiro para a memória de vídeo | um único dono guarda o endereço com proveniência exposta. Os empréstimos de píxeis duram só durante o desenho no núcleo. DISPLAY guarda a lease até revogar as PTEs. Cada página limpa foi validada no mapa FRAMEBUFFER e no HHDM ativo | CLAUDE |
+| `kernel/src/arch/x86_64/cpu.rs` (DISPLAY) | `asm!("sfence")` | ordenar escritas WC antes de devolver a lease ou permitir migração | instrução de x86-64 sem acessos adicionais; o compilador mantém os stores antes da barreira | CLAUDE |
 | `kernel/src/sync/spinlock.rs` (Fase 4) | `unsafe impl<T: Sync> Sync for SpinLockGuard` | o guard tem um ponteiro bruto `PhantomData<*mut ()>` para ser `!Send`, o que também lhe tira o `Sync` automático | `&guard` só dá `&T`, por isso pode ser partilhado exatamente quando `T: Sync` (mesma regra que a `MutexGuard`) | CLAUDE |
 | `kernel/src/sync/spinlock.rs` | `unsafe impl Sync for SpinLock<T>`; 2 blocos (`Deref`/`DerefMut` do guard) | um lock transforma acesso partilhado a `UnsafeCell` em `&mut T` | só existe um guard de cada vez (garantido pelo `AtomicBool` com Acquire/Release); `T: Send` exigido | CLAUDE |
 | `kernel/src/mm/pmm.rs` | `unsafe impl Send for Pmm`; inicializar e criar o slice da base de dados de frames; `write_bytes` para limpar frames; `unsafe fn PhysFrame::from_raw`; 2 acessos voláteis no autoteste | a memória física só é acessível por ponteiros (via HHDM) | a base de dados fica numa região usable reservada só para ela e inicializada antes de criar o slice; só se limpa um frame sem dono (refcount 0) ou acabado de tirar da lista, com o lock do PMM; `from_raw` documenta que cada referência só pode ser recriada uma vez | CLAUDE |
@@ -61,3 +62,10 @@ respostas do bootloader). Usado só em `arch/x86_64/boot.rs`.
   a memória. Os wrappers mantêm as slices vivas durante a chamada.
 - `userland/shell/src/bin/init.rs`: o símbolo de entrada chama Rust com
   alinhamento System V.
+
+
+O executável de teste `userland/syscall/examples/display_test.rs` usa a ABI
+Ring 3 em QEMU. Desserializa a geometria, verifica os limites e escreve
+píxeis por acessos voláteis enquanto tem um mapeamento vivo. Uma barreira
+WC ordena as escritas antes do marcador de captura. O bloco de syscall
+do ensaio verifica os erros de buffers ausentes ou revogados.
