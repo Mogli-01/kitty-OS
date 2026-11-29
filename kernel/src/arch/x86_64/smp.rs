@@ -77,6 +77,8 @@ pub struct SmpReport {
 /// Per-AP data the boot CPU writes before starting it.
 struct ApSlot {
     stack_top: AtomicU64,
+    /// Lowest byte of its kernel stack (right above the guard page).
+    stack_bottom: AtomicU64,
     lapic_id: AtomicU32,
 }
 
@@ -84,6 +86,7 @@ impl ApSlot {
     const fn empty() -> Self {
         Self {
             stack_top: AtomicU64::new(0),
+            stack_bottom: AtomicU64::new(0),
             lapic_id: AtomicU32::new(0),
         }
     }
@@ -181,6 +184,9 @@ pub fn start_aps(prot: UserProtections) -> SmpReport {
             continue;
         }
         SLOTS[next].stack_top.store(tops.main, Ordering::Relaxed);
+        SLOTS[next]
+            .stack_bottom
+            .store(tops.main_bottom, Ordering::Relaxed);
         // Test only: give the first AP a wrong expected APIC ID, so it must
         // refuse to go online (checks the refusal path).
         let expected = if cfg!(feature = "selftest-smp-refuse") && next == 1 {
@@ -220,6 +226,7 @@ pub fn online_cpus() -> usize {
 
 struct ApStacks {
     main: u64,
+    main_bottom: u64,
     ist: [u64; stacks::IST_COUNT],
 }
 
@@ -237,6 +244,7 @@ fn alloc_stacks() -> Option<ApStacks> {
     }
     let tops = ApStacks {
         main: main.top(),
+        main_bottom: main.bottom(),
         ist,
     };
     core::mem::forget(main);
@@ -340,6 +348,8 @@ extern "C" fn ap_main(index: usize) -> ! {
         cpu::halt_forever();
     }
     cpu::enable_user_sse();
+    // `syscall` MSRs are per CPU: a user thread may run here (Phase 9c).
+    super::syscall_entry::init();
     let ipis = IPIS.load(Ordering::Acquire);
     if ipis && !ipi::init_ap() {
         REFUSED.fetch_add(1, Ordering::Release);
@@ -355,11 +365,65 @@ extern "C" fn ap_main(index: usize) -> ! {
     // (security review of 9b), then serve whatever is already pending.
     cpu::flush_tlb_all();
     tlb::poll();
-    // Idle serving IPIs. The TPR holds back every device vector, so only
-    // kernel IPIs (and NMIs) arrive here; nothing schedules threads yet.
+    // Idle serving IPIs until the scheduler takes this CPU in. The TPR
+    // holds back every device vector, so only kernel IPIs (and NMIs)
+    // arrive here, and they also end the `hlt` when the release comes.
+    let bottom = SLOTS
+        .get(index)
+        .map_or(0, |s| s.stack_bottom.load(Ordering::Relaxed));
+    let mut tried = false;
     loop {
+        cpu::disable_interrupts();
+        if RELEASED.load(Ordering::Acquire) && bottom != 0 && !tried {
+            tried = true;
+            // Returns only if it could not join the scheduler: keep serving
+            // IPIs (shootdowns wait for this CPU's ack).
+            crate::sched::run_ap(index, bottom);
+        }
         cpu::enable_interrupts_and_halt();
     }
+}
+
+/// Set by [`release_aps_to_scheduler`]: idle APs join the scheduler.
+static RELEASED: AtomicBool = AtomicBool::new(false);
+
+/// Lets every AP that serves IPIs join the scheduler (`sched::run_ap`),
+/// and wakes them. Phase 9c.
+pub fn release_aps_to_scheduler() {
+    RELEASED.store(true, Ordering::Release);
+    kick(ipi_targets() & !1);
+}
+
+/// Sends the reschedule IPI to every CPU in `mask` (bit per index) other
+/// than this one.
+pub fn kick(mask: u32) {
+    let targets = mask & ipi_targets() & !(1u32 << this_cpu());
+    for index in 0..gdt::MAX_CPUS {
+        if targets & (1 << index) != 0 {
+            ipi::send(index, ipi::VECTOR_RESCHED);
+        }
+    }
+}
+
+/// Per CPU: the user address space (PML4) it has loaded, 0 for the
+/// kernel's. Set before every CR3 load by the scheduler.
+static LOADED_ROOT: [AtomicU64; gdt::MAX_CPUS] = [const { AtomicU64::new(0) }; gdt::MAX_CPUS];
+
+/// Records that this CPU is about to load `root` (Phase 9c).
+pub fn note_root(root: u64) {
+    if let Some(slot) = LOADED_ROOT.get(this_cpu()) {
+        slot.store(root, Ordering::Release);
+    }
+}
+
+/// Whether some CPU has the address space `root` loaded. A process's
+/// page tables are only freed when none has: CR3 is the only way a CPU
+/// caches translations of a user address space here (no PCID), and loading
+/// another root drops them.
+pub fn root_in_use(root: u64) -> bool {
+    LOADED_ROOT
+        .iter()
+        .any(|r| r.load(Ordering::Acquire) == root)
 }
 
 /// This CPU's kernel index (0 = boot CPU). Lock-free and valid in any

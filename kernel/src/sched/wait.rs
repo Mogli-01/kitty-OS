@@ -7,13 +7,20 @@
 //!  waker:    publish data; queue.wake_one()        // from a thread or an IRQ
 //! ```
 //!
-//! **No lost wake-ups.** The waiter checks the condition, registers itself
-//! and blocks with interrupts disabled. On one CPU nothing can run between
-//! those steps, so a waker either runs before the check (the waiter sees
-//! the condition true and does not sleep) or after the registration (the
-//! waiter is woken). The condition is always re-checked after waking, so a
-//! spurious wake-up is harmless. Phase 9 (SMP) will need the condition
-//! check and registration under the queue lock instead.
+//! **No lost wake-ups, on any number of CPUs** (Phase 9c). The waiter
+//! **registers first**, then checks the condition, then blocks:
+//! - a waker that takes the queue lock *before* the registration published
+//!   its data before that, and the waiter's own lock of the queue orders
+//!   that data before its check: it sees the condition true;
+//! - a waker that comes *after* the registration finds the waiter in the
+//!   queue. If the waiter has not blocked yet (it runs on another CPU),
+//!   the scheduler keeps the wake-up (`wake_pending`) and the block
+//!   returns at once.
+//!
+//! Checking first and registering after (as on one CPU) would lose a
+//! wake-up that lands in between, which the Phase 9c self-test caught.
+//! The condition is always re-checked after waking, so a spurious wake-up
+//! is harmless.
 //!
 //! Safe Rust only (this file adds no `unsafe`).
 
@@ -57,16 +64,23 @@ impl WaitQueue {
         );
         loop {
             cpu::disable_interrupts();
-            if ready() {
-                cpu::enable_interrupts();
-                return;
-            }
             let me = super::current();
             {
                 let mut q = self.waiters.lock();
                 if !q.contains(&me) {
                     q.push_back(me);
                 }
+            }
+            // Only now look: see the module comment for why this order.
+            if ready() {
+                if !self.remove(me) {
+                    // A `wake_one` already took us off the queue, but we did
+                    // not need it: pass it on, or another waiter could
+                    // sleep through a condition that holds.
+                    self.wake_one();
+                }
+                cpu::enable_interrupts();
+                return;
             }
             if super::block_current() {
                 // Woken. The switch does not carry RFLAGS, so interrupts are
@@ -81,8 +95,12 @@ impl WaitQueue {
         }
     }
 
-    fn remove(&self, id: ThreadId) {
-        self.waiters.lock().retain(|&w| w != id);
+    /// Takes `id` off the queue; returns whether it was there.
+    fn remove(&self, id: ThreadId) -> bool {
+        let mut q = self.waiters.lock();
+        let before = q.len();
+        q.retain(|&w| w != id);
+        q.len() != before
     }
 
     /// Wakes the longest-waiting thread. Returns whether a thread was woken.

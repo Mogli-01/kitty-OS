@@ -448,8 +448,9 @@ impl AddressSpace {
     /// the CPU is walking would be a use-after-free in hardware).
     pub fn destroy_user(self) -> u64 {
         assert!(
-            active_root() != Some(self.root),
-            "paging: destroying the active address space"
+            active_root() != Some(self.root)
+                && !crate::arch::x86_64::smp::root_in_use(self.root.as_u64()),
+            "paging: destroying an address space some CPU has loaded"
         );
         let mut freed = 0;
         for i in 0..KERNEL_PML4_START {

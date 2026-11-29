@@ -1542,6 +1542,22 @@ limita as pesquisas de glifos às células visíveis.
   - os espaços de user só são carregados pelo BSP, por isso libertá-los ainda não precisa de shootdown. Na 9c vai ser preciso saber que CPUs os usaram;
   - `set_kernel_stack` e o GS do user mode ainda são do CPU 0.
 
+### D-071 — Fase 9c: scheduler em todos os CPUs (2026-11-29, CLAUDE)
+- **Decisão:** uma run queue partilhada, protegida pelo lock do scheduler, e todos os CPUs online com IPIs correm threads (kernel e user). As threads migram livremente, exceto as fixadas (a thread de arranque fica no CPU 0).
+- **Porquê uma fila só:** é a forma mais simples de ficar correta. Filas por CPU com roubo de trabalho só quando houver medições a mostrar que o lock é um gargalo (prioridade 2: só otimizar o que for medido).
+- **Estado por CPU:** `current`, `idle`, `prev` (a thread que acabou de sair) e a pilha RSP0 de quem não tem modo user. TSS RSP0, bloco do GS e MSRs do `syscall` são de cada CPU.
+- **Troca de contexto entre CPUs:**
+  - a thread que sai fica em `Switching` até a troca acabar. Só o `finish_switch()`, que corre no CPU de destino logo depois da troca, a volta a pôr na fila. Assim nenhum outro CPU a pode retomar enquanto os registos dela ainda estão a ser guardados na pilha (seria correr com uma pilha a meio de ser escrita);
+  - um `wake` que chega a uma thread `Running`/`Switching` fica em `wake_pending` e não se perde.
+- **Tick:** só o BSP recebe o timer. Ele reencaminha-o aos outros CPUs que estão a correr threads (vetor `0xF3`). Os CPUs parados (`IDLE`) não recebem tick: são acordados com o mesmo vetor quando entra trabalho na fila.
+- **Espaços de user:** cada CPU regista que raiz (CR3) vai carregar (`LOADED_ROOT`) antes de a carregar. As tabelas de um processo só são libertadas quando nenhum CPU a tem carregada; sem PCID, carregar outra raiz deita fora as traduções da antiga, por isso não é preciso shootdown aqui.
+- **Regra aprendida na revisão de segurança:** com migração, `smp::this_cpu()` **só é válido com interrupções desligadas** (dentro do lock do scheduler, num handler ou numa secção com IF = 0). Lido com IF = 1, uma preempção pode mudar a thread de CPU entre a leitura e o uso, e o código usaria o estado de outro CPU, por exemplo os handles do processo de outra thread. Todos os usos foram revistos.
+- **Quantum por prioridade (#124 do Codex):** o `TICKS_LEFT` passa a ser por CPU. Um tick reencaminhado conta para o quantum do CPU que o recebe; um kick a um CPU parado pede sempre a troca.
+- **Contador de preempção:** passa a ser por CPU. Quem tem um spinlock não pode ser preemptado, por isso não muda de CPU enquanto o tem.
+- **Ainda não:**
+  - os APs mantêm TPR = 0xE0: IRQs de dispositivos só no BSP (o I/O APIC continua a mandar tudo para ele);
+  - sem afinidade nem balanceamento além da fila partilhada.
+
 ### D-154 — Ecrã de boas-vindas opcional no Limine (2026-11-27, CODEX)
 
 O xtask inclui a arte estática na ESP ou na ISO quando se seleciona

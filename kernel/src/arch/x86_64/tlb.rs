@@ -64,21 +64,26 @@ fn shootdown(address: u64) {
     if cfg!(feature = "selftest-tlb-stale") {
         return; // test only: prove the TLB self-test catches a missing flush
     }
+    // Interrupts off for the whole request, and before the CPU index (no
+    // migration: this CPU must not be among the targets). Also, an
+    // interrupt handler on this CPU that unmaps something (a dead thread's
+    // stack) would otherwise spin on `BUSY`, held by the code it
+    // interrupted, forever.
+    let were_enabled = cpu::interrupts_enabled();
+    cpu::disable_interrupts();
     let me = smp::this_cpu();
     let targets = smp::ipi_targets() & !(1u32 << me);
     if targets == 0 {
+        if were_enabled {
+            cpu::enable_interrupts();
+        }
         return;
     }
-    // Interrupts off for the whole request: an interrupt handler on this
-    // CPU that unmaps something (a dead thread's stack) would otherwise
-    // spin on `BUSY`, held by the code it interrupted, forever.
-    let were_enabled = cpu::interrupts_enabled();
-    cpu::disable_interrupts();
     while BUSY
         .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
     {
-        poll();
+        poll_here();
         core::hint::spin_loop();
     }
     ADDRESS.store(address, Ordering::Relaxed);
@@ -116,6 +121,22 @@ fn shootdown(address: u64) {
 /// interrupts off, so it cannot be interrupted by itself (or, later,
 /// migrated to another CPU) between reading the request and acking it.
 pub fn poll() {
+    if GENERATION.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    // Interrupts off *before* reading the CPU index: with them on, a
+    // preemption could move this thread to another CPU between the read
+    // and the ack, and ack (without flushing) for the CPU it left.
+    let were_enabled = cpu::interrupts_enabled();
+    cpu::disable_interrupts();
+    poll_here();
+    if were_enabled {
+        cpu::enable_interrupts();
+    }
+}
+
+/// [`poll`] with interrupts already off.
+fn poll_here() {
     let generation = GENERATION.load(Ordering::Acquire);
     let me = smp::this_cpu();
     let Some(ack) = ACK.get(me) else {
@@ -124,8 +145,6 @@ pub fn poll() {
     if ack.load(Ordering::Relaxed) >= generation {
         return;
     }
-    let were_enabled = cpu::interrupts_enabled();
-    cpu::disable_interrupts();
     // Read after the generation (Acquire): for a request that targets us
     // these are its values, since it cannot finish (and be replaced)
     // without our ack. For one that does not, a newer request may already
@@ -134,9 +153,6 @@ pub fn poll() {
         flush(ADDRESS.load(Ordering::Relaxed));
     }
     ack.fetch_max(generation, Ordering::Release);
-    if were_enabled {
-        cpu::enable_interrupts();
-    }
 }
 
 fn flush(address: u64) {
@@ -149,7 +165,7 @@ fn flush(address: u64) {
 
 /// The [`VECTOR_TLB`] handler.
 pub(super) fn on_ipi() {
-    poll();
+    poll_here();
     ipi::eoi();
 }
 
