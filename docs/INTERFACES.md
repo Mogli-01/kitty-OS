@@ -612,6 +612,10 @@ pub fn time::sleep_ms(ms: u64) -> bool;            // false de imediato sem time
 
   Nos dois casos a função de splash **retorna de imediato**: nunca fica em ciclo sem relógio.
 - **Arranque por omissão sem atrasos:** o splash só é registado com uma feature (por exemplo `boot-splash`). O autoteste de omissão não dorme e não toca no ecrã; o teste do empréstimo fica na feature `selftest-fb-lease` (marcador `[boot] framebuffer lease self-test passed`).
+- Com framebuffer, a mesma feature verifica as entradas das tabelas ativas
+  para toda a área emprestada e lê o registo PAT. A série regista
+  `[mm] framebuffer HHDM self-test passed: writable, NX, supervisor, write-combining`.
+  Sem framebuffer, o arranque continua e a série omite este marcador.
 - **Etapas (`progress()`):**
   - hoje o núcleo marca `Memory`, `Drivers`, `Files` (initrd validado) e `Interrupts`, e `ready` no fim do arranque;
   - `Network`, `Firewall`, `Interface` e `Login` chegam nas fases respetivas.

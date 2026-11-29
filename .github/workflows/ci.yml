@@ -324,6 +324,10 @@ jobs:
           run_case pit-scheduler --features selftest-pit-driver \
             --expect '[pit] driver preempted a busy thread twice' \
             --expect '[sched] cooperative self-test passed'
+          run_case framebuffer-cache --features selftest-fb-lease \
+            --expect '[mm] framebuffer HHDM self-test passed: writable, NX, supervisor, write-combining' \
+            --expect '[boot] framebuffer lease self-test passed'
+
           grep -F -- '[smp] IPI self-test skipped (no AP serves IPIs)' build/serial-logs/boot.log
           grep -F -- '[smp] IPI self-test passed: 3 APs answered, TLB shootdown made a remap visible' \
             build/serial-logs/smp-four.log

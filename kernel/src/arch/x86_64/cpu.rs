@@ -600,6 +600,12 @@ pub unsafe fn program_pat() {
     unsafe { wrmsr(MSR_PAT, PAT_VALUE) };
 }
 
+/// Reads the PAT programmed on this CPU.
+#[cfg(feature = "selftest-fb-lease")]
+pub(crate) fn read_pat() -> u64 {
+    rdmsr(MSR_PAT)
+}
+
 /// Physical address of the current top-level page table (CR3).
 pub fn read_cr3() -> u64 {
     let cr3: u64;
