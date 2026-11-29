@@ -43,6 +43,46 @@ Acrescenta `--bios` para testar com SeaBIOS ou `--release` para usar o
 kernel otimizado. A Fase 9a verifica que os CPUs adicionais arrancaram e
 ficaram estacionados. A execução de threads nesses CPUs pertence à Fase 9b.
 
+## Ver o ecrã de boas-vindas
+
+```sh
+cargo xtask run --release --splash         # UEFI
+cargo xtask run --release --bios --splash  # BIOS
+cargo xtask iso --release --splash         # build/kitty-os.iso
+```
+
+A opção inclui o ecrã animado no kernel. Durante seis segundos, o gato
+pisca duas vezes, a barra avança e aparece «A iniciar o kittyOS».
+A animação corre enquanto o núcleo continua a arrancar. A seguir, o
+kernel entrega o ecrã à consola. O arranque normal segue
+diretamente para a consola. Se faltar o ecrã ou o temporizador necessário,
+o kernel prossegue com o arranque.
+
+A [pré-visualização](../assets/boot/kitty-welcome-preview.gif) também pode
+ser vista fora do QEMU. Para atualizar a imagem embutida após editar o
+PNG, usa `python3 assets/boot/encode-splash.py` com Pillow no host.
+
+## Experimentar a animação do Pantufa
+
+Seleciona uma animação por arranque. `--pantufa` usa as etapas do núcleo e
+`--splash` mostra a mensagem de boas-vindas durante seis segundos.
+
+```sh
+cargo xtask run --release --pantufa
+cargo xtask run --release --bios --pantufa
+cargo xtask iso --release --pantufa
+```
+
+A animação é opcional. O núcleo continua o arranque enquanto o Pantufa
+ocupa o ecrã. Com o núcleo pronto, o gato salta para o logótipo e dá
+lugar à consola de texto. A montagem do initrd acende a pegada de
+ficheiros. Os diagnósticos continuam disponíveis pela porta série.
+
+O ecrã requer um framebuffer BGRA8888 com pelo menos 320×180 píxeis.
+Usa o perfil release para ver a animação com fluidez. A implementação
+usa ponto flutuante por software e pode saltar frames em builds de
+depuração ou num emulador lento.
+
 ## Empacotar um initrd
 
 Crie uma pasta com ficheiros regulares e diretórios. Pode gerar o arquivo

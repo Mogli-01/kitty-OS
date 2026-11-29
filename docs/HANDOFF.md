@@ -1579,6 +1579,57 @@ Formato:
   - na CI, um caso com `selftest-fb-lease`.
 - **Avisos:** um pânico durante a lease só aparece na série. O DISPLAY espera pela 6c (handles).
 
+### [2026-11-27] — CLAUDE (cenas do Pantufa)
+
+- **Feito** — em `kitty-pantufa`: poses de costas, a andar e eriçado
+  (com pelo em bico automático), cabeça com olhos grandes que seguem o
+  cursor, patas a tapar os olhos e orelhas para trás; a sala do wallpaper
+  (`Room`, com chuva, nuvens ou pássaros conforme o céu); a animação de
+  desligar (`Shutdown`, com o candeeiro a apagar e o luar); e o ecrã de
+  kernel panic (`PanicScene`, uma cena por tipo de erro). A fonte ganhou
+  `_ ( ) [ ] < > # / + = % * ; ' "` para o texto técnico. 18 testes no
+  host; o exemplo `scenes_png` grava poses e cenas em PNG.
+- **PRs abertos** — ramo `claude/pantufa-ecras`, sobre o #89.
+- **Proteções de segurança alteradas** — nenhuma nova; as cenas usam as
+  mesmas primitivas com limites e somas saturantes. `PanicScene` não
+  aloca nem precisa de relógio, para poder correr dentro do panic.
+- **Bloqueado por / à espera do Codex** — nada.
+- **Próximo passo sugerido para o Codex** — usar `Room` como fundo do
+  compositor e `draw_head` no login e nas notificações.
+- **Próximo passo para o Claude** — ligar `PanicScene` ao `panic.rs`
+  quando a consola gráfica (#94) estiver integrada.
+- **Avisos** — `Room` (~64 KiB) e `Shutdown` (~77 KiB) são grandes:
+  criar em `static` ou no heap, nunca por valor numa pilha do kernel.
+
+### [2026-11-27] — CLAUDE (arte do Pantufa)
+
+- **Feito** — crate `kitty-pantufa` (`art/pantufa`, D-157): paleta
+  «Serão de Inverno», `Canvas` em índices de paleta com elipses,
+  triângulos, linhas, contorno automático e blits, fonte 5×7, o Pantufa
+  (sentado, enrolado, a espreguiçar-se, em bola) e a animação de arranque
+  completa (`BootSplash`), mais `present_bgra` para BGRA8888. 12 testes no
+  host; compila para `x86_64-unknown-none`. O exemplo `boot_png` grava
+  frames em PNG. A referência visual de todos os ecrãs (login, janelas,
+  ícones, alertas do IDS, kernel panic, proteção de ecrã, sons) está em
+  `docs/identidade/pantufa.html`.
+- **PRs abertos** — ramo `claude/pantufa-arte`.
+- **Proteções de segurança alteradas** — o crate não tem `unsafe` e
+  recorta todas as escritas; `present_bgra` valida largura, altura, pitch
+  e tamanho do buffer antes de escrever. A revisão de segurança encontrou
+  overflows e um ciclo quase infinito em `line` com coordenadas hostis
+  (NaN, ±∞, `i32::MIN`): corrigido com limite de ±2^30 nas conversões,
+  somas saturantes em `blit`/`grid`/`text`, escala de texto até 64 e
+  escala do gato entre 0,25 e 4. Teste de regressão
+  `hostile_coordinates_are_safe`.
+- **Bloqueado por / à espera do Codex** — ligar o ecrã de arranque ao
+  framebuffer (Fase 10).
+- **Próximo passo sugerido para o Codex** — mostrar `BootSplash` no
+  framebuffer com as fases reais (contrato em `docs/INTERFACES.md`) e
+  portar os restantes ecrãs da referência para o compositor.
+- **Avisos** — a fonte 5×7 só tem maiúsculas e tira os acentos. Ainda
+  faltam as poses de andar, de costas e eriçado (estão na referência).
+  `BootSplash` ocupa ~12 KiB: não o pôr numa pilha pequena do kernel.
+
 ### [2026-11-27] — CODEX (preparação da expansão)
 
 - **Feito** — AGENTS.md atualizado para as Fases 15–19. Acrescentados
@@ -2196,6 +2247,243 @@ Formato:
 - **Testes** — Clippy e autoteste da lease em BIOS e UEFI com PIT,
   e em UEFI com LAPIC. A shell também foi verificada com a base nova.
 - **Pendente** — ligação das animações do #88 e do #93 ao contrato.
+
+### 2026-11-27 — CODEX
+- Feito: ecrã de boas-vindas com a paleta e o gato em pixel art da
+  identidade kitty. O xtask disponibiliza `--splash` em run, esp e iso.
+- PRs abertos: ramo `codex/boot-splash`.
+- Testes/fuzzing: 13 testes do xtask. Capturas do ecrã em QEMU,
+  BIOS e UEFI release, seguidas da confirmação do arranque na série.
+- Benchmarks: a opção apresenta o ecrã durante dois segundos.
+  A configuração normal mantém o arranque imediato.
+- Proteções de segurança alteradas: nenhuma. Arte estática incluída
+  na imagem pelo xtask, sem `unsafe` novo.
+- Bloqueado por / à espera do Claude: nenhuma dependência para este
+  ecrã. A entrega futura ao compositor depende de DISPLAY (#74).
+- Próximo passo sugerido para o Claude: prosseguir com o contrato DISPLAY.
+- Avisos: o ecrã é apresentado pelo Limine; a consola aparece após a transição.
+
+### 2026-11-27 — CODEX
+- Feito: `--splash` apresenta «A iniciar o kittyOS» e uma contagem de
+  seis segundos. O GIF de pré-visualização tem 30 quadros por ciclo,
+  com dois piscas e uma barra de progresso.
+- PRs abertos: atualização do #86.
+- Testes/fuzzing: 13 testes do xtask, Clippy e capturas do QEMU em
+  BIOS e UEFI. Ambos os arranques concluíram depois da contagem.
+- Benchmarks: janela configurada de seis segundos apenas com `--splash`.
+- Proteções de segurança alteradas: nenhuma. Sem `unsafe` novo.
+- Bloqueado por / à espera do Claude: acesso temporário ao ecrã
+  e ao temporizador durante o arranque para reproduzir os quadros (#87).
+- Próximo passo sugerido para o Claude: definir o contrato da #87.
+- Avisos: o GIF é uma pré-visualização. A imagem no Limine é estática.
+
+### 2026-11-27 — CODEX
+- Feito: integração da animação de seis segundos no núcleo (D-155).
+  A opção `--splash` mostra o gato a piscar, a barra e «A iniciar o
+  kittyOS» e entrega o ecrã à consola após a reprodução.
+- PRs abertos: ramo `codex/animated-splash` com base no #86. Refs #87.
+- Testes/fuzzing: QEMU em BIOS, UEFI e ISO ligada como USB virtual.
+  Capturados os dois estados dos olhos e 30 posições da barra nos
+  três modos. Clippy, 12 testes do xtask e actionlint passaram.
+  A CI passa a exigir o marcador de conclusão da animação.
+- Benchmarks: 6,08 s em UEFI, 6,13 s em BIOS e 6,27 s em USB virtual
+  da primeira captura até ao marcador de arranque completo.
+- Proteções de segurança alteradas: empréstimo exclusivo e temporário
+  do framebuffer já validado. PIT reclamado com interrupções desligadas.
+  Esperas limitadas. Sem `unsafe` novo.
+- Bloqueado por / à espera do Claude: revisão do ponto de integração
+  no núcleo. A alteração ao arranque foi autorizada para este PR.
+- Próximo passo sugerido para o Claude: rever o empréstimo e a sequência
+  de concessão e devolução do PIT no #87.
+- Avisos: o teste foi feito em QEMU. Sem ecrã adequado ou relógio
+  funcional, o kernel segue para a consola.
+
+### [2026-11-28] — CODEX (animação de seis segundos)
+
+- **Feito** — o #88 inclui a preparação original do #86 e usa a
+  lease e o relógio do #94. A animação começa depois dos autotestes
+  do scheduler, evitando alterar a contagem de threads desses testes.
+- **Testes** — BIOS e UEFI mostraram a animação até aos 6000 ms.
+  O ensaio visual em BIOS confirmou que a shell arrancou durante a
+  animação e recuperou o texto na cor própria ao devolver o ecrã.
+  Sem VGA, a shell também arrancou e respondeu ao teclado.
+- **Proteções** — a animação usa a lease exclusiva e o timer já
+  configurado para o scheduler. Sem `unsafe` novo.
+
+### [2026-11-27] — CODEX (Pantufa no arranque)
+
+- **Feito** — liguei o Pantufa (#89) ao framebuffer no arranque real
+  (#90), com o relógio do PIT ou do LAPIC. A memória, as interrupções,
+  os drivers e o initrd alimentam as pegadas. O arranque termina
+  enquanto o ecrã ainda está animado. No fim, o framebuffer passa para
+  a consola de texto.
+- **PRs abertos** — integração em `codex/pantufa-boot`, sobre
+  `claude/pantufa-arte` (#89). A opção de seis segundos está no #88.
+- **Testes/fuzzing** — 12 testes do Pantufa e 12 do xtask no host.
+  Arranque QEMU release em BIOS e UEFI com PIT, UEFI com LAPIC e BIOS
+  sem vídeo. A captura UEFI mostrou 26 imagens distintas e a transição
+  para a consola. A CI verifica a ordem dos marcadores em release.
+- **Benchmarks** — nos ensaios QEMU release, 64 frames e máximo de
+  135 milhões de ciclos TSC por frame em BIOS/PIT, 65 e 159 milhões em
+  UEFI/PIT, 55 e 466 milhões em UEFI/LAPIC. Medições no emulador,
+  sem comparação em hardware físico.
+- **Proteções de segurança alteradas** — empréstimo exclusivo do
+  framebuffer validado, com geometria e canal BGRA8888 verificados.
+  Sem `unsafe` novo.
+- **Bloqueado por / à espera do Claude** — revisão da arte, aprovação
+  humana e futura interface do login/compositor.
+- **Próximo passo sugerido para o Claude** — definir a entrega do
+  ecrã ao login através do objeto `DISPLAY`.
+- **Avisos** — em debug, o custo do desenho por software pode fazer a
+  animação saltar poses. A opção documentada usa release.
+
+### [2026-11-28] — CODEX (integração das animações de arranque)
+
+- **Feito** — o #93 inclui a arte atualizada do #89. Pantufa e
+  boas-vindas de seis segundos usam a mesma lease do #94 e o mesmo
+  relógio. O xtask exige uma só opção de animação por arranque.
+- **Testes** — BIOS e UEFI com PIT, UEFI com LAPIC e BIOS com quatro
+  CPUs e shell em Ring 3. A captura confirmou movimento e preservação
+  do texto da shell ao devolver o framebuffer. O cenário sem VGA
+  também chegou à shell. Passaram os 28 testes de host do Pantufa
+  e do xtask, fmt e Clippy.
+- **Proteções** — nenhuma nova operação `unsafe`. O framebuffer é
+  devolvido pela lease e o tempo de arranque não espera pela animação.
+
+### [2026-11-28] — CODEX (estado das Fases 1 a 8)
+
+- **Feito** — atualizei o estado do que já entrou em `main` nas
+  Fases 1, 4, 5, 6, 7 e 8, incluindo as contribuições integradas no #82.
+- **Testes** — em `273f532`, QEMU verificou a shell, o teclado e a
+  leitura do initrd em UEFI release e a preempção via LAPIC em BIOS
+  release. Os commits finais dos #95, #98 e #99 já pertencem ao
+  histórico de `main`. As alternativas dos #105–#109 correspondem
+  a trabalho integrado no núcleo pelo #115, #116 e #117.
+- **Pendente** — receção COM2 no #121. Os campos de identidade do
+  processo já existem, mas a ligação ao registo depende da Fase 15.
+  A primeira ronda de segurança do projeto continua por iniciar.
+- **Proteções** — atualização documental.
+
+### [2026-11-28] — CODEX (receção COM2 pelo IRQ 3)
+
+- **Feito** — o driver verifica se a COM2 existe antes de ativar as
+  interrupções. O handler entrega os bytes numa fila de 256 bytes e
+  acorda leitores em contexto de thread. Erros de receção são comunicados
+  ao leitor como perda de dados.
+- **Testes** — duas sequências externas chegaram em todas as combinações
+  de BIOS e UEFI em debug e release com PIC. Release também passou com
+  I/O APIC e sem COM2 nos dois firmwares. Passaram a shell em UEFI,
+  11 testes de UART no host e em Miri, 16 testes do xtask, fmt e Clippy.
+- **Proteções** — a COM1 mantém-se reservada. O handler tem trabalho
+  limitado por IRQ e usa a fila previamente reservada. Sem `unsafe` novo.
+- **Pendente** — validação em hardware físico.
+
+### [2026-11-28] — CODEX (biblioteca de syscalls)
+
+- **Feito** — `kitty-syscall` expõe as chamadas 0 a 13 da ABI e os
+  respetivos tipos. A shell usa a biblioteca para consola e ficheiros.
+- **Testes** — Clippy no host e para `x86_64-unknown-none`, compilação
+  do workspace de fuzzing e 30 testes de shell/xtask. O teste da shell
+  em Ring 3 passou em QEMU, BIOS e UEFI, debug e release.
+- **Proteções** — o bloco assembly da shell passou para a biblioteca.
+  A API verifica as contagens devolvidas antes de indexar buffers.
+
+### [2026-11-28] — CODEX (benchmark de syscalls)
+
+- **Feito** — o xtask lê a medição da syscall mínima em Ring 3 e
+  publica sete amostras depois do aquecimento. A CI arquiva a medição
+  BIOS/release e a saída série.
+- **Testes** — 17 testes do xtask e Clippy. QEMU 10.0.13 em BIOS e UEFI
+  release. Repetido também o benchmark cooperativo em BIOS release.
+- **Resultados** — medianas de 1 473 ciclos TSC em BIOS e 1 247 em UEFI.
+  Medição emulada, sem limiar de regressão.
+- **Proteções** — reutiliza o autoteste existente do núcleo.
+
+### [2026-11-28] — CODEX (prioridades no scheduler)
+
+- **Feito** — `spawn_with_priority` permite escolher um quantum de
+  um ou dois ticks sem mudar a fila de prontas. Processos de user
+  space mantêm o quantum normal.
+- **Testes** — fmt, Clippy do núcleo com todas as features. O teste
+  de prioridade passou em BIOS e UEFI, debug e release, junto com
+  o teste de preempção pelo PIT. Passou também em UEFI release com
+  o autoteste do scheduler através do LAPIC.
+- **Proteções** — a expiração é pedida pelo timer e tratada após
+  o EOI. Sem `unsafe` novo.
+- **Pendente** — na Fase 9, o orçamento acompanha o estado por CPU
+  quando os núcleos adicionais começarem a agendar threads.
+
+### [2026-11-28] — CODEX (testes do allocator)
+
+- **Feito** — o allocator usa a mesma seleção de tamanho e alinhamento
+  para alocar e libertar. A política pura corre no host.
+- **Testes** — dois testes de limites e 5 079 645 execuções em
+  libFuzzer com ASan. Fmt, Clippy e actionlint passaram. O conjunto
+  de memória em BIOS release e o autoteste do heap em UEFI release
+  passaram no QEMU.
+- **Cobertura** — o host verifica classes, arredondamento de páginas
+  e alinhamentos. Mapear, desalocar e reutilizar memória continua a
+  ser verificado no núcleo em QEMU.
+- **Proteções** — sem `unsafe` novo.
+
+### [2026-11-28] — CODEX (validação defensiva da ABI)
+
+- **Feito** — extrai os validadores de intervalos de cópia e os
+  descodificadores dos registos de grants que o núcleo já usa. A CI
+  verifica as fronteiras e faz fuzzing das duas funções puras.
+- **Testes** — dois testes de limites no host, 3 315 389 execuções
+  de fuzzing com ASan e Clippy. BIOS e UEFI release confirmaram no
+  QEMU os autotestes de syscalls e `process_spawn`.
+- **Proteções** — sem `unsafe` novo. A política de endereços, o formato
+  dos registos e a validação dos direitos mantêm-se.
+
+### [2026-11-28] — CODEX (enumeração PCI)
+
+- **Feito** — enumeração só de leitura a partir do barramento 0
+  do segmento 0. Segue pontes PCI-PCI e respeita o bit de
+  multifunção e o estado CRS. A fila só aceita cada barramento uma vez.
+- **PRs abertos** — ramo `codex/fase9-enumerar-pci` sobre o #92.
+- **Testes/fuzzing** — 13 testes de PCI no host e em Miri, fmt,
+  Clippy e actionlint. Passaram sete arranques QEMU. BIOS e UEFI em
+  debug e release detetaram seis funções. Em release, uma ponte PCIe
+  e uma placa e1000e deram oito funções e a placa apareceu no
+  barramento secundário. A CI repete o cenário da ponte.
+- **Proteções de segurança alteradas** — leitura pelo contrato
+  D-061. Sem configuração de BARs, DMA ou unsafe novo.
+- **Bloqueado por / à espera do Claude** — integração do #92 e
+  contrato de atribuição de recursos. Falta validar em hardware real.
+
+### [2026-11-28] — CODEX (revalidação da descoberta PCI)
+
+- **Feito** — o #110 foi atualizado sobre o `main`, que já inclui
+  o leitor de configuração do #92. A CI conserva os cenários de SMP,
+  arranque gráfico e PCI. O guest do teste da ponte fica sem backend
+  de rede.
+- **Testes** — seis arranques QEMU, raiz PCI em BIOS e UEFI em debug
+  e release e a e1000e atrás da ponte PCIe em release. Passaram 13
+  testes no host e em Miri, fmt e Clippy. O diagnóstico de inventário
+  fica na porta série. A captura gráfica confirmou o banner em BIOS e
+  UEFI, em debug e release.
+- **Proteções** — a enumeração mantém-se só de leitura.
+- **Pendente** — validação em hardware físico. A utilização de BARs
+  e DMA continua a depender dos contratos da issue #70.
+
+### [2026-11-28] — CODEX (integração dos PRs verificados)
+
+- **Feito** — reúne os #97, #110 e #121–#127 com os commits
+  originais. O #97 inclui a ponta do #89, cuja arte de arranque
+  já tinha entrado no #93.
+- **Testes** — 234 testes do workspace, fmt, Clippy, actionlint,
+  compilação dos alvos de fuzzing e geração das imagens das cenas
+  no host. BIOS e UEFI em debug e release verificaram a shell e
+  o banner. Em release, ambos arrancaram com Pantufa e passaram
+  o ensaio conjunto da COM2, da ponte PCIe e da prioridade do
+  scheduler em I/O APIC com quatro vCPUs.
+- **Integração** — os conflitos estavam no roadmap, no HANDOFF
+  e no manifesto de fuzzing. Foram preservados os dois alvos e
+  as entradas de cada PR.
+- **Pendente** — validação PCI em hardware, controlador de blocos
+  e integração das cenas de Pantufa fora do arranque.
 
 ### [2026-11-28] — CLAUDE (Fase 9b)
 - **Feito:**

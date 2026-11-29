@@ -88,6 +88,39 @@ fn configured_script(tail: &[Access]) -> Vec<Access> {
 }
 
 #[test]
+fn probe_confirms_two_patterns_and_restores_the_scratch_register() {
+    let script = [
+        read(7, 0x31),
+        write(7, 0x55),
+        read(7, 0x55),
+        write(7, 0xaa),
+        read(7, 0xaa),
+        write(7, 0x31),
+    ];
+    let uart = Uart16550::new(Ports::new(&script));
+    assert_eq!(uart.probe(), Ok(true));
+    uart.ports.assert_consumed();
+}
+
+#[test]
+fn probe_rejects_a_floating_port_and_restores_after_a_failed_read() {
+    let script = [read(7, 0xff), write(7, 0x55), read(7, 0xff), write(7, 0xff)];
+    let absent = Uart16550::new(Ports::new(&script));
+    assert_eq!(absent.probe(), Ok(false));
+    absent.ports.assert_consumed();
+
+    let script = [
+        read(7, 0x31),
+        write(7, 0x55),
+        Access::Read(7, None),
+        write(7, 0x31),
+    ];
+    let rejected = Uart16550::new(Ports::new(&script));
+    assert_eq!(rejected.probe(), Err(Error::PortRejected { offset: 7 }));
+    rejected.ports.assert_consumed();
+}
+
+#[test]
 fn configures_the_divisor_and_polls_single_bytes() {
     let script = configured_script(&[
         read(5, 0x00),

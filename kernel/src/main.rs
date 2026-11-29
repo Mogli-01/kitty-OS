@@ -252,6 +252,14 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         }
         Err(why) => panic!("PCI topology self-test failed: {}", why),
     }
+    // Keep inventory diagnostics on the developer's serial console.
+    match devices::pci::enumerate() {
+        Ok(count) => console::debug_print(format_args!("[pci] enumerated {} function(s)\n", count)),
+        Err(error) => console::debug_print(format_args!(
+            "[pci] enumeration unavailable ({:?})\n",
+            error
+        )),
+    }
 
     // ACPI: find and validate the MADT. Without it, stay on the 8259 PIC.
     let acpi = firmware::acpi::discover(rsdp_phys());
@@ -309,21 +317,23 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         madt: acpi.as_ref().ok().map(|t| &t.madt[..]),
         initrd,
     };
-    let has_initrd = platform.initrd.is_some();
     devices::init(&platform);
     // The processes' read-only root (their own view of the initrd).
-    if let Some(bytes) = platform.initrd
-        && let Err(e) = proc::fs::mount(bytes)
-    {
-        kprintln!("[init] initrd not usable as the process root ({:?})", e);
-    }
+    let files_mounted = platform
+        .initrd
+        .is_some_and(|bytes| match proc::fs::mount(bytes) {
+            Ok(()) => true,
+            Err(error) => {
+                kprintln!("[init] initrd not usable as the process root ({error:?})");
+                false
+            }
+        });
     arch::enable_interrupts();
     bootstage::reached(bootstage::Stage::Interrupts);
     bootstage::reached(bootstage::Stage::Drivers);
-    if has_initrd {
+    if files_mounted {
         bootstage::reached(bootstage::Stage::Files);
     }
-    bootstage::start_splash();
     assert!(
         sync::irq_spinlock::selftest(),
         "IrqSpinLock self-test failed"
@@ -349,6 +359,11 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         "user entry validation self-test failed"
     );
     kprintln!("[sched] user entry validation self-test passed (RIP/RSP strictly below USER_END)");
+
+    // The scheduler self-tests measure the lifetime of their own threads.
+    // Start the optional worker afterwards, so its lifetime cannot change
+    // the test's baseline thread count.
+    bootstage::start_splash();
 
     match proc::selftest::run() {
         Ok(r) => {
@@ -389,6 +404,15 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         kprintln!(
             "[sched] preemption self-test passed: busy threads were preempted, idle + wake from IRQ work"
         );
+    }
+
+    #[cfg(feature = "selftest-sched-priority")]
+    {
+        assert!(
+            sched::priority_test::run(),
+            "scheduler priority self-test failed"
+        );
+        console::debug_print(format_args!("[sched] priority quantum self-test passed\n"));
     }
 
     #[cfg(feature = "selftest-thread-stack-overflow")]
@@ -458,7 +482,10 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     kprintln!("[boot] boot complete, idling with interrupts enabled");
 
     #[cfg(feature = "qemu-exit")]
-    arch::qemu::exit(arch::qemu::ExitCode::Success);
+    {
+        bootstage::wait_for_splash();
+        arch::qemu::exit(arch::qemu::ExitCode::Success);
+    }
 
     // The boot thread becomes the idle thread: run whatever is ready, and
     // sleep (interrupts on) when nothing is.

@@ -1215,6 +1215,27 @@ normal `--initrd` valida o arquivo no host antes de preparar o meio.
 
   A implementação vem depois da 6c.
 
+### D-157 — Arte do sistema num crate próprio, em índices de paleta (2026-11-27, CLAUDE)
+
+A identidade visual (paleta de 16 cores, Pantufa, animação de arranque)
+fica em `art/pantufa` (`kitty-pantufa`): `no_std`, `forbid(unsafe_code)`,
+sem dependências nem alocação. A arte é desenhada em índices de paleta
+numa cena de 320×180 e só no fim é convertida para BGRA8888 com um fator
+de escala inteiro (`present_bgra`).
+
+**Porquê:** o mesmo código serve o ecrã de arranque (que corre antes do
+user space), o futuro compositor e os testes no host, por isso não pode
+viver no kernel nem em `userland/`. Índices de paleta tornam os fades e o
+escurecer da sala uma troca de cores, sem redesenhar; a escala inteira
+mantém os píxeis nítidos. Os sprites são formas (elipses, triângulos)
+com contorno automático em vez de bitmaps, o que dá poses e
+squash-and-stretch sem multiplicar dados. A matemática em `f32` é pequena
+(`floor`, `sqrt`, `sin` próprios) porque o alvo bare-metal usa soft-float.
+
+A ligação ao framebuffer e à ordem real do arranque é do Codex (ROADMAP,
+Fase 10). O ecrã de arranque nunca espera pela animação: é o gato que
+espera pelo sistema.
+
 ### D-150 — Fonte e recursos originais da identidade kitty (2026-11-27, CODEX)
 
 O tema começa com a fonte bitmap de 5 × 7 píxeis desenhada para o
@@ -1520,3 +1541,32 @@ limita as pesquisas de glifos às células visíveis.
 - **Ainda não (9c):**
   - os espaços de user só são carregados pelo BSP, por isso libertá-los ainda não precisa de shootdown. Na 9c vai ser preciso saber que CPUs os usaram;
   - `set_kernel_stack` e o GS do user mode ainda são do CPU 0.
+
+### D-154 — Ecrã de boas-vindas opcional no Limine (2026-11-27, CODEX)
+
+O xtask inclui a arte estática na ESP ou na ISO quando se seleciona
+`--splash`. O Limine apresenta-a antes de lançar o kernel, com uma
+contagem de seis segundos que se pode interromper. Isto permite
+experimentar o tema com BIOS e UEFI sem depender da API de ecrã do
+compositor. Os comandos de teste, benchmark e arranque sem a opção
+usam o tempo de espera predefinido de zero segundos.
+
+### D-155 — Reproduzir o ecrã animado de boas-vindas (2026-11-27, CODEX)
+
+A opção `--splash` segue a D-062. O núcleo continua a arrancar durante
+a animação, que usa a lease exclusiva e o relógio do scheduler. A fase
+inicial representa a proposta da D-154, que usava arte estática no
+Limine. Agora o gato pisca e a barra avança ao longo de trinta quadros
+com intervalos de 200 ms.
+
+### D-156 — Apresentação opcional do Pantufa no arranque
+
+O Pantufa usa a mesma lease e o relógio do scheduler (D-062). A sua
+thread desenha a cena em RAM e apresenta a imagem no framebuffer. O
+estado do renderizador fica fora da pilha e o desenho não segura o lock
+da consola. O objetivo são 25 quadros por segundo. Se um quadro se
+atrasar, o seguinte usa o tempo atual.
+
+As pegadas de memória, interrupções, drivers e ficheiros correspondem
+às etapas registadas no núcleo. A consola apresenta as mensagens
+guardadas assim que a lease acaba.

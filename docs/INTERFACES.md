@@ -67,6 +67,17 @@ entrada em `docs/UNSAFE.md`.
 Fornece: CLAUDE. Uso interno do núcleo; os drivers não recebem estes tipos
 diretamente.
 
+### Empréstimo do framebuffer no arranque — INSTÁVEL
+
+Com a feature `boot-splash`, o núcleo empresta a `devices::splash::show`
+uma referência mutável ao framebuffer validado, antes de inicializar a
+consola. O empréstimo acaba antes de transferir a propriedade do
+framebuffer para a consola. O driver usa apenas a geometria e as
+operações seguras de desenho. O temporizador PIT é reclamado pela
+concessão legada documentada, enquanto as interrupções estão desligadas.
+A concessão termina antes da inicialização das interrupções e do
+temporizador do scheduler.
+
 ### Teste de arranque — ESTÁVEL
 Fornece: CLAUDE (`xtask`). Mantém: CODEX.
 `cargo xtask test [--bios] [--release]` compila o kernel com a feature
@@ -373,6 +384,12 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   - um arranque normal **só deteta** e nunca para por causa do hardware. Escreve `[pci] read-only configuration access ready (host bridge vendor 0x....)`, ou `[pci] configuration mechanism #1 present, no device at 00:00.0`, ou `[pci] no configuration mechanism #1 on this machine`;
   - as verificações de entrada (números e comprimentos inválidos recusados) correm sempre, porque não dependem do hardware;
   - a feature `selftest-pci-topology` (só para a matriz do QEMU) verifica também que o host bridge responde e que 255:31.7 está vazio, e escreve `[pci] topology self-test passed (...)`. Isto é uma propriedade do QEMU, não do contrato (revisão do #92).
+- **Descoberta:** `kitty_pci::enumerate(read, visit)` lê cabeçalhos de 64 B,
+  começando no barramento 0 do segmento 0. Segue pontes PCI-PCI com
+  numeração coerente, visita cada barramento uma vez e ignora CRS.
+  O visitante recebe o endereço PCI e o cabeçalho descodificado.
+  O núcleo reporta o número de funções. Com `selftest-pci-enumeration`
+  reporta também os endereços PCI e as classes.
 
 ### UART para drivers: COM2 (`LegacyDevice::Com2`) — INSTÁVEL
 Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).
@@ -385,7 +402,14 @@ Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).
 - **A ordem é obrigatória:** configurar com as interrupções da UART desligadas (IER = 0, OUT2 = 0) → publicar o estado do driver → `register_isa(3, …)` → ligar IER/OUT2. O núcleo envia o EOI.
 - **Para parar:** pôr IER e OUT2 a 0 → `irq::unregister_isa(3)` → largar o `LegacyPorts`. O `Drop` só liberta a posse das portas e não desliga a UART: se ficar ligada, as IRQ 3 continuam a chegar como inesperadas.
 - **A COM1 (0x3F8) não pode ser reclamada:** continua a ser o canal de diagnóstico e de pânico do núcleo. Os caminhos de emergência nunca reconfiguram uma UART que pertença a outro dono. A saída de diagnóstico nunca se mistura com dados de user space.
-- **No QEMU:** o primeiro `-serial` é a COM1 e o segundo é a COM2. O `xtask` precisa de um segundo `-serial` (por exemplo `file:` ou `pty`) para o teste de receção.
+- **Receção no núcleo:** `devices::uart::read(&mut [u8]) -> Result<usize, ReadError>`
+  espera em contexto de thread. Devolve `Unavailable` sem COM2 e
+  `DataLost` quando o hardware reporta um erro ou a fila de 256 bytes
+  descarta dados. A indicação de perda antecede a próxima leitura de
+  bytes em fila.
+- **No QEMU:** o primeiro `-serial` é a COM1 e o segundo é a COM2.
+  `cargo xtask test-uart` envia bytes para a segunda porta pela interface
+  local do host e verifica os marcadores pela primeira.
 
 ### `sync::IrqSpinLock<T>` — ESTÁVEL
 Fornece: CLAUDE (`kernel/src/sync/irq_spinlock.rs`). Usa: todos.
@@ -402,6 +426,9 @@ Fornece: CLAUDE (`kernel/src/sched/`). Usa: CODEX (timer, drivers com
 threads), núcleo.
 ```rust
 pub fn sched::spawn(name: &'static str, entry: fn()) -> Result<ThreadId, SpawnError>;
+pub fn sched::spawn_with_priority(
+    name: &'static str, entry: fn(), priority: Priority,
+) -> Result<ThreadId, SpawnError>;
 pub fn sched::yield_now();
 pub fn sched::exit() -> !;          // também acontece quando `entry` volta
 pub fn sched::tick();               // chamar no handler do timer
@@ -411,6 +438,10 @@ pub fn sched::switches() -> u64;
 - **Timer (Codex):** o handler do IRQ do timer só tem de chamar
   `sched::tick()` (não aloca nem toma locks). Não troca de thread dentro do handler: o núcleo fá-lo no
   fim do dispatch, depois do EOI. Frequência sugerida: 100–1000 Hz.
+- **Prioridade:** `Normal` recebe um tick por vez e `High` recebe dois.
+  Ambas usam a mesma fila FIFO, pelo que uma thread normal pronta mantém
+  a sua vez. Um `yield` voluntário cede logo o CPU quando há outra thread
+  pronta. `spawn` e os processos de user space mantêm `Normal`.
 - Cada thread tem 32 KiB de pilha com página de guarda; um overflow dá
   double fault com relatório (não corrompe outra thread).
 - **Não preempta** enquanto houver um `SpinLock` simples preso; por isso,
@@ -547,13 +578,15 @@ impl FramebufferLease {
     pub fn width(&self) -> usize; pub fn height(&self) -> usize; pub fn pitch(&self) -> usize;
     pub fn format(&self) -> PixelFormat;           // Bgra8888 | Other (ver channels())
     pub fn pixels_mut(&mut self) -> &mut [u8];     // exatamente pitch * height bytes
+    pub fn color(&self, r: u8, g: u8, b: u8) -> u32;
+    pub fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, pixel: u32);
 }                                                  // Drop = devolve o ecrã à consola
 // kernel/src/time.rs
 pub fn time::set_tick_rate(hz: u32);               // chamar pelo driver do timer do scheduler
 pub fn time::monotonic_ms() -> Option<u64>;        // None sem timer
 pub fn time::sleep_ms(ms: u64) -> bool;            // false de imediato sem timer
 ```
-- **Quando corre:** o `register_splash` guarda a função. O `kmain` cria a thread `boot-splash` **logo depois de ligar as interrupções**, que é o primeiro ponto onde há ao mesmo tempo ecrã e relógio. A animação corre **em paralelo** com o resto do arranque e nunca o atrasa.
+- **Quando corre:** o `register_splash` guarda a função. O `kmain` cria a thread `boot-splash` depois de ligar as interrupções e de executar os autotestes do scheduler. A animação corre **em paralelo** com o resto do arranque e nunca o atrasa.
 - **Em `Target`:** passar `width()`, `height()` e `pitch()` de um `FramebufferLease`, e o slice de `pixels_mut()`, que já foi validado contra o mapeamento real.
 - **Formato:** se `format()` não for `Bgra8888`, converter com `channels()` ou não animar.
 - **Regras da lease:**
@@ -606,6 +639,93 @@ Fornece: CLAUDE (implementação depois da 6c, que traz os handles). Usa: CODEX 
   - o tamanho vem do núcleo, nunca do compositor.
 - **Primeiro ensaio do Codex** (depois da 6c): desenhar dois quadros num processo com o handle e verificar no QEMU; um processo sem handle recebe `E_BADHANDLE`.
 
+### Arte e ecrã de arranque (`kitty-pantufa`) — INSTÁVEL
+
+Fornece: CLAUDE (`art/pantufa`). Usa: CODEX (ecrã de arranque, compositor).
+`no_std`, sem `unsafe`, sem alocação: todos os buffers são do chamador.
+Referência visual de todos os ecrãs: `docs/identidade/pantufa.html`.
+
+```rust
+pub struct Canvas<'a>;                       // índices de paleta, 1 byte/píxel
+impl<'a> Canvas<'a> {
+    pub fn new(width: usize, height: usize, px: &'a mut [u8]) -> Option<Self>;
+}
+pub struct BootSplash;                       // ~12 KiB: static ou heap
+impl BootSplash {
+    pub const fn new() -> Self;
+    pub fn draw(&mut self, scene: &mut Canvas<'_>, t_ms: u32,
+                stages_done: u8, ready: bool) -> BootFrame;
+}
+pub struct BootFrame { pub brightness: u8, pub finished: bool }
+pub struct Target { pub width: usize, pub height: usize, pub pitch: usize }
+pub fn present_bgra(scene: &Canvas<'_>, quarters: u8, dst: &mut [u8],
+                    target: Target) -> Result<usize, PresentError>;
+```
+
+A cena tem `SCENE_WIDTH`×`SCENE_HEIGHT` (320×180) índices da paleta de
+16 cores (`palette::PALETTE`; `palette::TRANSPARENT` = vazio).
+`present_bgra` escala pelo maior fator inteiro que cabe, centra, pinta as
+margens com a cor da noite e aplica o brilho `quarters` (0–4) dos fades.
+Preserva os bytes de padding de cada linha e recusa alvos inválidos.
+
+Contrato do arranque: `t_ms` conta desde o início do ecrã;
+`stages_done` (0–8) acende uma pegada por fase real (memória,
+interrupções, drivers, ficheiros, rede, firewall, interface, login);
+`ready` deixa o gato saltar. Até 1,95 s a cena segue o relógio. Depois,
+se `ready` ainda não chegou, o gato fica agachado em loop. O fim
+(`finished`) chega 1,35 s depois de `ready` (3,3 s no total se o sistema
+já estiver pronto). A animação nunca atrasa o arranque. Os sons, quando
+existirem, tocam aos 1,5 s (jingle) e aos 2,38 s (miau) de tempo de cena.
+
+Com a opção `pantufa`, `FrameBuffer::bgra_view` empresta em exclusivo
+as linhas validadas e devolve o pitch apenas para canais B, G e R com
+8 bits nas posições 0, 8 e 16. O consumidor usa a largura e altura do
+mesmo `FrameBuffer`. No fim, `console::attach_framebuffer` recebe a
+propriedade do framebuffer. A saída série mantém-se ativa durante
+todo o arranque.
+
+`cargo run -p kitty-pantufa --example boot_png` grava frames em
+`target/pantufa/` para rever a arte sem arrancar o sistema.
+
+Outras cenas e peças (mesma cena de 320×180, mesma paleta):
+
+```rust
+pub struct Room;          // ~64 KiB: static ou heap, nunca por valor na pilha
+impl Room {
+    pub const SOFA_SPOT: (f32, f32);
+    pub fn build(&mut self, sky: Sky, lamp_on: bool); // só redesenha se mudar
+    pub fn draw(&mut self, scene: &mut Canvas<'_>, t_ms: u32);
+    pub fn sleeping_cat(t_ms: u32) -> CatStyle;       // o gato do sofá
+}
+pub struct Shutdown;      // ~77 KiB com a sala
+impl Shutdown {
+    pub fn draw(&mut self, scene: &mut Canvas<'_>, t_ms: u32, done: bool) -> BootFrame;
+}
+pub struct PanicScene;    // ~11 KiB: static, para o panic não precisar de memória
+impl PanicScene {
+    pub fn draw(&mut self, scene: &mut Canvas<'_>, kind: PanicKind,
+                code: &str, details: &[&str], t_ms: u32);
+}
+pub fn draw_cat(scene, &mut CatSprite, x, y, &CatStyle); // Sit, Back, Curl, Stretch, Ball, Walk, Puff
+pub fn draw_head(scene, &mut HeadSprite, x, y, scale, &HeadStyle); // login, notificações, botão iniciar
+```
+
+`Room` desenha a sala uma vez e, por frame, só o tempo lá fora (chuva à
+noite, nuvens de dia, pássaros ao pôr do sol) e o vapor da caneca; o
+gato vai por cima, em `SOFA_SPOT`. `Shutdown` segue a mesma regra do
+arranque: com `done` ainda falso, o gato dorme em loop e o ecrã só fica
+negro (`finished`) 400 ms depois de `done`. `PanicScene` desenha sem
+relógio (`t_ms = u32::MAX` dá o frame final), mostra até
+`PANIC_MAX_LINES` (7) linhas de até `PANIC_MAX_CHARS` (50) carateres e
+corta o resto; quem chama decide o texto e não deve pôr endereços que o
+user space possa ler. No kernel, a `PanicScene` e o buffer de 57 600
+bytes da cena ficam em `static`s reservados no arranque (o panic pode
+correr numa pilha IST de 16 KiB) e acedem-se com `try_lock`. `Room`,
+`Shutdown` e `PanicScene` não têm `Default`: só se criam com `new()` em
+contexto `const`.
+`cargo run -p kitty-pantufa --example scenes_png` grava as poses e as
+cenas em `target/pantufa/`.
+
 ### Aleatoriedade: `rng` e `kitty-crypto` (Fase 8a) — INSTÁVEL
 Fornece: CLAUDE (`kernel/src/rng.rs`, crate `crypto/` = `kitty-crypto`, D-066). Usa: núcleo (ASLR, KASLR, chaves) e user space (`random_fill`).
 ```rust
@@ -624,6 +744,10 @@ pub fn kitty_crypto::{wipe, ct_eq};   // apagar segredos; comparar em tempo cons
 Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscalls em `userland/`, shell).
 - **Entrada:** `syscall`. O número vai em `rax`, os argumentos em `rdi, rsi, rdx, r10, r8, r9` e o resultado em `rax` (`< 0` = erro, D-049). O `rcx`/`r11` são destruídos; todos os outros registos são preservados.
 - **Números e erros:** ver a tabela em `docs/FASE6.md` §3. A ABI é estável.
+- **Rust em user space:** `kitty-syscall` fornece as chamadas 0–13,
+  handles, direitos e os registos de grant e de INPUT. As contagens
+  são verificadas antes de indexar buffers. Os códigos negativos
+  chegam ao chamador sem perder os valores desconhecidos.
 - O processo começa com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`).
 - Um handle é um `u32` (índice + geração). Depois de `handle_close`, o número **nunca mais** é válido.
 - **`console_write`:** até 4096 B. Os caracteres de controlo (exceto `\n` e `\t`) e os invisíveis aparecem como `?`; o texto de user tem `[u] ` na série. **`console_read`:** devolve no máximo 512 B por chamada.

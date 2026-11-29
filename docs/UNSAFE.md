@@ -52,9 +52,11 @@ Dependências externas com `unsafe`: crate `limine` (leitura volátil das
 respostas do bootloader). Usado só em `arch/x86_64/boot.rs`.
 
 
-### Adaptador de syscalls da primeira shell
+### Entrada de syscalls em user space
 
-- `userland/shell/src/bin/init.rs`: a instrução `syscall` usa os
-  registos e clobbers da ABI publicada em FASE6.md. As slices ficam vivas
-  durante a syscall síncrona. O símbolo de entrada chama Rust com
+- `userland/syscall/src/guest.rs`: a instrução `syscall` já usada pela
+  shell foi transferida para a biblioteca. O bloco usa os registos e
+  clobbers descritos em FASE6.md, sem prometer ausência de efeitos sobre
+  a memória. Os wrappers mantêm as slices vivas durante a chamada.
+- `userland/shell/src/bin/init.rs`: o símbolo de entrada chama Rust com
   alinhamento System V.

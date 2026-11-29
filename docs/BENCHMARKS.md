@@ -36,10 +36,6 @@ pelo menos 25% e 50 ms. O artefacto guarda amostras e logs de ambos.
 Num ensaio local com o mesmo ELF dos dois lados, as medianas foram
 357,6 ms e 353,1 ms. A variação foi de −4,5 ms e o aviso ficou inativo.
 
-Os benchmarks de ciclos por syscall e de troca de contexto dependem do
-scheduler e da entrada em user mode. A medição dos frames do compositor
-entra quando houver apresentação no framebuffer.
-
 ## `yield` cooperativo e troca de contexto no QEMU
 
 ```sh
@@ -70,3 +66,28 @@ são ciclos TSC do convidado por `yield` mais troca de contexto.
 |---|---:|---:|---:|---:|
 | BIOS/ISO | 7 | 1 196 | 1 282 | 1 668 |
 | UEFI/OVMF | 7 | 1 310 | 1 532 | 3 076 |
+
+## Ida e volta de uma syscall no QEMU
+
+```sh
+cargo xtask bench-syscall --bios --release
+cargo xtask bench-syscall --release
+```
+
+O núcleo mede um laço de mil chamadas que devolvem `E_NOSYS`, a partir
+de Ring 3. A amostra estima os ciclos TSC por chamada e inclui o custo
+do laço, da entrada, do despacho mínimo e do regresso a user space.
+O xtask exige a conclusão do arranque e uma única leitura por amostra.
+Corre sete amostras após o aquecimento e guarda a última série em
+`build/serial-bench-syscall.log`. A CI guarda o relatório BIOS/release
+e o log série como artefactos, sem impor um limiar de desempenho.
+
+Ensaio de 28 de novembro de 2026 com `273f532`, QEMU 10.0.13
+(TCG, `q35`, `-cpu max`, 1 vCPU, 256 MiB) em release. Os valores
+são ciclos TSC do convidado. Compare revisões no mesmo host e com a
+mesma versão e configuração do QEMU.
+
+| Firmware | Amostras | Mínimo | Mediana | Máximo |
+|---|---:|---:|---:|---:|
+| BIOS/ISO | 7 | 1 114 | 1 473 | 1 919 |
+| UEFI/OVMF | 7 | 1 066 | 1 247 | 1 967 |

@@ -13,6 +13,7 @@
 //!   test-keyboard [--release] [--bios] check PS/2 key events through IRQ1 in QEMU
 //!   test-mouse [--release] [--bios]    check PS/2 mouse reports through IRQ12 in QEMU
 //!   bench-scheduler [--release] [--bios]   sample cooperative yield+switch TSC cycles
+//!   bench-syscall [--release] [--bios]     sample null syscall TSC cycles
 //!   test-initrd [--release] [--bios]   check initrd mounting and rejection in QEMU
 //!
 //! Extra options:
@@ -39,12 +40,13 @@ use std::time::Duration;
 mod boot_bench;
 mod boot_trace;
 mod elf_layout;
+mod guest_bench;
 mod initrd;
 mod initrd_tests;
 mod input_tests;
 mod memory_tests;
-mod scheduler_bench;
 mod shell_tests;
+mod uart_tests;
 mod visual_test;
 
 /// Limine binary release we boot with. Pinned to an exact commit of the
@@ -74,6 +76,8 @@ struct Opts {
     expect_panic: bool,
     expect: Vec<String>,
     initrd: Option<PathBuf>,
+    splash: bool,
+    pantufa: bool,
     cpus: Option<NonZeroU16>,
 }
 
@@ -92,6 +96,8 @@ fn main() -> ExitCode {
         match a.as_str() {
             "--release" => opts.release = true,
             "--bios" => opts.bios = true,
+            "--splash" => opts.splash = true,
+            "--pantufa" => opts.pantufa = true,
             "--expect-pie" if cmd == "test-kernel-elf" => expect_pie = true,
             "--expect-panic" => opts.expect_panic = true,
             "--cpus" => match args.next().and_then(|value| value.parse().ok()) {
@@ -140,6 +146,14 @@ fn main() -> ExitCode {
         eprintln!("xtask: use --initrd with a command that prepares boot media");
         return ExitCode::FAILURE;
     }
+    if opts.splash && opts.pantufa {
+        eprintln!("xtask: choose one of --splash and --pantufa");
+        return ExitCode::FAILURE;
+    }
+    if (opts.splash || opts.pantufa) && !matches!(cmd.as_str(), "esp" | "iso" | "run") {
+        eprintln!("xtask: use --splash or --pantufa with esp, iso or run");
+        return ExitCode::FAILURE;
+    }
     let result = match cmd.as_str() {
         "build" => build_kernel(&opts, false).map(|p| println!("kernel: {}", p.display())),
         "esp" => build_kernel(&opts, false)
@@ -156,15 +170,17 @@ fn main() -> ExitCode {
         "bench-boot" => boot_bench::run(&opts),
         "test-keyboard" => input_tests::run(&opts, input_tests::KEYBOARD),
         "test-mouse" => input_tests::run(&opts, input_tests::MOUSE),
-        "bench-scheduler" => scheduler_bench::run(&opts),
+        "bench-scheduler" => guest_bench::run(&opts, guest_bench::Measurement::Scheduler),
+        "bench-syscall" => guest_bench::run(&opts, guest_bench::Measurement::Syscall),
         "test-initrd" => initrd_tests::run(&opts),
         "test-shell" => shell_tests::run(&opts),
+        "test-uart" => uart_tests::run(&opts),
         "shell-initrd" => shell_tests::package(&build_dir().join("shell"))
             .map(|path| println!("shell initrd: {}", path.display())),
 
         _ => {
             eprintln!(
-                "usage: cargo xtask <build|esp|iso|run|test> [--release] [--bios] [--features a,b] [--initrd path] [--expect-panic] [--expect text]"
+                "usage: cargo xtask <build|esp|iso|run|test> [--release] [--bios] [--features a,b] [--initrd path] [--expect-panic] [--expect text] [--splash|--pantufa]"
             );
             eprintln!("       cargo xtask test-kernel-elf [--release] [--expect-pie]");
             eprintln!("       cargo xtask test-memory [--release] [--bios]");
@@ -173,9 +189,14 @@ fn main() -> ExitCode {
             eprintln!(
                 "       cargo xtask <test-keyboard|test-mouse> [--release] [--bios] [--features a,b] [--expect text]"
             );
-            eprintln!("       cargo xtask bench-scheduler [--release] [--bios]");
+            eprintln!(
+                "       cargo xtask <bench-scheduler|bench-syscall> [--release] [--bios] [--cpus N]"
+            );
             eprintln!("       cargo xtask test-initrd [--release] [--bios]");
             eprintln!("       cargo xtask test-shell [--release] [--bios]");
+            eprintln!(
+                "       cargo xtask test-uart [--release] [--bios] [--features a,b] [--expect text]"
+            );
             eprintln!("       cargo xtask shell-initrd");
             eprintln!("       add --cpus <n> to specify the CPU count for QEMU commands");
             return ExitCode::FAILURE;
@@ -234,6 +255,12 @@ fn build_kernel(opts: &Opts, qemu_exit: bool) -> Result<PathBuf> {
     let mut features = opts.features.clone();
     if qemu_exit {
         features.push("qemu-exit".into());
+    }
+    if opts.splash {
+        features.push("boot-splash".into());
+    }
+    if opts.pantufa {
+        features.push("pantufa".into());
     }
     if !features.is_empty() {
         cmd.arg("--features").arg(features.join(","));
