@@ -212,7 +212,8 @@ jobs:
             --expect '[sched] cooperative self-test passed'
           run_case sched-priority --features selftest-sched-priority \
             --expect '[sched] priority quantum self-test passed'
-          run_case smp-four --cpus 4 --features selftest-preempt \
+          run_case smp-four --cpus 4 --features selftest-preempt,smp-discovery \
+            --expect '[smp] MADT reports 4 enabled xAPIC processor(s)' \
             --expect '[smp] 4 of 4 CPUs online (0 refused, 0 skipped, 0 silent)' \
             --expect '[sched] preemption self-test passed'
           run_case smp-scheduler --cpus 4 --features selftest-sched-priority \
@@ -224,7 +225,8 @@ jobs:
             --expect 'controller: I/O APIC + xAPIC' \
             --expect '[sched] SMP self-test passed: 4 CPUs schedule' \
             --expect ', 0 busy threads preempted, 2000 cross-CPU hand-offs, 8 user processes'
-          run_case smp-refused --cpus 4 --features selftest-smp-refuse \
+          run_case smp-refused --cpus 4 --features selftest-smp-refuse,smp-discovery \
+            --expect '[smp] MADT reports 4 enabled xAPIC processor(s)' \
             --expect '[smp] 3 of 4 CPUs online (1 refused, 0 skipped, 0 silent)' \
             --expect '[sched] SMP self-test passed: 3 CPUs schedule'
 
@@ -303,7 +305,8 @@ jobs:
           EOF
           chmod +x "$no_acpi_qemu"
           KITTY_QEMU="$no_acpi_qemu" KITTY_NO_ACPI_MACHINE="$no_acpi_machine" \
-            run_case xapic-firmware-no-madt --features selftest-xapic \
+            run_case xapic-firmware-no-madt --features selftest-xapic,smp-discovery \
+              --expect '[smp] xAPIC processor topology unavailable' \
               --expect 'controller: 8259 PIC' \
               --expect 'hardware IRQ0 (PIT) delivered twice'
           grep -E -- "\\[acpi\\] no usable MADT \\(($missing_table)\\)" \

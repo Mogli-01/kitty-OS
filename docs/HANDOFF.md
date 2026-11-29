@@ -1563,6 +1563,21 @@ Formato:
 - **Avisos** — o autoteste usa arquivos e meios de arranque próprios
   em `build/initrd-tests/`.
 
+### [2026-11-28] — CODEX (topologia xAPIC)
+
+- **Feito** — o parser MADT expõe os processadores xAPIC ativos.
+  A opção `smp-discovery` reporta a contagem anunciada pelo firmware.
+- **PRs abertos** — ramo `codex/fase9-topologia-xapic` sobre main.
+- **Testes/fuzzing** — 12 testes no host e em Miri. Sete arranques
+  QEMU. BIOS e UEFI confirmaram 1 e 4 processadores, e 2 ativos
+  com 4 lugares. BIOS sem ACPI continuou a arrancar. CI verifica
+  o caso de quatro CPUs nos dois firmwares. Fmt, Clippy e actionlint.
+  O alvo MADT completou 4096 iterações com AddressSanitizer.
+- **Proteções de segurança alteradas** — descoberta em Rust seguro,
+  sobre a cópia validada. Sem unsafe novo.
+- **Próximo passo** — arrancar processadores secundários, definir
+  estruturas por CPU e alargar a descoberta a x2APIC.
+
 ### [2026-11-28] — CLAUDE (ecrã de arranque e DISPLAY)
 - **Feito:**
   - `console::lend_framebuffer` (lease exclusiva, `&mut [u8]` validado, mensagens repostas);
@@ -2467,6 +2482,32 @@ Formato:
 - **Proteções** — a enumeração mantém-se só de leitura.
 - **Pendente** — validação em hardware físico. A utilização de BARs
   e DMA continua a depender dos contratos da issue #70.
+
+### [2026-11-29] — CODEX (verificação da topologia xAPIC)
+
+- **Feito** — o #111 foi atualizado sobre o `main`. O diagnóstico
+  `smp-discovery` usa a MADT entregue a `devices::init`. Os cenários
+  de SMP da CI verificam a contagem que o firmware anuncia e a
+  quantidade de CPUs que o núcleo conseguiu pôr online.
+- **Testes** — em BIOS e UEFI, debug e release, a MADT anunciou
+  quatro CPUs quando todos arrancaram e quando o núcleo recusou um.
+  O arranque sem MADT manteve o PIC. Passaram 15 arranques em QEMU
+  10.0.13, incluindo um CPU em ambos os firmwares release e a shell
+  em UEFI release com quatro CPUs. Passaram 12 testes de ACPI no
+  host e em Miri, 4096 iterações de fuzzing MADT com ASan, fmt,
+  Clippy e actionlint.
+- **Pendente** — suporte de topologia x2APIC e validação em
+  hardware físico.
+
+### [2026-11-29] — CODEX (#111, topologia xAPIC)
+
+- **Feito** — atualizado o ramo sobre `3fccef7` e preservados os
+  registos de passagem de trabalho e o estado das tarefas.
+- **Testes** — Passaram 12 testes de ACPI no host. QEMU confirmou
+  4 CPUs em BIOS, 3 de 4 em UEFI com um AP recusado, e fallback
+  para PIC num arranque BIOS com ACPI desativado.
+  Passaram fmt, Clippy do workspace e actionlint.
+- **Pendente** — CI e aprovação do #111. Validação em hardware físico.
 
 ### [2026-11-28] — CODEX (integração dos PRs verificados)
 
