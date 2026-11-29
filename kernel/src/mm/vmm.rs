@@ -278,6 +278,34 @@ pub fn is_mapped(virt: VirtAddr) -> bool {
     with_kernel_space(|s| s.translate(virt).is_some()).unwrap_or(false)
 }
 
+/// Checks the live HHDM pages covered by the leased framebuffer.
+#[cfg(feature = "selftest-fb-lease")]
+pub(crate) fn framebuffer_mapping_selftest(pixels: &[u8]) -> bool {
+    let Some(last_offset) = pixels.len().checked_sub(1) else {
+        return false;
+    };
+    let start = pixels.as_ptr().addr() as u64;
+    let Some(last) = start.checked_add(last_offset as u64) else {
+        return false;
+    };
+    let Some(root) = paging::active_root() else {
+        return false;
+    };
+    // Architectural PAT memory type 1 is write-combining. Check the
+    // actual register, independently of the value supplied at boot.
+    if (cpu::read_pat() >> 8) & 0xff != 0x01 {
+        return false;
+    }
+    let hhdm = super::hhdm::offset();
+    (page_down(start)..=page_down(last))
+        .step_by(PAGE_SIZE as usize)
+        .all(|page| {
+            VirtAddr::new(page)
+                .zip(page.checked_sub(hhdm))
+                .is_some_and(|(virt, phys)| paging::framebuffer_page_matches(root, virt, phys))
+        })
+}
+
 // ------------------------------------------------------------------ MMIO ---
 
 impl kitty_hal::RegisterBlock for MmioRegion {

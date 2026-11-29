@@ -2484,3 +2484,21 @@ Formato:
   as entradas de cada PR.
 - **Pendente** — validação PCI em hardware, controlador de blocos
   e integração das cenas de Pantufa fora do arranque.
+
+### [2026-11-29] — CODEX (Fase 10, framebuffer do núcleo)
+
+- **Feito** — o autoteste da lease percorre as páginas ativas que
+  cobrem o framebuffer. Confirma a tradução HHDM, escrita, NX,
+  acesso de supervisor e seleção do índice WC do PAT. Lê também o
+  PAT do CPU. A CI exige o marcador da série em BIOS e UEFI, em
+  debug e release.
+- **Testes** — passaram os quatro casos em QEMU 10.0.13, o banner em
+  BIOS e UEFI release e o arranque BIOS sem VGA. Passou BIOS debug
+  com QEMU 8.2.2. Uma compilação temporária com o valor PAT esperado
+  errado confirmou que o autoteste deteta a divergência. Passaram
+  38 testes de `kitty-gfx`, 17 do xtask, fmt, Clippy e actionlint.
+- **Proteções** — a verificação só lê tabelas e registos. O
+  arranque normal conserva a política de mapeamento existente.
+- **Pendente** — revisão e CI do PR. O mapeamento em Ring 3 aguarda
+  o objeto `DISPLAY` (#74). O ensaio não mede o tipo efetivo em
+  hardware físico nem a largura de banda do dispositivo.

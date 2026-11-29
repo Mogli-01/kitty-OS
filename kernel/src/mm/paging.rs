@@ -563,6 +563,11 @@ fn audit(table: PhysAddr, level: u32, r: &mut AuditReport) {
 /// bootloader's) and returns the physical address and whether it is
 /// writable.
 pub fn translate_in(root: PhysAddr, virt: VirtAddr) -> Option<(PhysAddr, bool)> {
+    leaf_mapping(root, virt).map(|(phys, entry, _)| (phys, entry & WRITABLE != 0))
+}
+
+/// Resolves an address and returns the leaf's entry and page size.
+fn leaf_mapping(root: PhysAddr, virt: VirtAddr) -> Option<(PhysAddr, u64, u64)> {
     let mut table = root;
     for level in (1..=4).rev() {
         let entry = read_entry(table, index(virt, level));
@@ -574,11 +579,28 @@ pub fn translate_in(root: PhysAddr, virt: VirtAddr) -> Option<(PhysAddr, bool)> 
             // Large pages: the frame address is aligned to the page size.
             let base = entry & ADDR_MASK & !(page_size - 1);
             let phys = base + (virt.as_u64() & (page_size - 1));
-            return PhysAddr::new(phys).map(|p| (p, entry & WRITABLE != 0));
+            return PhysAddr::new(phys).map(|p| (p, entry, page_size));
         }
         table = entry_addr(entry)?;
     }
     None
+}
+
+/// Checks the supervisor framebuffer mapping and D-020's PAT index 1.
+#[cfg(feature = "selftest-fb-lease")]
+pub(super) fn framebuffer_page_matches(root: PhysAddr, virt: VirtAddr, expected: u64) -> bool {
+    let Some((phys, entry, page_size)) = leaf_mapping(root, virt) else {
+        return false;
+    };
+    // PAT is bit 7 on 4 KiB leaves (the same bit as HUGE on a parent),
+    // and bit 12 on large-page leaves.
+    let pat_bit = if page_size == PAGE_SIZE {
+        1 << 7
+    } else {
+        1 << 12
+    };
+    let checked_flags = pat_bit | PCD | PWT | OWNED | USER | WRITABLE | NO_EXECUTE;
+    phys.as_u64() == expected && entry & checked_flags == PWT | WRITABLE | NO_EXECUTE
 }
 
 /// Physical address of the page table currently in CR3.
