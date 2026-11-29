@@ -367,6 +367,32 @@ pub fn is_mapped(virt: VirtAddr) -> bool {
     with_kernel_space(|s| s.translate(virt).is_some()).unwrap_or(false)
 }
 
+/// Checks the live HHDM pages covered by a framebuffer interval.
+pub(crate) fn framebuffer_mapping_matches(start: u64, len: u64) -> bool {
+    let Some(last_offset) = len.checked_sub(1) else {
+        return false;
+    };
+    let Some(last) = start.checked_add(last_offset) else {
+        return false;
+    };
+    let Some(root) = paging::active_root() else {
+        return false;
+    };
+    // Architectural PAT memory type 1 is write-combining. Check the
+    // actual register, independently of the value supplied at boot.
+    if (cpu::read_pat() >> 8) & 0xff != 0x01 {
+        return false;
+    }
+    let hhdm = super::hhdm::offset();
+    (page_down(start)..=page_down(last))
+        .step_by(PAGE_SIZE as usize)
+        .all(|page| {
+            VirtAddr::new(page)
+                .zip(page.checked_sub(hhdm))
+                .is_some_and(|(virt, phys)| paging::framebuffer_page_matches(root, virt, phys))
+        })
+}
+
 // ------------------------------------------------------------------ MMIO ---
 
 impl kitty_hal::RegisterBlock for MmioRegion {
@@ -484,6 +510,17 @@ pub unsafe fn map_mmio(phys: PhysAddr, len: u64, cache: CacheType) -> Result<Mmi
     Ok(MmioRegion {
         base: virt_start + (phys.as_u64() - start),
         len,
+    })
+}
+
+/// Whether physical `[start, end)` touches **any** entry of the bootloader
+/// memory map, of any kind (RAM, firmware, reserved). Device BARs live in
+/// the holes; one inside a reserved range (where the PCIe ECAM usually
+/// is) is refused (D-072).
+pub fn in_memory_map(start: u64, end: u64) -> bool {
+    MEMORY_MAP.lock().is_none_or(|map| {
+        map.iter()
+            .any(|r| r.base < end && r.base.saturating_add(r.len) > start)
     })
 }
 

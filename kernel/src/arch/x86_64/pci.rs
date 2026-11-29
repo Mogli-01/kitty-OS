@@ -1,14 +1,16 @@
-//! PCI configuration space, **read-only**, for enumeration (issue #70,
-//! D-061).
+//! PCI configuration space: read-only access for enumeration (issue #70,
+//! D-061), and exclusive claims of one function with validated BARs
+//! (Phase 9d, D-072, [`claim`]).
 //!
 //! The kernel owns the legacy configuration mechanism (ports 0xCF8
 //! `CONFIG_ADDRESS` and 0xCFC `CONFIG_DATA`). A transaction is two steps —
 //! select an address, then read the data port — so two users interleaving
 //! would read the wrong register; one lock makes each read atomic. Drivers
 //! never get these ports:
-//! - **no writes**: writing configuration space can move a device's BARs
-//!   over RAM or enable bus mastering (DMA into kernel memory). Resource
-//!   assignment comes in a later contract, with its own checks;
+//! - **no writes for drivers**: writing configuration space can move a
+//!   device's BARs over RAM or enable bus mastering (DMA into kernel
+//!   memory). Only [`claim`] writes, and only the command register and the
+//!   BAR sizing sequence, with its own checks;
 //! - reads have no side effects on conventional configuration registers.
 //!
 //! Scope: segment 0, buses 0-255, the first 256 bytes of each function
@@ -16,6 +18,8 @@
 
 use super::port::Port;
 use crate::sync::IrqSpinLock;
+
+pub mod claim;
 
 /// Address of one PCI function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +92,33 @@ struct Mechanism {
 
 static MECHANISM: IrqSpinLock<Option<Option<Mechanism>>> = IrqSpinLock::new(None);
 
+impl Mechanism {
+    /// One configuration dword (`offset` is rounded down to 4).
+    fn read32(&self, addr: PciAddress, offset: u8) -> u32 {
+        self.address.write(addr.config_address(offset));
+        self.data.read()
+    }
+
+    /// Writes one configuration dword. Private to this module and
+    /// [`claim`]: every caller must justify the register it writes.
+    fn write32(&self, addr: PciAddress, offset: u8, value: u32) {
+        self.address.write(addr.config_address(offset));
+        self.data.write(value);
+    }
+}
+
+/// Runs `f` with the configuration mechanism, under its lock (interrupts
+/// off): a sequence of accesses inside `f` is never interleaved with
+/// another user's.
+fn with_mechanism<R>(f: impl FnOnce(&Mechanism) -> R) -> Result<R, ConfigError> {
+    let mut guard = MECHANISM.lock();
+    let mechanism = guard
+        .get_or_insert_with(probe)
+        .as_ref()
+        .ok_or(ConfigError::Unavailable)?;
+    Ok(f(mechanism))
+}
+
 fn probe() -> Option<Mechanism> {
     // SAFETY: 0xCF8 is CONFIG_ADDRESS of the PCI host bridge on every PC
     // with PCI. It is only ever accessed as a dword; chipsets with this
@@ -95,8 +126,10 @@ fn probe() -> Option<Mechanism> {
     // byte accesses, so a dword write here only selects which configuration
     // register 0xCFC exposes. It cannot start DMA or change the memory map.
     let address = unsafe { Port::<u32>::new(0xCF8) };
-    // SAFETY: 0xCFC is CONFIG_DATA. This module only ever *reads* it, and
-    // reading conventional configuration registers has no side effects.
+    // SAFETY: 0xCFC is CONFIG_DATA. Reading conventional configuration
+    // registers has no side effects. Writes go only through
+    // `Mechanism::write32`, which `claim` uses for the command register and
+    // BAR sizing alone (each call site justifies its write).
     let data = unsafe { Port::<u32>::new(0xCFC) };
     // The usual probe: the enable bit reads back on a machine with
     // mechanism #1; port 0xCF8 floats (all ones) or differs otherwise.
@@ -176,7 +209,7 @@ pub fn validation_selftest() -> Result<(), &'static str> {
     if read_config(any, &mut [0u8; 16]) != Err(ConfigError::OutOfRange) {
         return Err("a length other than 64/256 was accepted");
     }
-    Ok(())
+    claim::validation_selftest()
 }
 
 /// Topology self-test for the QEMU test matrix only (feature
