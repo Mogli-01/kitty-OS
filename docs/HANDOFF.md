@@ -2603,6 +2603,54 @@ Formato:
   - medir a contenção do lock do scheduler antes de pensar em filas por CPU;
   - ronda de red team da Fase 9 na área do Codex.
 
+### [2026-11-29] — CODEX (CI do scheduler SMP)
+
+- **Feito** — a matriz exige os marcadores da Fase 9c com quatro CPUs.
+  Verifica preempção, passagens pelas filas de espera e execução em
+  Ring 3 nos CPUs secundários. Cobre também o arranque sem timer
+  periódico, a recusa de um AP e o limite de 16 CPUs.
+- **Corrigido** — o autoteste de prioridades falhou em BIOS release.
+  A série confirmou que o primeiro tick manteve a thread e o segundo
+  trocou de contexto. A thread normal só registou progresso mais tarde.
+  O autoteste agora verifica esse progresso depois de ambas terminarem.
+- **BIOS debug** — a CI original e a repetição do job devolveram
+  `busy threads did not all exit` com um AP recusado. A falha também
+  ocorreu localmente em QEMU 8.2.2. Antecipar o EOI do LAPIC e
+  reenviar o IPI de TLB passaram localmente mas a CI falhou com
+  ambas as propostas, primeiro com um AP recusado e depois com
+  quatro CPUs ativos. O protocolo de TLB volta ao do #132.
+  A expiração do autoteste passa a registar a contagem das threads,
+  o estado do scheduler por CPU e as confirmações pendentes do TLB.
+  O #134 acompanha o resultado da CI e o diagnóstico da falha.
+  No QEMU 8.2.2 passaram os arranques BIOS debug com quatro CPUs,
+  um AP recusado e sem timer. Um prazo curto numa compilação
+  temporária confirmou o relatório na série. O commit conserva
+  o prazo do autoteste.
+- **Testes** — passaram 13 casos da matriz em QEMU 10.0.13, 24 repetições
+  do autoteste de prioridades com um e quatro CPUs e a shell em Ring 3
+  com quatro CPUs em BIOS e UEFI release. Passaram fmt, Clippy e actionlint.
+- **Shell** — o xtask aguarda pelo fim do arranque antes de enviar
+  comandos. A CI verifica quatro CPUs em release e um em debug.
+  Passaram oito ensaios locais da shell nos dois firmwares, nos dois
+  perfis e com um e quatro CPUs. Passaram 17 testes do xtask no host.
+- **Pendente** — rever a cobertura sobre o #132 e integrar a cadeia
+  da Fase 9b e 9c em `main` depois da CI e da aprovação humana.
+
+### [2026-11-29] — CODEX (revalidação do #134)
+
+- **Feito** — incorporado `main` com a correção do #132 para o QEMU
+  8.2.2 e o shootdown em intervalo. A CI e o diagnóstico de expiração
+  continuam no #134.
+- **Testes** — passaram cinco arranques BIOS debug em QEMU 8.2.2
+  com quatro vCPUs, incluindo duas repetições com um AP recusado e
+  o ensaio sem timer. A shell com quatro vCPUs passou em BIOS e
+  UEFI release. Passaram fmt, Clippy e actionlint.
+- **Repetição sobre `3fccef7`** — BIOS debug em QEMU 8.2.2 voltou a
+  passar o teste de prioridades com quatro vCPUs. Passaram a shell
+  BIOS e UEFI release com quatro vCPUs, fmt, actionlint e Clippy
+  do workspace e do kernel com todas as features.
+- **Pendente** — CI e aprovação do #134 sobre `main`.
+
 ### [2026-11-29] — CLAUDE (Fase 9c: a falha em BIOS debug)
 - **Feito:**
   - causa da falha intermitente `busy threads did not all exit` em BIOS debug (#134). Com os diagnósticos do Codex, a falha mostrou `exited=8` e `ticks=39`: nenhuma thread se perdeu, o sistema esteve parado uns 8 s. A medição nova mostrou que **um único** TLB shootdown esperou 14,47·10⁹ ciclos;

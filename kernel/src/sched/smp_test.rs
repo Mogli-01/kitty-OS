@@ -11,8 +11,8 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use super::{WaitQueue, spawn, yield_now};
-use crate::arch::x86_64::{cpu, smp, tlb};
+use super::{IDLE, SCHED, WaitQueue, spawn, switches, ticks, yield_now};
+use crate::arch::x86_64::{cpu, gdt::MAX_CPUS, smp, tlb};
 use crate::console::debug_print;
 
 /// What [`run`] measured.
@@ -96,6 +96,53 @@ fn wait_for(mut done: impl FnMut() -> bool) -> bool {
     true
 }
 
+/// Captures the scheduler without waiting for its lock. Print after dropping
+/// the guard so a slow serial port cannot hold up the other CPUs.
+fn timeout(cause: &'static str, expected_workers: u32) -> &'static str {
+    let pending = tlb::pending_request();
+    let mut running = [None; MAX_CPUS];
+    let queues = SCHED.try_lock().and_then(|guard| {
+        let scheduler = guard.as_ref()?;
+        for (cpu, slot) in running.iter_mut().enumerate() {
+            if let Some(id) = scheduler.current[cpu]
+                && let Some(thread) = scheduler.threads.get(&id)
+            {
+                *slot = Some((thread.name, thread.state, scheduler.prev[cpu].is_some()));
+            }
+        }
+        Some((scheduler.ready.len(), scheduler.threads.len()))
+    });
+    debug_print(format_args!(
+        "[sched] SMP timeout: started={}/{} exited={} turn={} players_done={} ticks={} switches={} idle={:#x} pending_tlb={:?}\n",
+        STARTED.load(Ordering::Acquire),
+        expected_workers,
+        EXITED.load(Ordering::Acquire),
+        TURN.load(Ordering::Acquire),
+        PLAYERS_DONE.load(Ordering::Acquire),
+        ticks(),
+        switches(),
+        IDLE.load(Ordering::Acquire),
+        pending,
+    ));
+    if let Some((ready, threads)) = queues {
+        debug_print(format_args!(
+            "[sched] SMP timeout: {ready} ready, {threads} threads\n"
+        ));
+        for (cpu, thread) in running.into_iter().enumerate() {
+            if let Some((name, state, switching)) = thread {
+                debug_print(format_args!(
+                    "[sched] SMP timeout: CPU {cpu} {name} {state:?} previous_switch_pending={switching}\n"
+                ));
+            }
+        }
+    } else {
+        debug_print(format_args!(
+            "[sched] SMP timeout: scheduler state unavailable\n"
+        ));
+    }
+    cause
+}
+
 /// Runs both tests with `cpus` CPUs scheduling (the preemption test only
 /// if `timer`). Thread context, interrupts on, from the boot thread.
 pub fn run(cpus: u32, timer: bool) -> Result<SmpSchedReport, &'static str> {
@@ -120,16 +167,22 @@ pub fn run(cpus: u32, timer: bool) -> Result<SmpSchedReport, &'static str> {
         longest
     ));
     if !all_started {
-        return Err("busy threads did not all start (a CPU was not preempted)");
+        return Err(timeout(
+            "busy threads did not all start (a CPU was not preempted)",
+            busy_threads,
+        ));
     }
     if !all_exited {
-        return Err("busy threads did not all exit");
+        return Err(timeout("busy threads did not all exit", busy_threads));
     }
 
     spawn("smp-even", even).map_err(|_| "could not spawn a player")?;
     spawn("smp-odd", odd).map_err(|_| "could not spawn a player")?;
     if !wait_for(|| PLAYERS_DONE.load(Ordering::Acquire) >= 2) {
-        return Err("the cross-CPU hand-off stopped (lost wake-up)");
+        return Err(timeout(
+            "the cross-CPU hand-off stopped (lost wake-up)",
+            busy_threads,
+        ));
     }
     let handoffs = TURN.load(Ordering::Acquire);
     if handoffs != HANDOFFS {
