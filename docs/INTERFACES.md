@@ -705,7 +705,8 @@ Fornece: CLAUDE (`kernel/src/arch/x86_64/smp.rs`). Usa: a CI.
 - **Para a CI (Codex):** com um CPU, o autoteste regista a ausência de
   APs que atendam IPIs. Com quatro CPUs, confirma três respostas e a
   visibilidade do remapeamento. Com `selftest-smp-refuse`, confirma
-  duas respostas depois de um AP ser recusado.
+  duas respostas depois de um AP ser recusado. O ensaio de pânico confirma
+  os quatro CPUs online, o motivo na série e o código de saída de pânico.
 
 ### KASLR (Fase 8c, D-068)
 Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine) e a CI.

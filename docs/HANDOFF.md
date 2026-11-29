@@ -2240,10 +2240,11 @@ Formato:
 - **Feito** — os resultados do autoteste SMP passam para a série.
   A CI verifica a ausência de APs com um CPU e as respostas dos APs
   e a visibilidade do remapeamento com quatro CPUs. Verifica ainda
-  as duas respostas quando um AP é recusado.
-- **Testes** — 16 arranques QEMU 10.0.13 em BIOS e UEFI, debug e
-  release. Em cada configuração passaram os três cenários SMP e
-  a comparação visual com o banner de referência. Passaram também
-  16 testes do xtask no host, fmt, Clippy e actionlint.
+  as duas respostas quando um AP é recusado e o relatório de pânico
+  do AP 1.
+- **Testes** — 20 arranques locais em QEMU 10.0.13. Os quatro cenários
+  SMP e a comparação visual com o banner passaram em BIOS e UEFI,
+  debug e release. Passaram também 16 testes do xtask no host, fmt,
+  Clippy e actionlint. O #131 regista o resultado da CI.
 - **Pendente** — revisão da correção no ramo da Fase 9b antes de
   atualizar o #120 para `main`.

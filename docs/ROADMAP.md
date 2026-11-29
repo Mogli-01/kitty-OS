@@ -133,7 +133,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Descoberta de dispositivos PCI | CODEX | Descodificação de cabeçalhos e capacidades (#61) e interpretação de BARs em revisão. Enumeração no hardware pendente |
 | Sistema de ficheiros em disco | CODEX | Leitor FAT32 só de leitura no #84. Partições GPT com validação e vistas limitadas em revisão. Leitura GPT → FAT32 verificada no host. Ligação ao VFS e ao driver de blocos pendente |
 | Mais drivers (AHCI/NVMe, rede) | CODEX | TODO |
-| Cobertura de IPIs e invalidação do TLB em QEMU | CODEX | Em revisão no ramo da Fase 9b. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP. |
+| Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | Em revisão no #131, sobre o #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |
 
 ## Fase 10 — Gráficos base
 | Tarefa | Dono | Estado |
