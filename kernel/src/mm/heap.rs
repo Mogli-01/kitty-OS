@@ -37,8 +37,10 @@ use crate::sync::IrqSpinLock;
 const HEAP_BASE: u64 = 0xFFFF_C000_0000_0000;
 const HEAP_END: u64 = HEAP_BASE + (1 << 40);
 
-const CLASSES: [usize; 8] = [16, 32, 64, 128, 256, 512, 1024, 2048];
-const MAX_SMALL: usize = 2048;
+#[path = "heap_layout.rs"]
+mod layout;
+
+use layout::{Allocation, CLASSES, classify};
 
 struct Heap {
     /// Encoded heads of the per-class free lists (0 = empty).
@@ -90,14 +92,6 @@ pub fn stats() -> HeapStats {
     HeapStats {
         pages: HEAP.inner.lock().pages,
     }
-}
-
-fn class_index(layout: Layout) -> Option<usize> {
-    let size = layout.size().max(layout.align()).max(1);
-    if size > MAX_SMALL {
-        return None;
-    }
-    CLASSES.iter().position(|&c| c >= size)
 }
 
 impl Heap {
@@ -210,26 +204,22 @@ unsafe impl GlobalAlloc for KernelHeap {
         if !heap.ready {
             return null_mut();
         }
-        match class_index(layout) {
-            Some(class) => heap
+        match classify(layout, PAGE_SIZE as usize) {
+            Some(Allocation::Small(class)) => heap
                 .pop(class)
                 .map_or(null_mut(), |a| ptr::with_exposed_provenance_mut(a as usize)),
-            None => {
-                if layout.align() > PAGE_SIZE as usize {
-                    return null_mut();
-                }
-                let pages = (layout.size() as u64).div_ceil(PAGE_SIZE).max(1);
-                heap.map_pages(pages, 1)
-                    .map_or(null_mut(), |a| ptr::with_exposed_provenance_mut(a as usize))
-            }
+            Some(Allocation::Pages(pages)) => heap
+                .map_pages(pages, 1)
+                .map_or(null_mut(), |a| ptr::with_exposed_provenance_mut(a as usize)),
+            None => null_mut(),
         }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         let mut heap = self.inner.lock();
         let addr = ptr.addr() as u64;
-        match class_index(layout) {
-            Some(class) => {
+        match classify(layout, PAGE_SIZE as usize) {
+            Some(Allocation::Small(class)) => {
                 let size = CLASSES[class];
                 assert!(
                     heap.free[class] ^ heap.secret != addr,
@@ -241,10 +231,8 @@ unsafe impl GlobalAlloc for KernelHeap {
                 unsafe { ptr::write_bytes(ptr, 0, size) };
                 heap.push(class, addr);
             }
-            None => {
-                let pages = (layout.size() as u64).div_ceil(PAGE_SIZE).max(1);
-                heap.unmap_pages(addr, pages);
-            }
+            Some(Allocation::Pages(pages)) => heap.unmap_pages(addr, pages),
+            None => unreachable!("dealloc was given an unsupported layout"),
         }
     }
 }

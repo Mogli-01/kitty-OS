@@ -27,6 +27,7 @@ mod splash;
     any(feature = "selftest-pit-driver", feature = "selftest-lapic-scheduler")
 ))]
 mod timer_probe;
+pub mod uart;
 
 /// Platform description handed to the drivers.
 pub struct Platform<'a> {
@@ -70,6 +71,7 @@ pub fn init(_platform: &Platform<'_>) {
     }
     init_scheduler_timer();
     ps2::init();
+    uart::init();
 }
 
 fn init_scheduler_timer() {
@@ -85,3 +87,5 @@ fn init_scheduler_timer() {
         pit::init();
     }
 }
+
+pub mod pci;

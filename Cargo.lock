@@ -52,8 +52,10 @@ dependencies = [
  "kitty-crypto",
  "kitty-hal",
  "kitty-pantufa",
+ "kitty-pci",
  "kitty-pit",
  "kitty-ps2",
+ "kitty-uart",
  "kitty-vfs",
  "limine",
 ]
@@ -84,9 +86,16 @@ dependencies = [
 [[package]]
 name = "kitty-shell"
 version = "0.1.0"
+dependencies = [
+ "kitty-syscall",
+]
 
 [[package]]
 name = "kitty-storage"
+version = "0.1.0"
+
+[[package]]
+name = "kitty-syscall"
 version = "0.1.0"
 
 [[package]]

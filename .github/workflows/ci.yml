@@ -45,6 +45,7 @@ jobs:
       - run: cargo test --locked -p kitty-pantufa
       - run: cargo clippy --workspace --locked -- -D warnings
       - run: cargo clippy -p kitty-kernel --locked --all-features -- -D warnings
+      - run: cargo clippy -p kitty-syscall -p kitty-shell --features kitty-shell/init-image --target x86_64-unknown-none --locked -- -D warnings
       - run: cargo clippy --workspace --locked --release -- -D warnings
       - name: Build release without test features
         run: cargo build --workspace --locked --release
@@ -201,6 +202,7 @@ jobs:
           run_case boot \
             --expect '[sched] cooperative self-test passed' \
             --expect '[sched] wait queue self-test passed' \
+            --expect '[pci] enumerated ' \
             --expect '[smp] 1 of 1 CPUs online (0 refused, 0 skipped, 0 silent)'
           grep -F -- '[cpu] breakpoint at rip=' build/serial-logs/boot.log
           grep -F -- '[cpu] breakpoint exception handled, execution resumed' build/serial-logs/boot.log
@@ -208,6 +210,8 @@ jobs:
           run_case animated-splash --features boot-splash \
             --expect '[splash] animation complete' \
             --expect '[sched] cooperative self-test passed'
+          run_case sched-priority --features selftest-sched-priority \
+            --expect '[sched] priority quantum self-test passed'
           run_case smp-four --cpus 4 --features selftest-preempt \
             --expect '[smp] 4 of 4 CPUs online (0 refused, 0 skipped, 0 silent)' \
             --expect '[sched] preemption self-test passed'
@@ -217,6 +221,18 @@ jobs:
           if [[ "$FIRMWARE" == uefi && "$PROFILE" == release ]]; then
             run_case smp-limit --cpus 20 \
               --expect '[smp] 16 of 20 CPUs online (0 refused, 4 skipped, 0 silent)'
+          fi
+
+          if [[ "$PROFILE" == release ]]; then
+            bridge_qemu="$RUNNER_TEMP/kitty-qemu-pci-bridge"
+            cat > "$bridge_qemu" <<'EOF'
+          #!/usr/bin/env bash
+          exec qemu-system-x86_64 "$@" -nic none -device pcie-root-port,id=rp1,chassis=1,slot=1 -device e1000e,bus=rp1,addr=0
+          EOF
+            chmod +x "$bridge_qemu"
+            KITTY_QEMU="$bridge_qemu" run_case pci-bridge --features selftest-pci-enumeration \
+              --expect '[pci] 00:00.0 class 06:00' \
+              --expect '[pci] 01:00.0 class 02:00'
           fi
 
           run_case xapic-pit --features selftest-xapic \
@@ -312,6 +328,13 @@ jobs:
           controller='[irq] interrupts enabled (controller: 8259 PIC)'
           cargo xtask test-keyboard "${flags[@]}" --expect "$controller"
           cargo xtask test-mouse "${flags[@]}" --expect "$controller"
+          cargo xtask test-uart "${flags[@]}" --expect "$controller"
+          if [[ "$PROFILE" == release ]]; then
+            cp "build/uart-tests/$FIRMWARE-$PROFILE/serial.log" build/serial-logs/uart-pic.log
+            run_case uart-absent --features selftest-uart-rx --expect '[uart] COM2 absent'
+            cargo xtask test-uart "${flags[@]}" --features xapic \
+              --expect 'controller: I/O APIC + xAPIC'
+          fi
           cargo xtask test-initrd "${flags[@]}"
           cargo xtask test-shell "${flags[@]}"
       - name: Upload serial logs and framebuffer capture
@@ -325,5 +348,6 @@ jobs:
             build/serial-keyboard.log
             build/shell-tests/*/serial.log
             build/serial-mouse.log
+            build/uart-tests/*/serial.log
             build/initrd-tests/*/*.log
           if-no-files-found: ignore

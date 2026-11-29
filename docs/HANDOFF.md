@@ -1579,6 +1579,28 @@ Formato:
   - na CI, um caso com `selftest-fb-lease`.
 - **Avisos:** um pânico durante a lease só aparece na série. O DISPLAY espera pela 6c (handles).
 
+### [2026-11-27] — CLAUDE (cenas do Pantufa)
+
+- **Feito** — em `kitty-pantufa`: poses de costas, a andar e eriçado
+  (com pelo em bico automático), cabeça com olhos grandes que seguem o
+  cursor, patas a tapar os olhos e orelhas para trás; a sala do wallpaper
+  (`Room`, com chuva, nuvens ou pássaros conforme o céu); a animação de
+  desligar (`Shutdown`, com o candeeiro a apagar e o luar); e o ecrã de
+  kernel panic (`PanicScene`, uma cena por tipo de erro). A fonte ganhou
+  `_ ( ) [ ] < > # / + = % * ; ' "` para o texto técnico. 18 testes no
+  host; o exemplo `scenes_png` grava poses e cenas em PNG.
+- **PRs abertos** — ramo `claude/pantufa-ecras`, sobre o #89.
+- **Proteções de segurança alteradas** — nenhuma nova; as cenas usam as
+  mesmas primitivas com limites e somas saturantes. `PanicScene` não
+  aloca nem precisa de relógio, para poder correr dentro do panic.
+- **Bloqueado por / à espera do Codex** — nada.
+- **Próximo passo sugerido para o Codex** — usar `Room` como fundo do
+  compositor e `draw_head` no login e nas notificações.
+- **Próximo passo para o Claude** — ligar `PanicScene` ao `panic.rs`
+  quando a consola gráfica (#94) estiver integrada.
+- **Avisos** — `Room` (~64 KiB) e `Shutdown` (~77 KiB) são grandes:
+  criar em `static` ou no heap, nunca por valor numa pilha do kernel.
+
 ### [2026-11-27] — CLAUDE (arte do Pantufa)
 
 - **Feito** — crate `kitty-pantufa` (`art/pantufa`, D-157): paleta
@@ -2327,3 +2349,138 @@ Formato:
   e do xtask, fmt e Clippy.
 - **Proteções** — nenhuma nova operação `unsafe`. O framebuffer é
   devolvido pela lease e o tempo de arranque não espera pela animação.
+
+### [2026-11-28] — CODEX (estado das Fases 1 a 8)
+
+- **Feito** — atualizei o estado do que já entrou em `main` nas
+  Fases 1, 4, 5, 6, 7 e 8, incluindo as contribuições integradas no #82.
+- **Testes** — em `273f532`, QEMU verificou a shell, o teclado e a
+  leitura do initrd em UEFI release e a preempção via LAPIC em BIOS
+  release. Os commits finais dos #95, #98 e #99 já pertencem ao
+  histórico de `main`. As alternativas dos #105–#109 correspondem
+  a trabalho integrado no núcleo pelo #115, #116 e #117.
+- **Pendente** — receção COM2 no #121. Os campos de identidade do
+  processo já existem, mas a ligação ao registo depende da Fase 15.
+  A primeira ronda de segurança do projeto continua por iniciar.
+- **Proteções** — atualização documental.
+
+### [2026-11-28] — CODEX (receção COM2 pelo IRQ 3)
+
+- **Feito** — o driver verifica se a COM2 existe antes de ativar as
+  interrupções. O handler entrega os bytes numa fila de 256 bytes e
+  acorda leitores em contexto de thread. Erros de receção são comunicados
+  ao leitor como perda de dados.
+- **Testes** — duas sequências externas chegaram em todas as combinações
+  de BIOS e UEFI em debug e release com PIC. Release também passou com
+  I/O APIC e sem COM2 nos dois firmwares. Passaram a shell em UEFI,
+  11 testes de UART no host e em Miri, 16 testes do xtask, fmt e Clippy.
+- **Proteções** — a COM1 mantém-se reservada. O handler tem trabalho
+  limitado por IRQ e usa a fila previamente reservada. Sem `unsafe` novo.
+- **Pendente** — validação em hardware físico.
+
+### [2026-11-28] — CODEX (biblioteca de syscalls)
+
+- **Feito** — `kitty-syscall` expõe as chamadas 0 a 13 da ABI e os
+  respetivos tipos. A shell usa a biblioteca para consola e ficheiros.
+- **Testes** — Clippy no host e para `x86_64-unknown-none`, compilação
+  do workspace de fuzzing e 30 testes de shell/xtask. O teste da shell
+  em Ring 3 passou em QEMU, BIOS e UEFI, debug e release.
+- **Proteções** — o bloco assembly da shell passou para a biblioteca.
+  A API verifica as contagens devolvidas antes de indexar buffers.
+
+### [2026-11-28] — CODEX (benchmark de syscalls)
+
+- **Feito** — o xtask lê a medição da syscall mínima em Ring 3 e
+  publica sete amostras depois do aquecimento. A CI arquiva a medição
+  BIOS/release e a saída série.
+- **Testes** — 17 testes do xtask e Clippy. QEMU 10.0.13 em BIOS e UEFI
+  release. Repetido também o benchmark cooperativo em BIOS release.
+- **Resultados** — medianas de 1 473 ciclos TSC em BIOS e 1 247 em UEFI.
+  Medição emulada, sem limiar de regressão.
+- **Proteções** — reutiliza o autoteste existente do núcleo.
+
+### [2026-11-28] — CODEX (prioridades no scheduler)
+
+- **Feito** — `spawn_with_priority` permite escolher um quantum de
+  um ou dois ticks sem mudar a fila de prontas. Processos de user
+  space mantêm o quantum normal.
+- **Testes** — fmt, Clippy do núcleo com todas as features. O teste
+  de prioridade passou em BIOS e UEFI, debug e release, junto com
+  o teste de preempção pelo PIT. Passou também em UEFI release com
+  o autoteste do scheduler através do LAPIC.
+- **Proteções** — a expiração é pedida pelo timer e tratada após
+  o EOI. Sem `unsafe` novo.
+- **Pendente** — na Fase 9, o orçamento acompanha o estado por CPU
+  quando os núcleos adicionais começarem a agendar threads.
+
+### [2026-11-28] — CODEX (testes do allocator)
+
+- **Feito** — o allocator usa a mesma seleção de tamanho e alinhamento
+  para alocar e libertar. A política pura corre no host.
+- **Testes** — dois testes de limites e 5 079 645 execuções em
+  libFuzzer com ASan. Fmt, Clippy e actionlint passaram. O conjunto
+  de memória em BIOS release e o autoteste do heap em UEFI release
+  passaram no QEMU.
+- **Cobertura** — o host verifica classes, arredondamento de páginas
+  e alinhamentos. Mapear, desalocar e reutilizar memória continua a
+  ser verificado no núcleo em QEMU.
+- **Proteções** — sem `unsafe` novo.
+
+### [2026-11-28] — CODEX (validação defensiva da ABI)
+
+- **Feito** — extrai os validadores de intervalos de cópia e os
+  descodificadores dos registos de grants que o núcleo já usa. A CI
+  verifica as fronteiras e faz fuzzing das duas funções puras.
+- **Testes** — dois testes de limites no host, 3 315 389 execuções
+  de fuzzing com ASan e Clippy. BIOS e UEFI release confirmaram no
+  QEMU os autotestes de syscalls e `process_spawn`.
+- **Proteções** — sem `unsafe` novo. A política de endereços, o formato
+  dos registos e a validação dos direitos mantêm-se.
+
+### [2026-11-28] — CODEX (enumeração PCI)
+
+- **Feito** — enumeração só de leitura a partir do barramento 0
+  do segmento 0. Segue pontes PCI-PCI e respeita o bit de
+  multifunção e o estado CRS. A fila só aceita cada barramento uma vez.
+- **PRs abertos** — ramo `codex/fase9-enumerar-pci` sobre o #92.
+- **Testes/fuzzing** — 13 testes de PCI no host e em Miri, fmt,
+  Clippy e actionlint. Passaram sete arranques QEMU. BIOS e UEFI em
+  debug e release detetaram seis funções. Em release, uma ponte PCIe
+  e uma placa e1000e deram oito funções e a placa apareceu no
+  barramento secundário. A CI repete o cenário da ponte.
+- **Proteções de segurança alteradas** — leitura pelo contrato
+  D-061. Sem configuração de BARs, DMA ou unsafe novo.
+- **Bloqueado por / à espera do Claude** — integração do #92 e
+  contrato de atribuição de recursos. Falta validar em hardware real.
+
+### [2026-11-28] — CODEX (revalidação da descoberta PCI)
+
+- **Feito** — o #110 foi atualizado sobre o `main`, que já inclui
+  o leitor de configuração do #92. A CI conserva os cenários de SMP,
+  arranque gráfico e PCI. O guest do teste da ponte fica sem backend
+  de rede.
+- **Testes** — seis arranques QEMU, raiz PCI em BIOS e UEFI em debug
+  e release e a e1000e atrás da ponte PCIe em release. Passaram 13
+  testes no host e em Miri, fmt e Clippy. O diagnóstico de inventário
+  fica na porta série. A captura gráfica confirmou o banner em BIOS e
+  UEFI, em debug e release.
+- **Proteções** — a enumeração mantém-se só de leitura.
+- **Pendente** — validação em hardware físico. A utilização de BARs
+  e DMA continua a depender dos contratos da issue #70.
+
+### [2026-11-28] — CODEX (integração dos PRs verificados)
+
+- **Feito** — reúne os #97, #110 e #121–#127 com os commits
+  originais. O #97 inclui a ponta do #89, cuja arte de arranque
+  já tinha entrado no #93.
+- **Testes** — 234 testes do workspace, fmt, Clippy, actionlint,
+  compilação dos alvos de fuzzing e geração das imagens das cenas
+  no host. BIOS e UEFI em debug e release verificaram a shell e
+  o banner. Em release, ambos arrancaram com Pantufa e passaram
+  o ensaio conjunto da COM2, da ponte PCIe e da prioridade do
+  scheduler em I/O APIC com quatro vCPUs.
+- **Integração** — os conflitos estavam no roadmap, no HANDOFF
+  e no manifesto de fuzzing. Foram preservados os dois alvos e
+  as entradas de cada PR.
+- **Pendente** — validação PCI em hardware, controlador de blocos
+  e integração das cenas de Pantufa fora do arranque.
