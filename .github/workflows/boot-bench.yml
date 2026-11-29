@@ -41,6 +41,11 @@ jobs:
           if grep -Fq 'boot_compare regression=true ' build/boot-bench.log; then
             echo '::warning title=Boot time regression::The BIOS release median increased by at least 25% and 50 ms. See the benchmark artifact.'
           fi
+      - name: Measure null syscall round trips
+        shell: bash
+        run: |
+          cargo xtask bench-syscall --bios --release | tee build/syscall-bench.log
+          grep -F 'syscall_bench firmware=bios profile=release samples=7 ' build/syscall-bench.log
       - name: Upload benchmark samples and serial logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -50,4 +55,6 @@ jobs:
             build/boot-bench.log
             build/serial-bench-base.log
             build/serial-bench-boot.log
+            build/syscall-bench.log
+            build/serial-bench-syscall.log
           if-no-files-found: ignore

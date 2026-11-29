@@ -16,13 +16,18 @@
 #[cfg(feature = "xapic")]
 mod apic;
 mod initrd;
+#[cfg(feature = "pantufa")]
+mod pantufa;
 mod pit;
 mod ps2;
+#[cfg(feature = "boot-splash")]
+mod splash;
 #[cfg(all(
     feature = "qemu-exit",
     any(feature = "selftest-pit-driver", feature = "selftest-lapic-scheduler")
 ))]
 mod timer_probe;
+pub mod uart;
 
 /// Platform description handed to the drivers.
 pub struct Platform<'a> {
@@ -44,6 +49,23 @@ pub struct Platform<'a> {
 /// para APIC"): the interrupt controller first, then the devices that
 /// register IRQ lines.
 pub fn init(_platform: &Platform<'_>) {
+    #[cfg(feature = "smp-discovery")]
+    match _platform
+        .madt
+        .and_then(|table| kitty_acpi::madt::Madt::parse(table).ok())
+    {
+        Some(madt) => crate::kprintln!(
+            "[smp] MADT reports {} enabled xAPIC processor(s)",
+            madt.local_processors().count()
+        ),
+        None => crate::kprintln!("[smp] xAPIC processor topology unavailable"),
+    }
+
+    // The first registration wins when both Cargo features are enabled.
+    #[cfg(feature = "pantufa")]
+    crate::bootstage::register_splash(pantufa::show);
+    #[cfg(feature = "boot-splash")]
+    crate::bootstage::register_splash(splash::show);
     initrd::init(_platform.initrd);
     #[cfg(feature = "xapic")]
     {
@@ -61,6 +83,7 @@ pub fn init(_platform: &Platform<'_>) {
     }
     init_scheduler_timer();
     ps2::init();
+    uart::init();
 }
 
 fn init_scheduler_timer() {
@@ -76,3 +99,5 @@ fn init_scheduler_timer() {
         pit::init();
     }
 }
+
+pub mod pci;

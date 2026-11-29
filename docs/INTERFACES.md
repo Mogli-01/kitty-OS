@@ -67,6 +67,17 @@ entrada em `docs/UNSAFE.md`.
 Fornece: CLAUDE. Uso interno do núcleo; os drivers não recebem estes tipos
 diretamente.
 
+### Empréstimo do framebuffer no arranque — INSTÁVEL
+
+Com a feature `boot-splash`, o núcleo empresta a `devices::splash::show`
+uma referência mutável ao framebuffer validado, antes de inicializar a
+consola. O empréstimo acaba antes de transferir a propriedade do
+framebuffer para a consola. O driver usa apenas a geometria e as
+operações seguras de desenho. O temporizador PIT é reclamado pela
+concessão legada documentada, enquanto as interrupções estão desligadas.
+A concessão termina antes da inicialização das interrupções e do
+temporizador do scheduler.
+
 ### Teste de arranque — ESTÁVEL
 Fornece: CLAUDE (`xtask`). Mantém: CODEX.
 `cargo xtask test [--bios] [--release]` compila o kernel com a feature
@@ -241,6 +252,7 @@ pub trait kitty_hal::RegisterBlock { /* read32/write32/read64/write64 por offset
 pub fn arch::legacy::claim(d: LegacyDevice) -> Option<LegacyPorts>; // impl PortBlock
 // LegacyDevice::I8042 → offsets 0 (0x60, dados) e 4 (0x64, estado/comando)
 // LegacyDevice::Pit   → offsets 0–3 (0x40–0x43) · LegacyDevice::Cmos → 0–1
+// LegacyDevice::Com2  → offsets 0–7 (0x2F8–0x2FF), IRQ ISA 3 (#72, D-061)
 ```
 Cada dispositivo só pode ser reclamado uma vez (o `Drop` liberta-o). Offsets
 fora da lista devolvem `None`. **Escritas filtradas:** na porta de comando do
@@ -257,8 +269,11 @@ xAPIC ativos, pela ordem do firmware. Cada registo tem `apic_id` e
 `acpi_uid`. O parser rejeita identificadores ativos duplicados, e o
 iterador ignora processadores desativados ou que só podem ser ativados
 mais tarde. A opção de compilação `smp-discovery` usa a cópia validada
-da MADT e indica a contagem no arranque. Essa contagem representa
-o que o firmware anuncia.
+da MADT e indica a contagem anunciada pelo firmware no arranque. O
+diagnóstico de CPUs online da Fase 9a indica quantos arrancaram.
+Se a MADT não estiver disponível, o diagnóstico de descoberta
+indica que a topologia está indisponível.
+
 ```rust
 pub struct devices::Platform<'a> {
     pub madt: Option<&'a [u8]>,   // cópia da MADT, validada sobre a própria cópia
@@ -354,6 +369,56 @@ pub fn init() {
 }
 ```
 
+### Configuração PCI, só leitura (`arch::x86_64::pci`) — INSTÁVEL
+Fornece: CLAUDE (issue #70, D-061). Usa: CODEX (`kernel/src/devices`, que entrega a cópia ao parser `kitty-pci`).
+```rust
+pub fn PciAddress::new(bus: u8, device: u8, function: u8) -> Result<PciAddress, ConfigError>; // device < 32, function < 8
+pub fn read_config(addr: PciAddress, dst: &mut [u8]) -> Result<(), ConfigError>; // dst.len() = 64 ou 256
+pub const HEADER_LEN: usize = 64;          // cabeçalho
+pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
+// ConfigError::OutOfRange  → número de dispositivo/função ou comprimento inválido
+// ConfigError::Absent      → não há função nesse endereço (vendor = 0xFFFF)
+// ConfigError::Unavailable → a máquina não tem o mecanismo #1 (0xCF8/0xCFC)
+```
+- **Âmbito:** segmento 0, barramentos 0–255, só o espaço convencional (256 B). O ECAM/MCFG (espaço estendido) vem num contrato posterior.
+- **Exclusão mútua:** o núcleo é o único dono das portas 0xCF8/0xCFC. Cada `read_config` faz a seleção e as leituras sob um único `IrqSpinLock`, por isso a cópia é consistente e nunca se mistura com outro leitor.
+- **Só leitura:** não há escrita de configuração. Escrever pode mover BARs para cima da RAM ou ligar o bus mastering (DMA); isso fica para o contrato de atribuição de recursos.
+- **Enumeração:** percorrer barramento/dispositivo/função.
+  - O header type está no offset 0x0E. Só se sondam as funções 1–7 se o bit 7 do header type da função 0 estiver ligado (alguns dispositivos antigos repetem a função 0 nas outras).
+  - `Absent` não é um erro, é "não há nada aqui".
+  - Com o CRS Software Visibility de PCIe ligado (não está por omissão), o vendor pode aparecer como 0x0001; nesse caso a função está a arrancar e não deve ser usada.
+- **Custo:** um `read_config` de 256 B faz ~130 acessos a portas com as interrupções desligadas (~100–200 µs em hardware real). Serve para a enumeração; não é para leituras frequentes.
+- **Marcadores de arranque:**
+  - um arranque normal **só deteta** e nunca para por causa do hardware. Escreve `[pci] read-only configuration access ready (host bridge vendor 0x....)`, ou `[pci] configuration mechanism #1 present, no device at 00:00.0`, ou `[pci] no configuration mechanism #1 on this machine`;
+  - as verificações de entrada (números e comprimentos inválidos recusados) correm sempre, porque não dependem do hardware;
+  - a feature `selftest-pci-topology` (só para a matriz do QEMU) verifica também que o host bridge responde e que 255:31.7 está vazio, e escreve `[pci] topology self-test passed (...)`. Isto é uma propriedade do QEMU, não do contrato (revisão do #92).
+- **Descoberta:** `kitty_pci::enumerate(read, visit)` lê cabeçalhos de 64 B,
+  começando no barramento 0 do segmento 0. Segue pontes PCI-PCI com
+  numeração coerente, visita cada barramento uma vez e ignora CRS.
+  O visitante recebe o endereço PCI e o cabeçalho descodificado.
+  O núcleo reporta o número de funções. Com `selftest-pci-enumeration`
+  reporta também os endereços PCI e as classes.
+
+### UART para drivers: COM2 (`LegacyDevice::Com2`) — INSTÁVEL
+Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).
+- O driver reclama `legacy::claim(LegacyDevice::Com2)`, que dá um `PortBlock` com os offsets 0–7 a partir de 0x2F8, e regista a IRQ com `arch::irq::register_isa(3, handler)`.
+  - Não há filtro de valores: os registos só afetam a UART, as linhas de modem e a IRQ.
+  - Qualquer DMA de UARTs Super I/O precisaria do 8237, e o **8237 nunca pode ser reclamado** (é um invariante de `legacy`).
+- **Testar a presença é obrigatório:** sem um segundo `-serial` no QEMU, ou sem COM2 no hardware, as portas flutuam (leituras dão 0xFF e o LSR diz sempre "dados prontos").
+  - Antes de `register_isa`: escrever e ler de volta pelo menos dois valores no scratch register (offset 7), e/ou fazer o teste de loopback da MCR. Se falhar, o driver não se ativa.
+  - Todos os ciclos de espera têm um limite de iterações.
+- **A ordem é obrigatória:** configurar com as interrupções da UART desligadas (IER = 0, OUT2 = 0) → publicar o estado do driver → `register_isa(3, …)` → ligar IER/OUT2. O núcleo envia o EOI.
+- **Para parar:** pôr IER e OUT2 a 0 → `irq::unregister_isa(3)` → largar o `LegacyPorts`. O `Drop` só liberta a posse das portas e não desliga a UART: se ficar ligada, as IRQ 3 continuam a chegar como inesperadas.
+- **A COM1 (0x3F8) não pode ser reclamada:** continua a ser o canal de diagnóstico e de pânico do núcleo. Os caminhos de emergência nunca reconfiguram uma UART que pertença a outro dono. A saída de diagnóstico nunca se mistura com dados de user space.
+- **Receção no núcleo:** `devices::uart::read(&mut [u8]) -> Result<usize, ReadError>`
+  espera em contexto de thread. Devolve `Unavailable` sem COM2 e
+  `DataLost` quando o hardware reporta um erro ou a fila de 256 bytes
+  descarta dados. A indicação de perda antecede a próxima leitura de
+  bytes em fila.
+- **No QEMU:** o primeiro `-serial` é a COM1 e o segundo é a COM2.
+  `cargo xtask test-uart` envia bytes para a segunda porta pela interface
+  local do host e verifica os marcadores pela primeira.
+
 ### `sync::IrqSpinLock<T>` — ESTÁVEL
 Fornece: CLAUDE (`kernel/src/sync/irq_spinlock.rs`). Usa: todos.
 Mesma API que `SpinLock` (`new`, `lock`, `try_lock`); desliga as
@@ -369,6 +434,9 @@ Fornece: CLAUDE (`kernel/src/sched/`). Usa: CODEX (timer, drivers com
 threads), núcleo.
 ```rust
 pub fn sched::spawn(name: &'static str, entry: fn()) -> Result<ThreadId, SpawnError>;
+pub fn sched::spawn_with_priority(
+    name: &'static str, entry: fn(), priority: Priority,
+) -> Result<ThreadId, SpawnError>;
 pub fn sched::yield_now();
 pub fn sched::exit() -> !;          // também acontece quando `entry` volta
 pub fn sched::tick();               // chamar no handler do timer
@@ -378,6 +446,10 @@ pub fn sched::switches() -> u64;
 - **Timer (Codex):** o handler do IRQ do timer só tem de chamar
   `sched::tick()` (não aloca nem toma locks). Não troca de thread dentro do handler: o núcleo fá-lo no
   fim do dispatch, depois do EOI. Frequência sugerida: 100–1000 Hz.
+- **Prioridade:** `Normal` recebe um tick por vez e `High` recebe dois.
+  Ambas usam a mesma fila FIFO, pelo que uma thread normal pronta mantém
+  a sua vez. Um `yield` voluntário cede logo o CPU quando há outra thread
+  pronta. `spawn` e os processos de user space mantêm `Normal`.
 - Cada thread tem 32 KiB de pilha com página de guarda; um overflow dá
   double fault com relatório (não corrompe outra thread).
 - **Não preempta** enquanto houver um `SpinLock` simples preso; por isso,
@@ -471,6 +543,7 @@ de reservar memória para o índice.
 impl<'a> InitrdFs<'a> {
     pub fn mount(bytes: &'a [u8]) -> Result<Self, Error>;
     pub fn lookup(&self, path: &str) -> Result<Inode<'a>, Error>;
+    pub fn directory(&self, path: &str) -> Result<Directory<'_, 'a>, Error>;
     pub fn read_dir(&self, path: &str) -> Result<ReadDir<'_, 'a>, Error>;
 }
 impl File<'_> {
@@ -478,7 +551,7 @@ impl File<'_> {
 }
 ```
 
-`lookup` e `read_dir` recebem caminhos absolutos canónicos UTF-8. A raiz
+Os métodos de `InitrdFs` recebem caminhos absolutos canónicos UTF-8. A raiz
 é `/`. Os restantes caminhos têm até 256 bytes depois da barra inicial.
 `lookup` devolve `Inode::Directory` ou `Inode::File(File)`. `read_dir`
 enumera os filhos diretos por ordem das componentes, incluindo diretórios
@@ -486,8 +559,12 @@ implícitos. `read_at` lê para um buffer Rust já validado, devolve zero no
 fim do ficheiro e preserva o resto do buffer. O inode de ficheiro e as
 entradas de diretório conservam o tempo de vida dos bytes do arquivo.
 
-O caminho por syscall depende de validação de ponteiros e direitos pelo
-núcleo. Esta interface é a primeira implementação da raiz do VFS.
+`Directory::lookup` e `Directory::directory` recebem um caminho canónico
+relativo, não vazio, com até 256 bytes. Cada vista contém apenas as entradas
+abaixo desse diretório e `Directory::read_dir` enumera os seus filhos
+diretos. A vista dura enquanto o chamador puder emprestar o índice. O
+núcleo valida ponteiros e direitos do handle antes de usar esta pesquisa
+na futura syscall `open_at`. Esta interface é a primeira implementação da raiz do VFS.
 
 `devices::init` cria a raiz a partir de `Platform::initrd`. O marcador
 `[vfs] initrd mounted read-only` confirma que o índice foi publicado.
@@ -495,6 +572,273 @@ núcleo. Esta interface é a primeira implementação da raiz do VFS.
 continua o arranque sem a raiz. `selftest-initrd` verifica a listagem e
 os bytes de `/etc/kitty.txt` no arquivo de teste e emite
 `[vfs] initrd read verified (/etc/kitty.txt)` quando ambos coincidem.
+
+### Ecrã de arranque: empréstimo do framebuffer, relógio e progresso (#87) — INSTÁVEL
+Fornece: CLAUDE (D-062). Usa: CODEX (`kernel/src/devices`, crate `kitty-pantufa`).
+```rust
+// kernel/src/bootstage.rs
+pub fn bootstage::register_splash(splash: fn());   // chamar em devices::init; o 1.º registo conta
+pub fn bootstage::progress() -> (u8, bool);        // (etapas feitas 0–8, arranque completo)
+pub enum Stage { Memory = 1, Interrupts, Drivers, Files, Network, Firewall, Interface, Login }
+// kernel/src/console
+pub fn console::lend_framebuffer() -> Option<FramebufferLease>;
+impl FramebufferLease {
+    pub fn width(&self) -> usize; pub fn height(&self) -> usize; pub fn pitch(&self) -> usize;
+    pub fn format(&self) -> PixelFormat;           // Bgra8888 | Other (ver channels())
+    pub fn pixels_mut(&mut self) -> &mut [u8];     // exatamente pitch * height bytes
+    pub fn color(&self, r: u8, g: u8, b: u8) -> u32;
+    pub fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, pixel: u32);
+}                                                  // Drop = devolve o ecrã à consola
+// kernel/src/time.rs
+pub fn time::set_tick_rate(hz: u32);               // chamar pelo driver do timer do scheduler
+pub fn time::monotonic_ms() -> Option<u64>;        // None sem timer
+pub fn time::sleep_ms(ms: u64) -> bool;            // false de imediato sem timer
+```
+- **Quando corre:** o `register_splash` guarda a função. O `kmain` cria a thread `boot-splash` depois de ligar as interrupções e de executar os autotestes do scheduler. A animação corre **em paralelo** com o resto do arranque e nunca o atrasa.
+- **Em `Target`:** passar `width()`, `height()` e `pitch()` de um `FramebufferLease`, e o slice de `pixels_mut()`, que já foi validado contra o mapeamento real.
+- **Formato:** se `format()` não for `Bgra8888`, converter com `channels()` ou não animar.
+- **Regras da lease:**
+  - pedi-la só em contexto de thread (aloca), nunca dentro do `write_str` de uma consola registada (o lock não é reentrante);
+  - largá-la sempre, ou seja, a função de splash **retorna**. Não chamar `sched::exit()` nem `mem::forget` com a lease viva: o ecrã ficaria preso;
+  - a lease não é revogável. Enquanto existir, o `display_map` (abaixo) devolve `E_BUSY`.
+- **Durante o empréstimo:** a consola não desenha. As mensagens do kernel e o texto de utilizador vão para a série e ficam guardados num buffer de 16 KiB. O texto de utilizador conserva a cor própria no redesenho. Quando a lease é largada, a consola limpa o ecrã e volta a escrever **o último ecrã** dessas mensagens. Esse redesenho é feito fora do lock da consola, para não desligar as interrupções durante muito tempo.
+  - Um pânico durante o empréstimo só aparece na série.
+  - Para mostrar o ecrã de pânico do Pantufa é preciso outro contrato (o caminho de pânico não pode tirar o ecrã ao dono da lease).
+- **Relógio:** `set_tick_rate` só é chamado pelo driver que chama `sched::tick`. O tempo 0 é o momento do registo. O `sleep_ms` recusa (devolve `false`) se for chamado com as interrupções desligadas ou com um spinlock preso.
+- **Relógio (pormenores):**
+  - PIT e LAPIC registam a frequência depois de configurarem com sucesso o timer do scheduler. Sem timer, `monotonic_ms()` devolve `None`.
+  - A resolução é de 1 tick (10 ms a 100 Hz). Chega para 20–30 fps.
+- **Caminhos explícitos:**
+  - sem framebuffer, `lend_framebuffer()` dá `None`;
+  - sem timer, `monotonic_ms()` dá `None` e `sleep_ms` devolve `false`.
+
+  Nos dois casos a função de splash **retorna de imediato**: nunca fica em ciclo sem relógio.
+- **Arranque por omissão sem atrasos:** o splash só é registado com uma feature (por exemplo `boot-splash`). O autoteste de omissão não dorme e não toca no ecrã; o teste do empréstimo fica na feature `selftest-fb-lease` (marcador `[boot] framebuffer lease self-test passed`).
+- **Etapas (`progress()`):**
+  - hoje o núcleo marca `Memory`, `Drivers`, `Files` (initrd validado) e `Interrupts`, e `ready` no fim do arranque;
+  - `Network`, `Firewall`, `Interface` e `Login` chegam nas fases respetivas.
+
+### Fase 10: objeto DISPLAY para o compositor (#74) — DESENHO
+Fornece: CLAUDE (implementação depois da 6c, que traz os handles). Usa: CODEX (compositor).
+- **Quem recebe:** existe **um** objeto `DISPLAY`, criado no arranque se houver framebuffer. O seu único handle tem os direitos `MAP | TRANSFER` e **não** tem `DUP` (D-058). O kernel dá-o ao `init` (índice 3), que o passa ao compositor com `process_spawn(..., SPAWN_MOVE)`. Nenhum outro processo pode ter o ecrã.
+  - **Regras do spawn** (#79; entram na D-058 e no FASE6 com a 6c): `SPAWN_COPY` exige `DUP` e `SPAWN_MOVE` exige `TRANSFER`; tudo ou nada; o pai mantém a autoridade se o spawn falhar.
+  - **Mover um DISPLAY mapeado:** o `SPAWN_MOVE` devolve `E_BUSY`. Quem mapeou tem de fechar o mapeamento primeiro. Assim nunca há dois processos com o ecrã mapeado.
+- **Entrega:** `display_map(h) -> Result<(), E>` mapeia o framebuffer no espaço do processo, a partir de um endereço de user escolhido pelo núcleo. É memória de user, escrevível, **NX** e **write-combining**. Não é `OWNED` (D-060, no #91): o núcleo nunca a liberta como RAM.
+  - **Intervalo de páginas:** tem de caber **inteiro** na entrada `FRAMEBUFFER` do mapa de memória do Limine (ou num BAR conhecido); se não couber, o mapeamento é recusado. O `DisplayInfo.base` inclui o offset dentro da primeira página.
+  - **Mapeamento imutável:** as PTEs ficam registadas no objeto DISPLAY. Não se pode mudar a proteção (W^X), partilhar, copiar nem remapear. O desmapeamento usa essas PTEs, nunca um endereço virtual às cegas.
+  - **Ecrã limpo:** o framebuffer é limpo **antes de cada** mapeamento, incluindo o primeiro. O compositor nunca lê o texto da consola do kernel nem os píxeis de um compositor anterior.
+  - A geometria é escrita numa estrutura do processo (via `copy_to_user`):
+    ```rust
+    #[repr(C)] pub struct DisplayInfo {
+        pub base: u64,    // endereço de user do 1.º píxel
+        pub len: u64,     // bytes mapeados = pitch * height (arredondado à página)
+        pub width: u32, pub height: u32, pub pitch: u32,
+        pub format: u32,  // 1 = BGRA8888; 0 = outro (ver as máscaras)
+        pub red: u16, pub green: u16, pub blue: u16, // (shift << 8) | size
+        pub _reserved: u16,
+    }
+    ```
+  - Os erros seguem a D-049: `E_PERM` sem `MAP`, `E_BUSY` se já estiver mapeado, `E_NOENT` sem framebuffer.
+- **A consola larga o ecrã:** no `display_map` bem-sucedido, a consola gráfica do kernel deixa de desenhar (usa o mesmo mecanismo da lease) e o diagnóstico continua na série.
+- **Fim da concessão:** quando o handle é fechado ou o compositor morre, o kernel **desmapeia** o framebuffer desse processo, limpa a TLB e devolve o ecrã à consola, que o limpa e volta a escrever as mensagens. Um compositor novo só pode mapear depois disso, e recebe um ecrã limpo (sem píxeis do anterior).
+- **Garantias do intervalo:**
+  - só cobre `pitch * height` arredondado à página: nunca RAM do kernel nem MMIO vizinho (o `map_mmio` já recusa RAM, D-033);
+  - sem execução;
+  - o tamanho vem do núcleo, nunca do compositor.
+- **Primeiro ensaio do Codex** (depois da 6c): desenhar dois quadros num processo com o handle e verificar no QEMU; um processo sem handle recebe `E_BADHANDLE`.
+
+### Arte e ecrã de arranque (`kitty-pantufa`) — INSTÁVEL
+
+Fornece: CLAUDE (`art/pantufa`). Usa: CODEX (ecrã de arranque, compositor).
+`no_std`, sem `unsafe`, sem alocação: todos os buffers são do chamador.
+Referência visual de todos os ecrãs: `docs/identidade/pantufa.html`.
+
+```rust
+pub struct Canvas<'a>;                       // índices de paleta, 1 byte/píxel
+impl<'a> Canvas<'a> {
+    pub fn new(width: usize, height: usize, px: &'a mut [u8]) -> Option<Self>;
+}
+pub struct BootSplash;                       // ~12 KiB: static ou heap
+impl BootSplash {
+    pub const fn new() -> Self;
+    pub fn draw(&mut self, scene: &mut Canvas<'_>, t_ms: u32,
+                stages_done: u8, ready: bool) -> BootFrame;
+}
+pub struct BootFrame { pub brightness: u8, pub finished: bool }
+pub struct Target { pub width: usize, pub height: usize, pub pitch: usize }
+pub fn present_bgra(scene: &Canvas<'_>, quarters: u8, dst: &mut [u8],
+                    target: Target) -> Result<usize, PresentError>;
+```
+
+A cena tem `SCENE_WIDTH`×`SCENE_HEIGHT` (320×180) índices da paleta de
+16 cores (`palette::PALETTE`; `palette::TRANSPARENT` = vazio).
+`present_bgra` escala pelo maior fator inteiro que cabe, centra, pinta as
+margens com a cor da noite e aplica o brilho `quarters` (0–4) dos fades.
+Preserva os bytes de padding de cada linha e recusa alvos inválidos.
+
+Contrato do arranque: `t_ms` conta desde o início do ecrã;
+`stages_done` (0–8) acende uma pegada por fase real (memória,
+interrupções, drivers, ficheiros, rede, firewall, interface, login);
+`ready` deixa o gato saltar. Até 1,95 s a cena segue o relógio. Depois,
+se `ready` ainda não chegou, o gato fica agachado em loop. O fim
+(`finished`) chega 1,35 s depois de `ready` (3,3 s no total se o sistema
+já estiver pronto). A animação nunca atrasa o arranque. Os sons, quando
+existirem, tocam aos 1,5 s (jingle) e aos 2,38 s (miau) de tempo de cena.
+
+Com a opção `pantufa`, `FrameBuffer::bgra_view` empresta em exclusivo
+as linhas validadas e devolve o pitch apenas para canais B, G e R com
+8 bits nas posições 0, 8 e 16. O consumidor usa a largura e altura do
+mesmo `FrameBuffer`. No fim, `console::attach_framebuffer` recebe a
+propriedade do framebuffer. A saída série mantém-se ativa durante
+todo o arranque.
+
+`cargo run -p kitty-pantufa --example boot_png` grava frames em
+`target/pantufa/` para rever a arte sem arrancar o sistema.
+
+Outras cenas e peças (mesma cena de 320×180, mesma paleta):
+
+```rust
+pub struct Room;          // ~64 KiB: static ou heap, nunca por valor na pilha
+impl Room {
+    pub const SOFA_SPOT: (f32, f32);
+    pub fn build(&mut self, sky: Sky, lamp_on: bool); // só redesenha se mudar
+    pub fn draw(&mut self, scene: &mut Canvas<'_>, t_ms: u32);
+    pub fn sleeping_cat(t_ms: u32) -> CatStyle;       // o gato do sofá
+}
+pub struct Shutdown;      // ~77 KiB com a sala
+impl Shutdown {
+    pub fn draw(&mut self, scene: &mut Canvas<'_>, t_ms: u32, done: bool) -> BootFrame;
+}
+pub struct PanicScene;    // ~11 KiB: static, para o panic não precisar de memória
+impl PanicScene {
+    pub fn draw(&mut self, scene: &mut Canvas<'_>, kind: PanicKind,
+                code: &str, details: &[&str], t_ms: u32);
+}
+pub fn draw_cat(scene, &mut CatSprite, x, y, &CatStyle); // Sit, Back, Curl, Stretch, Ball, Walk, Puff
+pub fn draw_head(scene, &mut HeadSprite, x, y, scale, &HeadStyle); // login, notificações, botão iniciar
+```
+
+`Room` desenha a sala uma vez e, por frame, só o tempo lá fora (chuva à
+noite, nuvens de dia, pássaros ao pôr do sol) e o vapor da caneca; o
+gato vai por cima, em `SOFA_SPOT`. `Shutdown` segue a mesma regra do
+arranque: com `done` ainda falso, o gato dorme em loop e o ecrã só fica
+negro (`finished`) 400 ms depois de `done`. `PanicScene` desenha sem
+relógio (`t_ms = u32::MAX` dá o frame final), mostra até
+`PANIC_MAX_LINES` (7) linhas de até `PANIC_MAX_CHARS` (50) carateres e
+corta o resto; quem chama decide o texto e não deve pôr endereços que o
+user space possa ler. No kernel, a `PanicScene` e o buffer de 57 600
+bytes da cena ficam em `static`s reservados no arranque (o panic pode
+correr numa pilha IST de 16 KiB) e acedem-se com `try_lock`. `Room`,
+`Shutdown` e `PanicScene` não têm `Default`: só se criam com `new()` em
+contexto `const`.
+`cargo run -p kitty-pantufa --example scenes_png` grava as poses e as
+cenas em `target/pantufa/`.
+
+### Aleatoriedade: `rng` e `kitty-crypto` (Fase 8a) — INSTÁVEL
+Fornece: CLAUDE (`kernel/src/rng.rs`, crate `crypto/` = `kitty-crypto`, D-066). Usa: núcleo (ASLR, KASLR, chaves) e user space (`random_fill`).
+```rust
+pub fn rng::fill(out: &mut [u8]);     // seguro em qualquer contexto
+pub fn rng::u64() -> u64;
+pub fn rng::below(bound: u64) -> u64; // sem enviesamento
+pub fn kitty_crypto::sha256::sha256(data: &[u8]) -> [u8; 32];
+pub fn kitty_crypto::chacha20::{block, xor_stream};
+pub fn kitty_crypto::{wipe, ct_eq};   // apagar segredos; comparar em tempo constante
+```
+- **Syscall 8, `random_fill(buf, len)`:** até 512 bytes por chamada, sem handle (não dá autoridade nenhuma).
+- **Arranque:** `[rng] seeded (RDSEED n words, RDRAND n words, r rejected, j jitter samples)`, com `-- WARNING ... weak entropy` se não houver fonte de hardware de confiança.
+- **Testes no host:** `cargo test -p kitty-crypto` corre os vetores oficiais (FIPS 180-4, RFC 8439), o "um milhão de a" e as fronteiras do padding. Isto responde ao ponto 4 da revisão do #80: o adaptador de host deixa de ser preciso, porque o crate já é testável no host.
+
+### Syscalls (Fase 6c) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscalls em `userland/`, shell).
+- **Entrada:** `syscall`. O número vai em `rax`, os argumentos em `rdi, rsi, rdx, r10, r8, r9` e o resultado em `rax` (`< 0` = erro, D-049). O `rcx`/`r11` são destruídos; todos os outros registos são preservados.
+- **Números e erros:** ver a tabela em `docs/FASE6.md` §3. A ABI é estável.
+- **Rust em user space:** `kitty-syscall` fornece as chamadas 0–13,
+  handles, direitos e os registos de grant e de INPUT. As contagens
+  são verificadas antes de indexar buffers. Os códigos negativos
+  chegam ao chamador sem perder os valores desconhecidos.
+- O processo começa com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`).
+- Um handle é um `u32` (índice + geração). Depois de `handle_close`, o número **nunca mais** é válido.
+- **`console_write`:** até 4096 B. Os caracteres de controlo (exceto `\n` e `\t`) e os invisíveis aparecem como `?`; o texto de user tem `[u] ` na série. **`console_read`:** devolve no máximo 512 B por chamada.
+- **`console_read`:** bloqueia até haver pelo menos 1 byte. Um processo morto enquanto espera acaba na mesma.
+- **Do lado do kernel (driver de teclado):** `console::input_push(&[u8])`, que é seguro em IRQ e não usa heap. O buffer tem 4 KiB e, quando está cheio, descarta os bytes novos (`console::input_dropped()`).
+- **Marcador:** `[syscall] self-test passed`. Também aparece `[user] hello from ring 3 via syscall`, escrito pelo próprio programa.
+
+### INPUT: `input::push` e `input_read` (Fase 6e) — INSTÁVEL
+Fornece: CLAUDE (`kernel/src/input.rs`, D-065). Usa: CODEX (driver PS/2 e, mais tarde, USB HID e o compositor).
+```rust
+#[repr(C)] pub struct input::InputEvent { pub time_ns: u64, pub kind: u16, pub code: u16,
+                                          pub value: u32, pub dx: i32, pub dy: i32 } // 24 B
+pub const KIND_KEY: u16 = 1; pub const KIND_MOUSE: u16 = 2; pub const KIND_LOST: u16 = 3;
+pub fn input::push(event: InputEvent);                 // rato (e teclas sem texto): seguro em IRQ, sem heap
+pub fn input::push_key(event: InputEvent, text: &[u8]); // tecla + o texto do layout; o kernel decide o destino
+pub fn input::dropped() -> u64;          // eventos descartados (diagnóstico)
+```
+- **Driver (Codex):** converte cada `kitty_ps2::InputEvent` e chama `input::push_key`, para as teclas, ou `input::push`, para o rato. **Já não chama `console::input_push` diretamente.** O kernel encaminha o texto para a consola só enquanto ninguém estiver a ler o INPUT; depois da primeira `input_read` do dono, o texto deixa de chegar à consola (anti-keylogger).
+- **Conversão:** Uma tecla vira `kind=1`, `code=KeyCode` e `value` 0/1/2; o rato vira `kind=2`, com os botões em `value` e Y positivo para cima. Se um eixo PS/2 tiver overflow, o seu delta é zero e o outro eixo e os botões são preservados. Uma tecla momentânea (como Pause) publica pressão e libertação. O `time_ns` fica a 0 por agora; o kernel passa a preenchê-lo quando o relógio do #94 entrar.
+- **Leitor:** o handle INPUT tem `READ|TRANSFER`, **sem `DUP`**. O `/sbin/init` recebe-o como **handle 2** e passa-o ao compositor com `SPAWN_MOVE`. A syscall 13, `input_read(h, buf, max ≤ 32)`, bloqueia até haver pelo menos 1 evento.
+- **Perda:** a fila tem 256 eventos. Quando está cheia, os eventos novos são descartados. Depois de o leitor ter lido todos os eventos que estavam na fila, recebe um `KIND_LOST`, que serve para repor o estado das teclas e dos botões.
+- **Troca de dono:** a fila é esvaziada sempre que o handle é fechado, o dono morre ou o handle é movido. O dono seguinte nunca vê eventos do anterior.
+- **Marcador:** `[input] self-test passed`.
+
+### Ficheiros, ELF e `process_spawn` (Fase 6d) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/proc/{elf,fs,spawn}.rs`, D-064). Usa: CODEX (`/sbin/init`, shell, biblioteca de syscalls).
+- **O `/sbin/init`** é lido do initrd e arranca com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`), o handle `1` = DIR da raiz (`READ|EXEC|DUP|TRANSFER`) e o handle `2` = INPUT (`READ|TRANSFER`).
+  - Para lançar a shell: `open_at(1, "bin/sh", READ|EXEC)` → `process_spawn(h, grants, n)`.
+  - Linhas de arranque: `[init] /sbin/init started (pid N)` ou `[init] /sbin/init missing or invalid (<razão>)`.
+- **PIE estático (Fase 8b, D-067):** um `ET_DYN` sem intérprete é carregado numa **base aleatória** (a partir de 4 GiB, em 2^24 páginas).
+  - O `PT_DYNAMIC` só pode ter relocações `R_X86_64_RELATIVE`, alinhadas a 8 e em segmentos escrevíveis.
+  - É recusado se tiver `DT_NEEDED`, PLT/`DT_JMPREL` ou `TEXTREL`, ou relocações de outro tipo.
+  - A imagem pode ocupar no máximo 64 MiB.
+  - Para gerar: `-C relocation-model=pie` e ligar com `-static-pie` (ou `--pie --no-dynamic-linker`), sem PLT.
+- **Pilha (8b):** o topo é aleatório, até 256 MiB abaixo de `0x0000_7FFF_FFFF_0000`. O RSP inicial fica até 4 KiB abaixo do topo, alinhado a 16. Os programas não podem presumir nenhum endereço da pilha.
+- **Formato do executável:** ELF64 x86_64, `ET_EXEC` ou `ET_DYN` (PIE estático, ver acima), sem intérprete e sem TLS. Só o PIE pode ter `PT_DYNAMIC`. Um `ET_EXEC` não pode ter segmentos na janela da pilha (os ~256 MiB abaixo de `0x0000_7FFF_FFFF_0000`). Até 16 `PT_LOAD`, nunca W+X, sem dois segmentos na mesma página, todos entre 1 MiB e `0x7FFF_FFFF_F000`. A entrada fica num segmento executável. Até 64 MiB de memória e até 16 MiB de ficheiro.
+- **Pilha:** 64 KiB, com página de guarda por baixo e RSP alinhado a 16 na entrada. O topo é aleatório desde a 8b (ver acima).
+- **No arranque do processo:** todos os registos a zero; ainda não há `argv`/`envp` (virão num contrato próprio).
+- **Números das syscalls:** 9–12, ver a tabela em `docs/FASE6.md` §3.
+- **Marcador:** `[proc] ELF loader and process_spawn self-test passed`.
+- **Para a CI do Codex:** um caso com `--initrd` que contenha um `/sbin/init` mínimo, e as linhas `[init] /sbin/init started` e o que esse init escrever.
+
+### Processos e user mode: `proc`, `mm::uspace`, `sched::spawn_user` (Fase 6b) — INSTÁVEL
+Fornece: CLAUDE. Usa: núcleo (6c/6d: syscalls, ELF loader).
+```rust
+pub fn UserSpace::new() -> Result<UserSpace, MapError>;               // metade do kernel partilhada
+pub fn UserSpace::map_page(&mut self, virt: u64, perm: UserPerm, contents: &[u8]) -> Result<(), MapError>;
+pub fn UserSpace::audit(&self) -> UserAudit;                          // U em tudo, sem W+X, nada abaixo de 1 MiB
+pub fn sched::spawn_user(name, process: Arc<Process>, rip: u64, rsp: u64) -> Result<ThreadId, SpawnError>;
+pub fn Process::kill(&self);                                          // morre na próxima volta a ring 3
+pub fn Process::status(&self) -> Status;                              // Running | Killed | Fault(vector)
+```
+- Layout: nada abaixo de `USER_MIN = 1 MiB`; código a partir de 4 MiB; pilha
+  com topo em `0x0000_7FFF_FFFF_0000`.
+- Uma exceção causada por código de user mata o processo (relatório só na
+  série, linha `[proc] user fault: …`).
+- Marcador de arranque: `[proc] user-mode self-test passed`.
+- Um programa acaba por `exit` (6c), por falha ou por `kill`.
+
+### Vários CPUs (Fase 9a, D-069)
+Fornece: CLAUDE (`kernel/src/arch/x86_64/smp.rs`). Usa: a CI.
+- **Pedido ao Limine:** `MpRequest` com flags 0 (xAPIC). O kernel nunca envia INIT/SIPI.
+- **Até 16 CPUs** (`gdt::MAX_CPUS`); os outros ficam parados.
+- **Marcador de arranque:** `[smp] O of R CPUs online (F refused, S skipped, T silent)`.
+  - `R`: CPUs que o Limine reportou;
+  - `O`: CPUs a correr o kernel (com o BSP);
+  - `F`: APs que arrancaram mas recusaram ficar online (proteção em falta ou APIC ID errado);
+  - `S`: não arrancados (acima de 16, ID ≥ 0xFF ou sem memória);
+  - `T`: não responderam a tempo.
+  - Com 1 CPU: `[smp] 1 of 1 CPUs online (0 refused, 0 skipped, 0 silent)`.
+- **Feature de teste** `selftest-smp-refuse`: o primeiro AP recebe um APIC ID esperado errado e tem de recusar. Com 4 CPUs: `3 of 4 CPUs online (1 refused, ...)`.
+- **Para a CI (Codex):** casos com `-smp 4` (como no #111) a esperar `4 of 4 CPUs online`, e com `-smp 4` mais `selftest-smp-refuse` a esperar `1 refused`.
+
+### KASLR (Fase 8c, D-068)
+Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine) e a CI.
+- **Formato do kernel:** `kitty-kernel` é um ELF64 `ET_DYN` (PIE) com `PT_DYNAMIC` e **só** relocações `R_X86_64_RELATIVE`, sem PLT. Quem o carrega tem de o relocar (o Limine fá-lo).
+- **Configuração do Limine** (`LIMINE_CONF` no `xtask`): `kaslr: yes` e `randomise_hhdm_base: yes`. Tirar uma delas desliga a proteção e o arranque avisa.
+- **Pedidos ao Limine:** o kernel envia um `PagingModeRequest` com 4 níveis exatos (sem ele o Limine ignora `randomise_hhdm_base`).
+- **Marcadores de arranque** (para a CI):
+  - `[kaslr] kernel base randomized by the bootloader` (ou `[kaslr] WARNING: kernel at its link address (KASLR is off)`);
+  - `[kaslr] direct map (HHDM) base randomized` (ou `[kaslr] WARNING: direct map (HHDM) at its fixed address`);
+  - `[kaslr] WARNING: no UMIP, ...` em CPUs sem UMIP.
+- **Garantia:** nenhum output (ecrã, série, user space) escreve a base do kernel nem a do HHDM. Ninguém deve presumir endereços do kernel.
 
 ## Planeadas (assinaturas propostas, podem mudar)
 

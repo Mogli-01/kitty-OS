@@ -3,3 +3,16 @@ name = "kitty-shell"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+
+[target.'cfg(target_os = "none")'.dependencies]
+kitty-syscall = { path = "../syscall" }
+
+[features]
+init-image = []
+
+[[bin]]
+name = "kitty-init"
+path = "src/bin/init.rs"
+required-features = ["init-image"]
+test = false
+bench = false
