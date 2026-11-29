@@ -2916,6 +2916,20 @@ Formato:
 - **Pendente** — CI e aprovação. A cobertura de DMA depende do #138.
   A validação em hardware físico continua pendente.
 
+### [2026-11-29] — CODEX (Pantufa e shell no mesmo arranque)
+
+- **Feito** — test-shell aceita --pantufa e espera a conclusão da
+  animação antes de enviar comandos. A matriz release usa esta opção
+  em BIOS e UEFI com quatro vCPUs.
+- **Testes** — passaram os dois firmwares em QEMU 10.0.13 sobre
+  main 13a7b01. O Pantufa terminou, a shell recebeu teclas e leu
+  etc/kitty.txt. Antes da sincronização passaram também os 17 testes
+  do xtask, fmt, Clippy do workspace e actionlint.
+- **Resultado** — o bloqueio em «A acordar: ficheiros» relatado pelo
+  utilizador não foi reproduzido nestes ensaios.
+- **Pendente** — CI do PR e diagnóstico do ambiente do utilizador se
+  o bloqueio persistir. O teste verifica a série e os comandos.
+
 ### [2026-11-29] — CLAUDE (Fase 9d-3a: interrupções MSI)
 - **Feito:**
   - MSI de um vetor para funções PCI reclamadas (`pci::claim::msi`, D-072): `enable_msi(handler)`, `disable_msi`, `msi_enabled`. O núcleo escolhe o vetor e compõe a mensagem (CPU de arranque, modo físico, fixa, por flanco).

@@ -153,8 +153,13 @@ fn main() -> ExitCode {
         eprintln!("xtask: choose one of --splash and --pantufa");
         return ExitCode::FAILURE;
     }
-    if (opts.splash || opts.pantufa) && !matches!(cmd.as_str(), "esp" | "iso" | "run") {
-        eprintln!("xtask: use --splash or --pantufa with esp, iso or run");
+    if (opts.splash || opts.pantufa)
+        && !matches!(cmd.as_str(), "esp" | "iso" | "run")
+        && !(cmd == "test-shell" && opts.pantufa)
+    {
+        eprintln!(
+            "xtask: use --splash or --pantufa with esp, iso or run (test-shell also accepts --pantufa)"
+        );
         return ExitCode::FAILURE;
     }
     let result = match cmd.as_str() {

@@ -151,6 +151,7 @@ cargo xtask shell-initrd
 cargo xtask run --release --initrd build/shell/shell.tar
 cargo xtask test-shell --release
 cargo xtask test-shell --release --bios
+cargo xtask test-shell --release --pantufa --cpus 4
 ```
 
 O arquivo contém o ELF estático `/sbin/init` e `etc/kitty.txt`.
