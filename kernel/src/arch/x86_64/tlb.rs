@@ -42,7 +42,8 @@ const TIMEOUT_CYCLES: u64 = 20_000_000_000;
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 static ADDRESS: AtomicU64 = AtomicU64::new(0);
-/// Pages from `ADDRESS` the current request covers (1..=MAX_RANGE_PAGES).
+/// Pages from `ADDRESS` the current request covers (1..=MAX_RANGE_PAGES,
+/// or 0 with `FULL_FLUSH`).
 static PAGES: AtomicU64 = AtomicU64::new(0);
 /// CPUs that must flush the current request (bit per index).
 static TARGETS: AtomicU32 = AtomicU32::new(0);
@@ -110,7 +111,7 @@ fn shootdown(address: u64, pages: u64) {
     PAGES.store(pages, Ordering::Relaxed);
     TARGETS.store(targets, Ordering::Relaxed);
     // Release: a target that sees this generation also sees the address
-    // and targets above (and the cleared PTE before them).
+    // pages and targets above (and the cleared PTE before them).
     let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     for cpu_index in 0..MAX_CPUS {
         if targets & (1 << cpu_index) != 0 {
