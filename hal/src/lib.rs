@@ -34,3 +34,38 @@ pub trait RegisterBlock {
     /// Writes a 64-bit register.
     fn write64(&self, offset: u64, value: u64) -> Option<()>;
 }
+
+/// Memory shared with a device that does DMA (bus mastering), granted to
+/// one driver by the kernel (D-072). Addressed by byte offset; accesses
+/// are volatile and naturally aligned, and `None` means out of range or
+/// misaligned.
+///
+/// The driver puts [`DmaMemory::device_address`] values in descriptors
+/// for its device. Those are **physical addresses**: never show them
+/// anywhere user space can see (serial debug output only).
+pub trait DmaMemory {
+    /// Size of the buffer in bytes.
+    fn len(&self) -> u64;
+    /// Whether the buffer is empty.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// The address the device must use for byte `offset` of the buffer.
+    fn device_address(&self, offset: u64) -> Option<u64>;
+    /// Reads one byte.
+    fn read8(&self, offset: u64) -> Option<u8>;
+    /// Reads a 16-bit value.
+    fn read16(&self, offset: u64) -> Option<u16>;
+    /// Reads a 32-bit value.
+    fn read32(&self, offset: u64) -> Option<u32>;
+    /// Reads a 64-bit value.
+    fn read64(&self, offset: u64) -> Option<u64>;
+    /// Writes one byte.
+    fn write8(&mut self, offset: u64, value: u8) -> Option<()>;
+    /// Writes a 16-bit value.
+    fn write16(&mut self, offset: u64, value: u16) -> Option<()>;
+    /// Writes a 32-bit value.
+    fn write32(&mut self, offset: u64, value: u32) -> Option<()>;
+    /// Writes a 64-bit value.
+    fn write64(&mut self, offset: u64, value: u64) -> Option<()>;
+}
