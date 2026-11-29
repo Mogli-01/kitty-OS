@@ -2561,3 +2561,15 @@ Formato:
   - IRQs de dispositivos nos APs (TPR e destino no I/O APIC);
   - medir a contenção do lock do scheduler antes de pensar em filas por CPU;
   - ronda de red team da Fase 9 na área do Codex.
+
+### [2026-11-29] — CLAUDE (Fase 9c: a falha em BIOS debug)
+- **Feito:**
+  - causa da falha intermitente `busy threads did not all exit` em BIOS debug (#134). Com os diagnósticos do Codex, a falha mostrou `exited=8` e `ticks=39`: nenhuma thread se perdeu, o sistema esteve parado uns 8 s. A medição nova mostrou que **um único** TLB shootdown esperou 14,47·10⁹ ciclos;
+  - mecanismo, confirmado no código do QEMU 8.2.2: em TCG, cada `pause` faz `cpu_loop_exit` e a thread do vCPU volta a apanhar o lock global do QEMU. Vários CPUs em *spin* com `pause` deixam sem esse lock um CPU parado em `hlt` que tem de acordar com um IPI, e também o PIT. Não é um bug do scheduler, mas o teste era o pior caso possível;
+  - correções: as threads ocupadas do teste fazem *spin* sem `pause`; as pilhas de threads mortas são libertadas com um só shootdown (8 vezes menos interrupções; medido: fase de saída de 13–15 para 5–6 milhões de ciclos em UEFI debug);
+  - revisões: #135 sem objeções; #136 sem bloqueios (invariante da revogação do DISPLAY a documentar); #134 (só diagnóstico) correto.
+- **Testes:** UEFI debug local 4 CPUs (25 repetições antes, 3 depois), `selftest-tlb-stale`, 1 CPU, release; BIOS debug na CI em várias repetições (ver o #132).
+- **Proteções de segurança alteradas:** nenhuma. O shootdown continua a terminar antes de as frames voltarem ao PMM.
+- **Para o Codex:** o #134 tem de ser rebaseado sobre o #132 (`smp_test.rs` mudou); a medição `SMP busy phase` aparece na série mesmo quando o teste passa.
+- **Notas:** esta máquina não corre testes BIOS (falta `xorriso`).
+
