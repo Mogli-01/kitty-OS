@@ -1538,3 +1538,23 @@ atrasar, o seguinte usa o tempo atual.
 As pegadas de memória, interrupções, drivers e ficheiros correspondem
 às etapas registadas no núcleo. A consola apresenta as mensagens
 guardadas assim que a lease acaba.
+
+### D-072 — Fase 9d: posse exclusiva de funções PCI e dos seus BAR (2026-11-29, CLAUDE)
+Pedido na issue #70: para ligar o virtio-blk, um driver precisa dos registos do dispositivo, de buffers de DMA e de bus mastering. Sem IOMMU, um dispositivo com bus mastering escreve em **qualquer** endereço físico. Por isso cada passo é uma concessão separada do núcleo, e esta decisão cobre só o primeiro.
+
+**Decidido (9d-1, este PR):**
+- `pci::claim::claim(addr) -> PciFunction`: posse exclusiva até ao fim do arranque, com no máximo 16 funções. O núcleo recusa:
+  - funções que não são endpoint (header type ≠ 0);
+  - as classes 03 (o ecrã é da consola e do DISPLAY), 06 (pontes) e 08 (PIC, DMA, IOMMU).
+- No `claim`, o núcleo **desliga o bus mastering** e mede os BAR com o decode desligado. O valor tudo a uns nunca fica ativo em cima de outra coisa. O decode volta como o firmware o deixou.
+- `PciFunction::map_bar(i) -> MmioRegion` (um `RegisterBlock`): cada BAR é dado uma só vez e mapeado sem cache. O BAR fica onde o firmware o pôs; o núcleo **nunca move BAR**. Recusa-se se:
+  - o tamanho não for potência de 2, ou passar de 256 MiB;
+  - estiver desalinhado ou com base 0;
+  - estiver abaixo de 1 MiB, ou na gama 0xFEC0_0000–0xFF00_0000 (I/O APIC, HPET, LAPIC), ou na página do LAPIC;
+  - estiver em cima de outro BAR mapeado, de RAM ou de memória do firmware (`map_mmio`).
+- Os drivers nunca recebem as portas de configuração nem escritas genéricas.
+
+**Próximo (9d-2):** páginas de DMA que pertencem à `PciFunction`, a zeros, vindas do PMM, com endereço de dispositivo e acesso com limites. `enable_bus_master` e `disable_bus_master` passam a existir. Uma página de DMA só se liberta com o bus mastering desligado (lido de volta), e só depois volta ao PMM. Interrupções (INTx/MSI) numa fase seguinte.
+
+**Limite conhecido:** sem IOMMU (VT-d fica para uma fase de segurança posterior), um driver pode pôr qualquer endereço físico num descritor. Os drivers são código do núcleo, em Rust seguro e revisto, nunca user space.
+

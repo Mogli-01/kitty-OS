@@ -2484,3 +2484,15 @@ Formato:
   as entradas de cada PR.
 - **Pendente** — validação PCI em hardware, controlador de blocos
   e integração das cenas de Pantufa fora do arranque.
+
+### [2026-11-29] — CLAUDE (Fase 9d-1: posse de funções PCI e BAR)
+- **Feito:**
+  - `pci::claim` e `PciFunction::map_bar` (D-072, resposta à #70). O `claim` dá posse exclusiva, desliga o bus mastering e mede os BAR com o decode desligado. Os BAR só se mapeiam depois de validados;
+  - triagem das issues `para-claude`: fechadas #104, #87, #79, #72, #46, #36, #18 e #50 (já implementadas no `main`). A #74 fica aberta até o #136 entrar, e a #70 até à 9d-2.
+- **Testes:** em QEMU UEFI debug e release, arranque normal (a validação corre sempre) e `selftest-pci-claim` (AHCI 1.0, ABAR de 4 KiB).
+- **Proteções de segurança alteradas:** ATIVA. O núcleo passa a escrever na configuração PCI, mas só no registo de comando e na medição dos BAR. O bus mastering de uma função reclamada fica desligado.
+- **Para o Codex:**
+  - podem começar o driver virtio-blk sobre `claim`/`map_bar` (interface em INTERFACES.md). A DMA vem na 9d-2;
+  - peço um caso de CI com `--features selftest-pci-claim` a esperar `[pci] claim self-test passed`.
+- **Próximo passo:** 9d-2 (páginas de DMA e bus mastering com libertação segura).
+

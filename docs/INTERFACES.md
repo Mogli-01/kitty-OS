@@ -388,6 +388,27 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   O núcleo reporta o número de funções. Com `selftest-pci-enumeration`
   reporta também os endereços PCI e as classes.
 
+### Posse de funções PCI e BAR (`arch::x86_64::pci::claim`) — INSTÁVEL
+Fornece: CLAUDE (issue #70, D-072). Usa: CODEX (drivers de dispositivos PCI, por exemplo o virtio-blk).
+```rust
+pub fn claim(addr: PciAddress) -> Result<PciFunction, ClaimError>;
+impl PciFunction {
+    pub fn address(&self) -> PciAddress;
+    pub fn class(&self) -> (u8, u8, u8);          // classe, subclasse, prog-if
+    pub fn bar(&self, index: usize) -> Bar;       // Bar::None | Io { base, len } | Memory { base, len, prefetchable }
+    pub fn map_bar(&mut self, index: usize) -> Result<MmioRegion, BarError>; // uma vez por BAR; liga o decode de memória
+}
+// ClaimError: Config(ConfigError) | NotClaimable | AlreadyClaimed | TooMany
+// BarError:   NoSuchBar | NotMemory | Invalid | Protected | AlreadyMapped | NoRoom
+```
+- **Posse:** uma função tem um só dono até ao fim do arranque. Não se reclamam pontes, controladores de ecrã nem periféricos de sistema (classes 03, 06 e 08).
+- **Bus mastering:** fica **desligado** desde o `claim`; o dispositivo não consegue fazer DMA. A concessão de DMA vem na 9d-2 (D-072).
+- **BAR:** o tamanho é medido no `claim` (o driver lê-o com `bar(i)`). `map_bar` só aceita BAR de memória tal como o firmware os pôs; as recusas estão em D-072. A `MmioRegion` está limitada ao tamanho do BAR: os acessos fora do intervalo ou desalinhados devolvem `None`.
+- **Ainda não há:** BAR de I/O, interrupções (INTx/MSI), DMA nem escritas de configuração para drivers.
+- **Marcadores:**
+  - a validação das regras dos BAR (sem hardware) e a recusa do host bridge correm em cada arranque, dentro do autoteste de validação PCI;
+  - a feature `selftest-pci-claim` (só QEMU q35) reclama o AHCI em 00:1f.2, recusa um segundo `claim`, recusa o BAR de I/O, mapeia o ABAR uma vez e lê o registo de versão. Escreve na série `[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR N bytes mapped once, version 0x...`.
+
 ### UART para drivers: COM2 (`LegacyDevice::Com2`) — INSTÁVEL
 Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).
 - O driver reclama `legacy::claim(LegacyDevice::Com2)`, que dá um `PortBlock` com os offsets 0–7 a partir de 0x2F8, e regista a IRQ com `arch::irq::register_isa(3, handler)`.
