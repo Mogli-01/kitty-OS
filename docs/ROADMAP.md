@@ -132,6 +132,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Cobertura de arranque SMP em QEMU | CODEX | Em revisão sobre o #118. A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
 | Descoberta de dispositivos PCI | CODEX | Enumeração só de leitura (#110, #92), incluindo o barramento principal e uma placa atrás de uma ponte no QEMU. Validação em hardware real pendente |
 | Sistema de ficheiros em disco | CODEX | Leitor FAT32 só de leitura no #84. Partições GPT com validação e vistas limitadas em revisão. Leitura GPT → FAT32 verificada no host. Ligação ao VFS e ao driver de blocos pendente |
+| Posse de funções PCI, BAR, DMA e bus mastering para drivers (D-072) | CLAUDE | EM CURSO: 9d-1 (posse exclusiva e BAR validados) feita; falta 9d-2 (páginas de DMA e bus mastering) |
 | Mais drivers (AHCI/NVMe, rede) | CODEX | TODO |
 | Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | Em revisão no #131, sobre o #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |
 

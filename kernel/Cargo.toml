@@ -37,6 +37,8 @@ selftest-irq-pit = []
 # QEMU-only PCI topology checks (host bridge present, 255:31.7 empty).
 # Real machines guarantee neither, so normal boots only detect (#92).
 selftest-pci-topology = []
+# Phase 9d (QEMU q35 only): claim the AHCI controller and map its ABAR.
+selftest-pci-claim = []
 # Phase 9a: the first AP is given a wrong expected APIC ID and must refuse
 # to go online (run with several CPUs; expect "1 refused").
 selftest-smp-refuse = []
