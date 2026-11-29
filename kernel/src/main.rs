@@ -254,7 +254,7 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     }
     #[cfg(feature = "selftest-pci-claim")]
     match arch::x86_64::pci::claim::qemu_selftest() {
-        Ok((len, version, port)) => {
+        Ok((len, version, port, vector)) => {
             console::debug_print(format_args!(
                 "[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR {} bytes mapped once, version {:#010x}
 ",
@@ -264,6 +264,11 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
                 "[pci] DMA self-test passed: IDENTIFY written by the device on AHCI port {}, page not freeable with bus mastering on, freed once off, then retired
 ",
                 port
+            ));
+            console::debug_print(format_args!(
+                "[pci] MSI self-test passed: IDENTIFY completion delivered as MSI on vector {:#04x}, MSI off and vector released
+",
+                vector
             ));
         }
         Err(why) => panic!("PCI claim self-test failed: {}", why),

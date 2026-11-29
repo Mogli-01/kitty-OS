@@ -225,7 +225,12 @@ pub fn arch::irq::unregister_local(vector: Vector) -> Result<(), IrqError>;
   `unregister_local`. Uma interrupção já a caminho que chegue depois
   encontra o vetor sem handler: conta como inesperada e **recebe na mesma o
   EOI** (regra de EOI por origem, D-039), por isso o APIC nunca fica preso.
-- O EOI é do núcleo, como para todas as fontes de dispositivo.
+- O EOI é do núcleo, como para todas as fontes de dispositivo. É sempre
+  uma escrita no EOI do local APIC, também com o PIC ativo: com o PIC, um
+  vetor 0x30–0xEF só pode vir do local APIC (9d-3a), e um EOI no PIC
+  terminaria outra interrupção qualquer.
+- O MSI das funções PCI (`PciFunction::enable_msi`) usa esta função por
+  dentro; os drivers PCI não a chamam diretamente.
 - Pode ser chamado antes ou depois do `sti`. Só o CPU de arranque nesta
   fase (o timer local é por CPU: com SMP, Fase 9, cada CPU regista o seu).
 
@@ -458,12 +463,17 @@ impl PciFunction {
     pub fn disable_bus_master(&mut self) -> Result<(), DmaError>;   // lido de volta + PCIe sem transações pendentes
     pub fn bus_master_enabled(&self) -> Result<bool, DmaError>;
     pub fn free_dma(&mut self, buffer: DmaBuffer) -> Result<(), (DmaBuffer, DmaError)>;
+    // 9d-3a (claim::msi)
+    pub fn enable_msi(&mut self, handler: IrqHandler) -> Result<Vector, MsiError>;
+    pub fn disable_msi(&mut self) -> Result<(), MsiError>;   // lido de volta; só então liberta o vetor
+    pub fn msi_enabled(&self) -> Result<bool, MsiError>;
 }
 impl kitty_hal::DmaMemory for DmaBuffer { /* len, device_address, read8..64(&self), write8..64(&mut self) */ }
 // ClaimError: Config(ConfigError) | NotClaimable | AlreadyClaimed | TooMany
 // BarError:   NoSuchBar | NotMemory | Invalid | Protected | AlreadyMapped | NoRoom
 // DmaReach:   Below4G | Anywhere
-// DmaError:   BadLength | NoMemory | Quota | BusMasterOn | Busy | WrongOwner | Config
+// DmaError:   BadLength | NoMemory | Quota | BusMasterOn | Busy | WrongOwner | Retired | Config
+// MsiError:   NoCapability | NoLocalApic | NoVector | AlreadyEnabled | NotEnabled | Config
 ```
 - **Posse:** uma função tem um só dono até ao fim do arranque. Não se reclamam pontes, controladores de ecrã nem periféricos de sistema (classes 03, 06 e 08).
 - **Bus mastering:** fica **desligado** desde o `claim`. Só o dono o liga, com `enable_bus_master`. O `map_bar` não lhe mexe. Largar a `PciFunction` desliga-o.
@@ -475,15 +485,24 @@ impl kitty_hal::DmaMemory for DmaBuffer { /* len, device_address, read8..64(&sel
   - **Só no fim:** depois do primeiro `free_dma` bem-sucedido, o `enable_bus_master` devolve `Retired` para sempre. Enquanto o dispositivo trabalha, os buffers reutilizam-se, não se libertam.
   - Um `DmaBuffer` largado sem `free_dma` fica perdido de propósito: nunca volta ao PMM.
   - Ordem com o dispositivo: as escritas no buffer são voláteis e o x86 não as reordena com a escrita seguinte num registo (UC), como a campainha de uma fila. Não é preciso `fence` no x86. Ainda assim, um driver portável usa `core::sync::atomic::fence(Release)` antes da campainha.
+- **Interrupções MSI (9d-3a):**
+  - O `claim` desliga o MSI e o MSI-X, deixe o firmware o que deixar. Uma lista de capacidades malformada faz o `claim` devolver `NotClaimable`.
+  - `enable_msi(handler)`: o **núcleo** escolhe o vetor (0x30–0xEF) e compõe a mensagem. O destino é sempre o CPU de arranque, em modo físico, entrega fixa, por flanco. Só um vetor por função. Liga também o bit INTx Disable do registo de comando.
+  - Uma MSI é uma escrita do dispositivo na memória, por isso **só chega com o bus mastering ligado**.
+  - O handler segue as regras de `irq` (curto, sem bloquear; o EOI é do núcleo). Tem de confirmar no estado do dispositivo se há trabalho: pode ser chamado uma vez sem nada para fazer, por uma mensagem atrasada de um dono anterior do vetor.
+  - `disable_msi()` só liberta o vetor depois de ler o MSI como desligado. Largar a `PciFunction` desliga-o.
+  - Se o MSI ou o MSI-X não desligarem (no `claim` ou depois de um `enable_msi` falhado), `enable_bus_master` e `enable_msi` devolvem `Config` para sempre.
+  - `NoLocalApic` em máquinas em modo x2APIC, em que o CPU de arranque não serve IPIs, ou em que o seu APIC ID não cabe numa mensagem (> 0xFE). Ainda não há MSI-X (o virtio-pci do QEMU só tem MSI-X: vem na 9d-3b) nem INTx.
 - **Decode:** o `claim` também desliga o decode de memória e de I/O. O de memória só volta com o primeiro `map_bar` bem-sucedido. Antes disso o dispositivo não responde nos seus BAR.
 - **BAR:** o tamanho é medido no `claim` (o driver lê-o com `bar(i)`). `map_bar` só aceita BAR de memória tal como o firmware os pôs; as recusas estão em D-072. Como o decode de memória liga todos os BAR da função, o `map_bar` recusa (`Protected`) se **qualquer** BAR de memória da função for inválido, mesmo que não seja o pedido. A `MmioRegion` está limitada ao tamanho do BAR: os acessos fora do intervalo ou desalinhados devolvem `None`.
 - **Endereços físicos:** `bar(i)` devolve bases físicas. Os drivers não as podem mostrar no ecrã (só na série).
-- **Ainda não há:** BAR de I/O, interrupções (INTx/MSI) nem escritas de configuração para drivers.
+- **Ainda não há:** BAR de I/O, MSI-X, INTx nem escritas de configuração para drivers.
 - **Marcadores:**
   - a validação das regras dos BAR (sem hardware) e a recusa do host bridge correm em cada arranque, dentro do autoteste de validação PCI;
   - a feature `selftest-pci-claim` (só QEMU q35) reclama o AHCI em 00:1f.2, recusa um segundo `claim`, recusa o BAR de I/O, mapeia o ABAR uma vez e lê o registo de versão. Escreve na série `[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR N bytes mapped once, version 0x...`;
   - a mesma feature envia depois um IDENTIFY por DMA ao primeiro porto AHCI com um dispositivo e escreve `[pci] DMA self-test passed: IDENTIFY written by the device on AHCI port N, page not freeable with bus mastering on, freed once off, then retired`;
-  - as regras dos buffers de DMA correm em cada arranque, dentro do autoteste de validação PCI.
+  - com a mesma feature, o IDENTIFY acaba numa interrupção MSI verdadeira, e o EOI no local APIC é confirmado pelo registo ISR. Escreve `[pci] MSI self-test passed: IDENTIFY completion delivered as MSI on vector 0x.., MSI off and vector released`;
+  - as regras dos buffers de DMA e a composição das mensagens MSI correm em cada arranque, dentro do autoteste de validação PCI.
 
 ### UART para drivers: COM2 (`LegacyDevice::Com2`) — INSTÁVEL
 Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).

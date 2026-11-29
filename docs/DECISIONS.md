@@ -1619,11 +1619,27 @@ Pedido na issue #70: para ligar o virtio-blk, um driver precisa dos registos do 
   - em cada arranque, as regras dos buffers (tamanhos, limites, alinhamento, zeros, contas). O caso "largado sem `free_dma`" perde 1 página de propósito;
   - com `selftest-pci-claim` (q35), o AHCI escreve por DMA a resposta a um IDENTIFY numa página nossa. A página não se liberta com o bus mastering ligado e liberta-se depois de desligado. Experiência feita à mão: sem `enable_bus_master`, o IDENTIFY não completa (o QEMU respeita o bit).
 
-**A seguir:** interrupções dos dispositivos (INTx/MSI), BAR de I/O se algum driver precisar, IOMMU (VT-d) numa fase de segurança.
+**Decidido (9d-3a, MSI):**
+- Interrupções de dispositivos PCI começam por **MSI**, não por INTx. Com MSI, o dispositivo escreve uma mensagem na janela do local APIC (0xFEE0_0000) e a interrupção chega diretamente ao CPU, sem linhas partilhadas nem I/O APIC. O INTx ficaria preso ao controlador ativo (PIC ou I/O APIC, este na área do Codex), com linhas partilhadas e por nível.
+- O **núcleo** compõe a mensagem: o driver dá um handler e recebe o vetor (`irq::register_local`, 0x30–0xEF). O destino é o CPU de arranque, em modo físico, entrega fixa, por flanco. Assim um driver não escolhe um vetor de exceção, de IPI (0xF1–0xF3) nem o de outro driver.
+- Só um vetor por função (Multiple Message Enable a 0). Os outros ficam mascarados quando o dispositivo tem máscara por vetor. Ligar o MSI liga também o INTx Disable.
+- O `claim` desliga o MSI e o MSI-X: uma mensagem que o firmware tenha programado iria parar a um vetor que o núcleo já deu a outro. Uma lista de capacidades malformada recusa o `claim` (`NotClaimable`), porque não se pode mostrar que o MSI ficou desligado.
+- `disable_msi` só liberta o vetor depois de ler o MSI desligado. Se não conseguir, o vetor fica reservado para sempre: é melhor perder um vetor do que entregar mensagens a um handler novo.
+- Revisão de segurança da 9d-3a (4 problemas baixos, todos corrigidos):
+  - o `claim` confirma, lendo de volta, que o MSI e o MSI-X ficaram desligados. Se algum não desligar, a função fica marcada: `enable_bus_master` e `enable_msi` devolvem `Config` para sempre, porque sem bus mastering não sai nenhuma mensagem;
+  - o mesmo acontece se um `enable_msi` falhar e o MSI não desligar. O vetor fica reservado e não se reserva outro em cada nova tentativa;
+  - numa capacidade de 64 bits, lê-se de volta que a metade alta do endereço ficou a 0. Uma metade alta antiga apontaria a mensagem para a RAM;
+  - só há MSI se o CPU de arranque servir IPIs (`smp`): isso garante que o APIC ID que o Limine indicou é mesmo o do seu local APIC, e não o de um AP parado com outra IDT.
+- **EOI:** com o PIC ativo (o caso por omissão), um vetor 0x30–0xEF só pode vir do local APIC, por isso o `irq::dispatch` faz o EOI no local APIC. Antes ia para o PIC: terminaria outra interrupção do PIC e deixaria o bit ISR do vetor ligado no APIC, bloqueando esse vetor e todos os de prioridade abaixo. Isto também corrige o `register_local` com o PIC ativo.
+- Autoteste com `selftest-pci-claim`: o IDENTIFY do AHCI acaba numa MSI verdadeira no vetor escolhido, e o bit ISR do local APIC lê-se desligado depois. Experiência feita à mão: com o EOI enviado ao PIC, o teste falha ("MSI was not acknowledged at the local APIC").
+
+**A seguir:** MSI-X (9d-3b: o virtio-pci do QEMU só tem MSI-X, com a tabela e o PBA num BAR; essas páginas não podem ir para o driver no `map_bar`, porque senão ele escolheria o endereço e o vetor), INTx se algum dispositivo não tiver MSI, BAR de I/O se algum driver precisar, IOMMU (VT-d) numa fase de segurança.
 
 **Limites conhecidos:**
 - Sem IOMMU (VT-d fica para uma fase de segurança posterior), um driver pode pôr qualquer endereço físico num descritor. Com o bus mastering ligado, o dispositivo lê e escreve onde o descritor mandar. Os drivers são código do núcleo, em Rust seguro e revisto, nunca user space. `free_dma` protege as páginas que o núcleo **dá**, não a memória que um driver com bugs aponte por engano.
 - Um dispositivo que espelhe o seu espaço de configuração num BAR poderia voltar a ligar o bus mastering.
+- Sem remapeamento de interrupções (parte do VT-d), um dispositivo com bus mastering pode escrever na janela do APIC **qualquer** mensagem, com qualquer vetor (incluindo os de IPI ou de exceção). O núcleo controla o que um dispositivo correto envia, não um hostil.
+- MSI só com o local APIC em modo xAPIC e com o APIC ID do CPU de arranque ≤ 0xFE. Em x2APIC, `enable_msi` devolve `NoLocalApic`. Todas as MSI vão para o CPU de arranque.
 - Funções que ninguém reclama ficam como o firmware as deixou (o bus mastering pode estar ligado).
 - Estas verificações protegem contra **firmware mal configurado**, não contra hardware hostil: um dispositivo hostil pode responder em qualquer endereço, digam o que disserem os seus BAR.
 - A procura de vizinhos só percorre a árvore que começa no barramento 0. Máquinas com vários barramentos raiz (outro socket, outro root complex) ficam de fora até haver suporte de MCFG/ACPI para eles.

@@ -21,10 +21,14 @@
 //! to the BAR's length, never the configuration ports. BAR addresses are
 //! kept as firmware assigned them: the kernel never moves a BAR.
 //!
-//! DMA buffers and the bus mastering switch are in [`dma`] (9d-2).
-//! Not here yet: I/O BARs and interrupts (INTx/MSI).
+//! DMA buffers and the bus mastering switch are in [`dma`] (9d-2),
+//! message signalled interrupts in [`msi`] (9d-3a). A claim turns MSI and
+//! MSI-X off, so nothing the firmware programmed can fire into a vector
+//! the kernel handed to someone else. Not here yet: I/O BARs, MSI-X and
+//! INTx.
 
 pub mod dma;
+pub mod msi;
 
 use crate::arch::x86_64::cpu;
 use crate::mm::addr::PhysAddr;
@@ -41,6 +45,11 @@ const BAR0: u8 = 0x10;
 const CMD_IO: u32 = 1 << 0;
 const CMD_MEMORY: u32 = 1 << 1;
 const CMD_BUS_MASTER: u32 = 1 << 2;
+/// Status bit 4 (in the command dword): the function has a capability
+/// list.
+const STATUS_CAP_LIST: u32 = 1 << 20;
+/// Offset of the first capability pointer.
+const CAP_POINTER: u8 = 0x34;
 
 /// Base classes that are never claimable: display (03, the console's
 /// framebuffer), bridge (06), base system peripherals (08: PIC, DMA
@@ -120,6 +129,48 @@ pub struct PciFunction {
     /// Set by the first successful `dma::free_dma`: bus mastering never
     /// comes back on (the device may still hold the freed addresses).
     dma_retired: bool,
+    /// Offset of the MSI capability, if any (found at claim time).
+    msi_cap: Option<u8>,
+    /// Vector of the enabled MSI, if any (`msi::enable_msi`).
+    msi_vector: Option<crate::arch::x86_64::irq::Vector>,
+    /// An MSI or MSI-X enable bit would not clear (at claim time, or after
+    /// a failed `enable_msi`): the device may send messages nobody chose,
+    /// so bus mastering and MSI are refused for good (`Config`).
+    interrupts_stuck: bool,
+}
+
+/// The capability list points into the header or loops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BadCapabilityList;
+
+/// Offset of capability `id` in the conventional list: `Ok(None)` if the
+/// function has none. A list that points into the header or loops is an
+/// error, never "absent": callers must not fail open. The walk is bounded
+/// (48 entries fit in 192 bytes), so a looping list cannot hang the
+/// kernel.
+pub(super) fn find_capability(
+    m: &Mechanism,
+    address: PciAddress,
+    id: u8,
+) -> Result<Option<u8>, BadCapabilityList> {
+    if m.read32(address, COMMAND) & STATUS_CAP_LIST == 0 {
+        return Ok(None);
+    }
+    let mut pointer = (m.read32(address, CAP_POINTER) & 0xFC) as u8;
+    for _ in 0..48 {
+        if pointer == 0 {
+            return Ok(None);
+        }
+        if pointer < 0x40 {
+            return Err(BadCapabilityList);
+        }
+        let header = m.read32(address, pointer);
+        if header & 0xFF == u32::from(id) {
+            return Ok(Some(pointer));
+        }
+        pointer = ((header >> 8) & 0xFC) as u8;
+    }
+    Err(BadCapabilityList)
 }
 
 /// Claims the function at `address`. Turns its bus mastering off and
@@ -127,6 +178,11 @@ pub struct PciFunction {
 pub fn claim(address: PciAddress) -> Result<PciFunction, ClaimError> {
     // Classify first (read-only), so a refused function is never touched.
     let class = classify(address)?;
+    // Read-only too: a malformed capability list means MSI cannot be shown
+    // to be off, so the claim is refused.
+    let interrupts = with_mechanism(|m| msi::find(m, address))
+        .map_err(ClaimError::Config)?
+        .map_err(|_| ClaimError::NotClaimable)?;
 
     {
         let mut claims = CLAIMS.lock();
@@ -140,13 +196,18 @@ pub fn claim(address: PciAddress) -> Result<PciFunction, ClaimError> {
         *slot = Some(address);
     }
 
-    let bars = with_mechanism(|m| size_bars(m, address)).map_err(ClaimError::Config)?;
+    let (quiet, bars) =
+        with_mechanism(|m| (msi::quiet(m, address, interrupts), size_bars(m, address)))
+            .map_err(ClaimError::Config)?;
     Ok(PciFunction {
         address,
         class,
         bars,
         mapped: 0,
         dma_retired: false,
+        msi_cap: interrupts.msi,
+        msi_vector: None,
+        interrupts_stuck: !quiet,
     })
 }
 
@@ -369,8 +430,10 @@ impl PciFunction {
 impl Drop for PciFunction {
     /// The claim is never given back, but the device stops DMA: bus
     /// mastering off. Its DMA buffers can no longer be freed (they need the
-    /// function) and stay leaked, which is safe.
+    /// function) and stay leaked, which is safe. An enabled MSI goes off
+    /// first and its vector is released (`msi`).
     fn drop(&mut self) {
+        self.drop_msi();
         let address = self.address;
         let _ = with_mechanism(|m| {
             let command = m.read32(address, COMMAND) & 0xFFFF;
@@ -501,6 +564,7 @@ pub fn validation_selftest() -> Result<(), &'static str> {
         }
     }
     dma::validation_selftest()?;
+    msi::validation_selftest()?;
     // Read-only: `classify`, never `claim` (which writes the command
     // register), so a machine with an unusual 00:00.0 is not touched.
     let host = PciAddress::new(0, 0, 0).map_err(|_| "00:00.0 refused")?;
@@ -513,10 +577,10 @@ pub fn validation_selftest() -> Result<(), &'static str> {
 /// QEMU matrix only (feature `selftest-pci-claim`): claims the q35 AHCI
 /// controller (00:1f.2), refuses a second claim, refuses its I/O BAR,
 /// maps its ABAR (BAR 5) and reads the AHCI version register. Returns the
-/// BAR length and the version. Then the DMA self-test (`dma`), which
-/// returns the AHCI port used.
+/// BAR length and the version. Then the DMA and MSI self-test (`dma`),
+/// which returns the AHCI port and the MSI vector used.
 #[cfg(feature = "selftest-pci-claim")]
-pub fn qemu_selftest() -> Result<(u64, u32, u8), &'static str> {
+pub fn qemu_selftest() -> Result<(u64, u32, u8, u8), &'static str> {
     let ahci = PciAddress::new(0, 0x1F, 2).map_err(|_| "bad address")?;
     let mut function = claim(ahci).map_err(|_| "could not claim 00:1f.2")?;
     if function.class() != (0x01, 0x06, 0x01) {
@@ -542,6 +606,6 @@ pub fn qemu_selftest() -> Result<(u64, u32, u8), &'static str> {
     if version >> 16 == 0 {
         return Err("implausible AHCI version");
     }
-    let port = dma::qemu_selftest(&mut function, &abar)?;
-    Ok((len, version, port))
+    let (port, vector) = dma::qemu_selftest(&mut function, &abar)?;
+    Ok((len, version, port, vector))
 }
