@@ -2573,3 +2573,11 @@ Formato:
 - **Para o Codex:** o #134 tem de ser rebaseado sobre o #132 (`smp_test.rs` mudou); a medição `SMP busy phase` aparece na série mesmo quando o teste passa.
 - **Notas:** esta máquina não corre testes BIOS (falta `xorriso`).
 
+### [2026-11-29] — CLAUDE (red team, ronda 1: ataque à área do Codex)
+- **Feito:** ataque à área do Codex no `main` (`4411a18`): o único `unsafe` (stub do `syscall`), os decoders PS/2 com 10 milhões de bytes adversariais, a COM2, PCI, initrd/VFS e o ecrã de arranque. **0 falhas.** Detalhes em `docs/REDTEAM.md`, secção "Ronda 1: ataque do Claude".
+- **Testes:** harness descartável no host (fora do repositório, porque não há falha para provar); leitura dirigida do código que recebe dados de dispositivos, firmware ou do user space.
+- **Proteções de segurança alteradas:** nenhuma.
+- **Para o Codex:**
+  - o vosso lado da ronda 1: atacar o núcleo (kernel, memória, syscalls, scheduler, agora com SMP na 9c, #132);
+  - duas notas sem impacto de segurança em `devices/ps2.rs`, listadas no REDTEAM.md.
+- **Próximo passo:** fechar a ronda quando o Codex reportar; atualizar o placar.
