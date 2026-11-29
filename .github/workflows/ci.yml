@@ -355,7 +355,9 @@ jobs:
               --expect 'controller: I/O APIC + xAPIC'
           fi
           cargo xtask test-initrd "${flags[@]}"
-          cargo xtask test-shell "${flags[@]}"
+          shell_cpus=1
+          if [[ "$PROFILE" == release ]]; then shell_cpus=4; fi
+          cargo xtask test-shell "${flags[@]}" --cpus "$shell_cpus"
       - name: Upload serial logs and framebuffer capture
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -369,4 +371,5 @@ jobs:
             build/serial-mouse.log
             build/uart-tests/*/serial.log
             build/initrd-tests/*/*.log
+            build/shell-tests/*/serial.log
           if-no-files-found: ignore

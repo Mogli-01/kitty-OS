@@ -846,6 +846,8 @@ Fornece: CLAUDE (`kernel/src/arch/x86_64/smp.rs`). Usa: a CI.
   uma passagem para Ring 3 num AP. O cenário `selftest-xapic` verifica
   as passagens e os processos sem timer periódico. Os ensaios de recusa
   e limite confirmam que o scheduler usa apenas os CPUs admitidos.
+  A shell em release é verificada com quatro CPUs. O xtask aguarda pelo
+  fim do arranque antes de enviar comandos.
 
 ### KASLR (Fase 8c, D-068)
 Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine) e a CI.

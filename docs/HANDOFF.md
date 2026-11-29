@@ -2580,5 +2580,9 @@ Formato:
 - **Testes** — passaram 13 casos da matriz em QEMU 10.0.13, 24 repetições
   do autoteste de prioridades com um e quatro CPUs e a shell em Ring 3
   com quatro CPUs em BIOS e UEFI release. Passaram fmt, Clippy e actionlint.
+- **Shell** — o xtask aguarda pelo fim do arranque antes de enviar
+  comandos. A CI verifica quatro CPUs em release e um em debug.
+  Passaram oito ensaios locais da shell nos dois firmwares, nos dois
+  perfis e com um e quatro CPUs. Passaram 17 testes do xtask no host.
 - **Pendente** — rever a cobertura sobre o #132 e integrar a cadeia
   da Fase 9b e 9c em `main` depois da CI e da aprovação humana.
