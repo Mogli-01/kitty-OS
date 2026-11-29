@@ -124,9 +124,37 @@ pub struct InputEvent {
     pub dy: i32,
 }
 
+/// The framebuffer description returned by `display_map`. The visible
+/// bytes start at `base` and cover exactly `len = pitch * height`. Closing
+/// the DISPLAY handle invalidates the address. Values are little-endian.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(C)]
+pub struct DisplayInfo {
+    pub base: u64,
+    pub len: u64,
+    pub width: u32,
+    pub height: u32,
+    pub pitch: u32,
+    /// 1 = BGRA8888, 0 = use the channel masks.
+    pub format: u32,
+    /// Channel values pack the bit shift in the high byte and size in the low byte.
+    pub red: u16,
+    pub green: u16,
+    pub blue: u16,
+    pub reserved: u16,
+}
+
+/// `handle_info` kind for the exclusive framebuffer capability.
+pub const DISPLAY_KIND: u32 = 6;
+/// The optional DISPLAY handle supplied to `/sbin/init`.
+pub const INIT_DISPLAY: Handle = Handle::from_raw(3);
+
 const _: () = {
     assert!(core::mem::size_of::<Grant>() == 16);
     assert!(core::mem::offset_of!(Grant, reserved) == 12);
     assert!(core::mem::size_of::<InputEvent>() == 24);
     assert!(core::mem::offset_of!(InputEvent, dx) == 16);
+    assert!(core::mem::size_of::<DisplayInfo>() == 40);
+    assert!(core::mem::offset_of!(DisplayInfo, red) == 32);
+    assert!(core::mem::offset_of!(DisplayInfo, reserved) == 38);
 };

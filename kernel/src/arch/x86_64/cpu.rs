@@ -600,6 +600,18 @@ pub unsafe fn program_pat() {
     unsafe { wrmsr(MSR_PAT, PAT_VALUE) };
 }
 
+/// Orders writes to write-combining memory before a change of owner.
+pub(crate) fn finish_wc_writes() {
+    // SAFETY: SFENCE changes only memory ordering. It is mandatory on x86-64.
+    // Do not use nomem: the compiler must keep the stores before the fence.
+    unsafe { asm!("sfence", options(nostack, preserves_flags)) }
+}
+
+/// Reads the PAT programmed on this CPU.
+pub(crate) fn read_pat() -> u64 {
+    rdmsr(MSR_PAT)
+}
+
 /// Physical address of the current top-level page table (CR3).
 pub fn read_cr3() -> u64 {
     let cr3: u64;

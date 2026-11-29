@@ -37,6 +37,8 @@ impl Console for SerialPort {
 struct Consoles {
     serial: Option<SerialPort>,
     fb: Option<FbConsole>,
+    /// Whether the framebuffer can be mapped into a user address space.
+    display_available: bool,
     /// Whether the framebuffer is lent out (`lend_framebuffer`).
     lent: bool,
     /// Text written while the framebuffer was lent, replayed on return
@@ -55,6 +57,7 @@ impl Write for Consoles {
         }
         if let Some(fb) = self.fb.as_mut() {
             fb.write_str(s);
+            crate::arch::x86_64::cpu::finish_wc_writes();
         } else if self.lent {
             self.remember_framebuffer_text(s, false);
         }
@@ -71,6 +74,7 @@ const PENDING_CHARS: usize = 16 * 1024 / core::mem::size_of::<(char, bool)>();
 static CONSOLES: IrqSpinLock<Consoles> = IrqSpinLock::new(Consoles {
     serial: None,
     fb: None,
+    display_available: false,
     lent: false,
     pending: VecDeque::new(),
     user_at_line_start: true,
@@ -88,7 +92,11 @@ pub fn register(console: Box<dyn Console>) {
 pub fn init(framebuffer: Option<FrameBuffer>) {
     let mut consoles = CONSOLES.lock();
     consoles.serial = SerialPort::init_com1();
+    consoles.display_available = framebuffer
+        .as_ref()
+        .is_some_and(|fb| fb.display_region().is_some());
     consoles.fb = framebuffer.map(FbConsole::new);
+    crate::arch::x86_64::cpu::finish_wc_writes();
 }
 
 /// Pixel layout of the lent framebuffer.
@@ -167,16 +175,36 @@ impl FramebufferLease {
     /// Draws a rectangle, clipped to the visible framebuffer.
     pub fn fill_rect(&mut self, x: usize, y: usize, width: usize, height: usize, pixel: u32) {
         if let Some(fb) = self.fb.as_mut() {
-            fb.fill_rect(x, y, width, height, pixel);
+            crate::sync::without_preemption(|| {
+                fb.fill_rect(x, y, width, height, pixel);
+                crate::arch::x86_64::cpu::finish_wc_writes();
+            });
         }
     }
 
-    /// The visible pixel memory: `pitch * height` bytes, row by row.
-    pub fn pixels_mut(&mut self) -> &mut [u8] {
-        match self.fb.as_mut() {
-            Some(fb) => fb.pixels_mut(),
-            None => &mut [],
-        }
+    /// Borrows the visible pixels until the closure returns. The closure
+    /// must not sleep or yield. Outstanding WC stores are ordered before
+    /// this thread can migrate.
+    pub fn with_pixels_mut<R>(&mut self, f: impl FnOnce(&mut [u8]) -> R) -> R {
+        crate::sync::without_preemption(|| {
+            let pixels = self
+                .fb
+                .as_mut()
+                .map_or(&mut [][..], FrameBuffer::pixels_mut);
+            let result = f(pixels);
+            crate::arch::x86_64::cpu::finish_wc_writes();
+            result
+        })
+    }
+
+    pub(crate) fn display_region(&self) -> Option<crate::arch::x86_64::boot::FramebufferRegion> {
+        self.fb.as_ref()?.display_region()
+    }
+
+    pub(crate) fn scrub_for_display(&mut self) -> bool {
+        crate::sync::without_preemption(|| {
+            self.fb.as_mut().is_some_and(FrameBuffer::scrub_for_display)
+        })
     }
 }
 
@@ -193,7 +221,11 @@ impl Drop for FramebufferLease {
         let earlier = core::mem::replace(&mut CONSOLES.lock().pending, fresh);
         // 2. Redraw without the lock: only the last screenful of text, so
         //    there is no scrolling.
-        let mut console = FbConsole::new(fb);
+        let mut console = crate::sync::without_preemption(|| {
+            let console = FbConsole::new(fb);
+            crate::arch::x86_64::cpu::finish_wc_writes();
+            console
+        });
         let skip = earlier
             .iter()
             .enumerate()
@@ -204,7 +236,10 @@ impl Drop for FramebufferLease {
             .filter(|&(_, &(ch, _))| ch == '\n')
             .nth(console.rows().saturating_sub(1))
             .map_or(0, |(i, _)| i + 1);
-        replay(&mut console, earlier.iter().skip(skip));
+        crate::sync::without_preemption(|| {
+            replay(&mut console, earlier.iter().skip(skip));
+            crate::arch::x86_64::cpu::finish_wc_writes();
+        });
         drop(earlier);
         // 3. Under the lock: the little that arrived meanwhile, then hand
         //    the screen back.
@@ -217,6 +252,7 @@ impl Drop for FramebufferLease {
             late.iter()
                 .skip(late.len().saturating_sub(USER_CHARS_PER_LOCK)),
         );
+        crate::arch::x86_64::cpu::finish_wc_writes();
         consoles.fb = Some(console);
         consoles.lent = false;
         drop(consoles);
@@ -234,6 +270,12 @@ fn replay<'a>(console: &mut FbConsole, output: impl Iterator<Item = &'a (char, b
             console.write_str(text);
         }
     }
+}
+
+/// Whether Limine supplied a framebuffer whose rounded pages can be lent
+/// to Ring 3, even if the boot animation currently holds the lease.
+pub(crate) fn display_available() -> bool {
+    CONSOLES.lock().display_available
 }
 
 /// Whether the framebuffer is currently lent out.
@@ -419,6 +461,7 @@ impl Consoles {
         }
         if let Some(fb) = self.fb.as_mut() {
             fb.write_user_str(s);
+            crate::arch::x86_64::cpu::finish_wc_writes();
         } else if self.lent {
             self.remember_framebuffer_text(s, true);
         }
