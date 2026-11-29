@@ -2934,3 +2934,14 @@ Formato:
 - **Avisos:**
   - sem `unsafe` novo (a linha do `pci.rs` no UNSAFE.md lista as escritas de configuração novas);
   - com a feature `xapic`, o controlador APIC só entra depois do autoteste PCI, por isso o autoteste MSI corre sempre com o PIC ativo. Com o APIC ativo, o EOI do controlador já é o do local APIC.
+
+### [2026-11-29] — CODEX (verificação MSI nos dois firmwares)
+
+- **Feito** — #141 integrado em main após os 21 checks verdes.
+  O caso PCI da matriz passa a exigir também a conclusão por MSI.
+- **Testes** — os quatro arranques com selftest-pci-claim passaram
+  em QEMU 10.0.13, BIOS e UEFI, debug e release, sobre 6e59027.
+  A série confirmou o IDENTIFY, o vetor 0x30 e a libertação do vetor.
+  Passou actionlint.
+- **Pendente** — CI da alteração do workflow. MSI-X e leitura de
+  sectores por virtio-blk continuam no roadmap.

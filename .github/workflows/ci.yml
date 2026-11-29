@@ -273,7 +273,8 @@ jobs:
 
           run_case pci-claim --features selftest-pci-claim \
             --expect '[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR 4096 bytes mapped once' \
-            --expect '[pci] DMA self-test passed: IDENTIFY written by the device'
+            --expect '[pci] DMA self-test passed: IDENTIFY written by the device' \
+            --expect '[pci] MSI self-test passed: IDENTIFY completion delivered as MSI'
 
           run_case xapic-pit --features selftest-xapic \
             --expect 'controller: I/O APIC + xAPIC' \
