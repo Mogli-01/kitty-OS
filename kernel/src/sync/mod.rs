@@ -14,3 +14,18 @@ pub mod spinlock;
 
 pub use irq_spinlock::{IrqSpinLock, IrqSpinLockGuard};
 pub use spinlock::{SpinLock, SpinLockGuard};
+
+/// Completes CPU-local work without migrating. The closure must not block
+/// or explicitly yield. Interrupts can still run.
+pub(crate) fn without_preemption<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            preempt::release();
+        }
+    }
+
+    preempt::acquire();
+    let _restore = Restore;
+    f()
+}

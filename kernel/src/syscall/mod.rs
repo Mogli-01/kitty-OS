@@ -87,6 +87,8 @@ pub mod nr {
     /// `input_read(h, buf, max) -> events` (needs READ on INPUT): blocks
     /// until >= 1 event; `buf` holds `max` (<= 32) events of 24 bytes
     pub const INPUT_READ: u64 = 13;
+    /// `display_map(h, out) -> 0` (needs MAP on DISPLAY, out is 40 bytes).
+    pub const DISPLAY_MAP: u64 = 14;
 }
 
 /// Largest buffer for one console call (docs/FASE6.md §6).
@@ -122,10 +124,7 @@ pub fn dispatch(number: u64, args: [u64; 6]) -> i64 {
             0
         }
         nr::HANDLE_CLOSE => with_handle(a0, |h| {
-            // Take under the lock, drop after it: closing the last handle
-            // to a process may free memory (security review).
-            let taken = process.handles().lock().take(h);
-            taken.map(|_| 0).map_err(handle_err)
+            process.close_handle(h).map(|()| 0).map_err(handle_err)
         }),
         nr::HANDLE_DUP => with_handle(a0, |h| {
             let rights = u32::try_from(a1)
@@ -150,6 +149,7 @@ pub fn dispatch(number: u64, args: [u64; 6]) -> i64 {
         nr::PROCESS_SPAWN => process_spawn(&process, a0, a1, a2).unwrap_or_else(|e| e),
         nr::PROCESS_STATUS => process_status(&process, a0).unwrap_or_else(|e| e),
         nr::INPUT_READ => input_read(&process, a0, a1, a2).unwrap_or_else(|e| e),
+        nr::DISPLAY_MAP => with_handle(a0, |h| process.display_map(h, a1)),
         nr::RANDOM_FILL => random_fill(a0, a1).unwrap_or_else(|e| e),
         nr::CLOCK_NOW => E_NOSYS,
         _ => E_NOSYS,
@@ -354,6 +354,7 @@ fn process_spawn(process: &Process, image: u64, grants: u64, count: u64) -> Resu
         Err(SpawnFailure::BadHandle) => Err(E_BADHANDLE),
         Err(SpawnFailure::Perm) => Err(E_PERM),
         Err(SpawnFailure::Invalid) => Err(E_INVAL),
+        Err(SpawnFailure::Busy) => Err(E_BUSY),
         Err(SpawnFailure::Elf(_)) => Err(E_BADIMAGE),
         Err(SpawnFailure::NoMemory) => Err(E_NOMEM),
     }

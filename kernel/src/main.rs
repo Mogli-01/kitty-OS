@@ -252,6 +252,15 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         }
         Err(why) => panic!("PCI topology self-test failed: {}", why),
     }
+    #[cfg(feature = "selftest-pci-claim")]
+    match arch::x86_64::pci::claim::qemu_selftest() {
+        Ok((len, version)) => console::debug_print(format_args!(
+            "[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR {} bytes mapped once, version {:#010x}
+",
+            len, version
+        )),
+        Err(why) => panic!("PCI claim self-test failed: {}", why),
+    }
     // Keep inventory diagnostics on the developer's serial console.
     match devices::pci::enumerate() {
         Ok(count) => console::debug_print(format_args!("[pci] enumerated {} function(s)\n", count)),

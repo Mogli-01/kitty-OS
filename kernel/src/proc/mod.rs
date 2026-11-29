@@ -23,6 +23,7 @@ use crate::mm::uspace::{UserPerm, UserSpace};
 use crate::sched::{self, SpawnError};
 use crate::sync::SpinLock;
 
+mod display;
 pub mod elf;
 pub mod fs;
 pub mod handles;
@@ -199,8 +200,14 @@ impl Process {
     /// released at once (not when the last reference to the process goes
     /// away), and handles between processes cannot keep each other alive.
     fn release_handles(&self) {
-        let table = core::mem::take(&mut *self.handles.lock());
-        // Dropped after the lock: objects may hold other processes.
+        let (table, loan) = {
+            let mut space = self.space.lock();
+            let table = core::mem::take(&mut *self.handles.lock());
+            let loan = space.as_mut().and_then(UserSpace::revoke_display);
+            (table, loan)
+        };
+        // Return the screen before releasing the unique DISPLAY grant.
+        drop(loan);
         drop(table);
     }
 
@@ -289,8 +296,8 @@ pub fn start(process: &Arc<Process>, name: &'static str) -> Result<sched::Thread
 /// the current thread and records why. Never returns.
 pub fn exit_current_on_fault(vector: u8) -> ! {
     if let Some(process) = sched::current_process() {
-        process.end(STATUS_FAULT | u32::from(vector));
         process.release_handles();
+        process.end(STATUS_FAULT | u32::from(vector));
         // Drop our reference *before* leaving: `exit` never returns.
         drop(process);
     }
@@ -301,8 +308,8 @@ pub fn exit_current_on_fault(vector: u8) -> ! {
 pub fn exit_current(code: i32) -> ! {
     if let Some(process) = sched::current_process() {
         process.exit_code.store(code, Ordering::Release);
-        process.end(STATUS_EXITED);
         process.release_handles();
+        process.end(STATUS_EXITED);
         drop(process);
     }
     sched::exit()
@@ -314,15 +321,15 @@ pub fn on_return_to_user() {
         return;
     };
     if process.kill.load(Ordering::Acquire) {
-        process.end(STATUS_KILLED);
         process.release_handles();
+        process.end(STATUS_KILLED);
         drop(process);
         sched::exit();
     }
 }
 
 /// Starts `/sbin/init` from the root (docs/FASE6.md §6). Handles: 0 =
-/// CONSOLE, 1 = root DIR. Returns a log line (no addresses).
+/// CONSOLE, 1 = root DIR, 2 = INPUT and 3 = DISPLAY when available.
 pub fn start_init() -> Result<Arc<Process>, &'static str> {
     let root = fs::root_dir().ok_or("no initrd root")?;
     let file = match fs::open_at(&root, "sbin/init") {
@@ -331,13 +338,16 @@ pub fn start_init() -> Result<Arc<Process>, &'static str> {
         Err(_) => return Err("/sbin/init not found"),
     };
     let image = read_file(file).ok_or("/sbin/init too big or out of memory")?;
-    // Fixed order (init ABI): 0 CONSOLE, 1 root DIR, 2 INPUT.
+    // Keep the mandatory handles in their original slots on headless boots.
     let input = crate::input::grant().ok_or("the INPUT grant is already taken")?;
-    let objects = alloc::vec![
+    let mut objects = alloc::vec![
         (Object::Console, CONSOLE_RIGHTS),
         (Object::Dir(root), ROOT_RIGHTS),
         (Object::Input(input), INPUT_RIGHTS),
     ];
+    if let Some(grant) = display::grant() {
+        objects.push((Object::Display(grant), display::RIGHTS));
+    }
     spawn::spawn_from_kernel(&image, objects).map_err(|e| match e {
         spawn::SpawnFailure::Elf(_) => "invalid ELF image",
         _ => "could not create the process",
