@@ -10,9 +10,10 @@
 //! 1. take `BUSY` (while waiting for it, serve requests from others);
 //! 2. publish the address and the target mask, then a new **generation**
 //!    number (Release), and send each target a [`VECTOR_TLB`] IPI;
-//! 3. wait until every target's `ACK[cpu]` reached that generation, with
-//!    a timeout that panics: going on with a stale TLB somewhere would be
-//!    a memory-safety bug;
+//! 3. wait until every target's `ACK[cpu]` reached that generation,
+//!    reissuing notifications to pending CPUs after a delay. A timeout
+//!    panics: going on with a stale TLB somewhere would be a memory-safety
+//!    bug;
 //! 4. release `BUSY`.
 //!
 //! Acks are per CPU and numbered (monotonic `fetch_max`), not bits in a
@@ -36,6 +37,8 @@ use super::{cpu, smp};
 const FULL_FLUSH: u64 = u64::MAX;
 /// A few seconds at any realistic TSC rate.
 const TIMEOUT_CYCLES: u64 = 20_000_000_000;
+/// Delay before reissuing an unacknowledged notification.
+const RETRY_CYCLES: u64 = 50_000_000;
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 static ADDRESS: AtomicU64 = AtomicU64::new(0);
@@ -91,20 +94,24 @@ fn shootdown(address: u64) {
     // Release: a target that sees this generation also sees the address
     // and targets above (and the cleared PTE before them).
     let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
-    for cpu_index in 0..MAX_CPUS {
-        if targets & (1 << cpu_index) != 0 {
-            ipi::send(cpu_index, VECTOR_TLB);
-        }
-    }
+    notify_unacknowledged(targets, generation);
     let start = cpu::rdtsc();
+    let mut last_notification = start;
     let acked = || {
         (0..MAX_CPUS)
             .filter(|i| targets & (1 << i) != 0)
             .all(|i| ACK[i].load(Ordering::Acquire) >= generation)
     };
     while !acked() {
-        if cpu::rdtsc().wrapping_sub(start) > TIMEOUT_CYCLES {
+        let now = cpu::rdtsc();
+        if now.wrapping_sub(start) > TIMEOUT_CYCLES {
             panic!("TLB shootdown timed out (a CPU did not answer)");
+        }
+        if now.wrapping_sub(last_notification) >= RETRY_CYCLES {
+            // The acknowledgement proves the flush, even if an interrupt
+            // was delayed. Receivers already at this generation ignore it.
+            notify_unacknowledged(targets, generation);
+            last_notification = now;
         }
         core::hint::spin_loop();
     }
@@ -112,6 +119,14 @@ fn shootdown(address: u64) {
     BUSY.store(false, Ordering::Release);
     if were_enabled {
         cpu::enable_interrupts();
+    }
+}
+
+fn notify_unacknowledged(targets: u32, generation: u64) {
+    for (cpu, ack) in ACK.iter().enumerate() {
+        if targets & (1 << cpu) != 0 && ack.load(Ordering::Acquire) < generation {
+            ipi::send(cpu, VECTOR_TLB);
+        }
     }
 }
 

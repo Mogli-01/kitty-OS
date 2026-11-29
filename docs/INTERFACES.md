@@ -830,6 +830,8 @@ Fornece: CLAUDE (`kernel/src/arch/x86_64/smp.rs`). Usa: a CI.
   - sem LAPIC utilizável ou sem `rdtscp`, a linha `[smp]` acaba em `-- APs parked without IPIs`.
   - no IPI de TLB, o receptor confirma primeiro a interrupção ao LAPIC.
     O emissor só recebe a confirmação do núcleo depois da invalidação.
+    Enquanto faltarem confirmações, reenvia o IPI aos CPUs pendentes
+    dentro do prazo original da operação.
 - **Desde a 9c:** depois dos autotestes, os APs entram no scheduler. Marcador (só na série) com mais de 1 CPU: `[sched] SMP self-test passed: N CPUs schedule, threads ran on M, ... cross-CPU hand-offs, 8 user processes (...)`. Com 1 CPU não há linha nova (o ecrã de arranque já não tem espaço: uma linha a mais tira o banner do teste visual).
 - **Features de teste da 9b:**
   - `selftest-tlb-stale` desliga o shootdown e espera `an AP kept a stale entry`; prova que o teste deteta a falha. Com esta feature os APs **não** entram no scheduler (sem shootdown, correr threads neles seria inseguro);

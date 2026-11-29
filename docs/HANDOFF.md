@@ -2572,11 +2572,15 @@ Formato:
   A série confirmou que o primeiro tick manteve a thread e o segundo
   trocou de contexto. A thread normal só registou progresso mais tarde.
   O autoteste agora verifica esse progresso depois de ambas terminarem.
-- **TLB** — o ensaio com um AP recusado falhou duas vezes na CI em
-  BIOS debug. A falha também ocorreu localmente com QEMU 8.2.2.
-  O receptor confirma a interrupção ao LAPIC, invalida a TLB e depois
-  publica o ACK para o emissor. Passaram 24 repetições locais deste
-  cenário em BIOS debug com QEMU 8.2.2.
+- **TLB** — o ensaio com um AP recusado falhou em BIOS debug na CI
+  original e na repetição do job. A falha também ocorreu localmente
+  com QEMU 8.2.2. Antecipar o EOI do LAPIC passou 24 repetições locais
+  mas a CI voltou a falhar neste cenário. O emissor volta a notificar
+  os CPUs que ainda devem um ACK dentro do prazo original. O ACK de
+  um CPU destinatário continua a exigir a invalidação. Com o reenvio,
+  passaram 16 repetições com um AP recusado e os sete casos até esse
+  ponto da matriz BIOS debug em QEMU 8.2.2. A CI do #134 regista o
+  resultado da execução no GitHub.
 - **Testes** — passaram 13 casos da matriz em QEMU 10.0.13, 24 repetições
   do autoteste de prioridades com um e quatro CPUs e a shell em Ring 3
   com quatro CPUs em BIOS e UEFI release. Passaram fmt, Clippy e actionlint.
