@@ -120,6 +120,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Tarefa | Dono | Estado |
 |---|---|---|
 | Gerador de números aleatórios do kernel (RDRAND/RDSEED + entropia, ChaCha20 com fast key erasure, `random_fill`) (8a, D-066) | CLAUDE | FEITO |
+| Teste de arranque sem RDSEED nem RDRAND | CODEX | A CI verifica o aviso de entropia fraca, `random_fill` em Ring 3, ASLR e KASLR em BIOS e UEFI release |
 | KASLR: kernel PIE (só relocações `RELATIVE`) deslocado pelo Limine (`kaslr: yes`) dentro dos 2 GiB de cima (8c, D-068) | CLAUDE | FEITO |
 | ASLR em user space: pilha aleatória (16 + 8 bits) e PIE estáticos numa base aleatória (24 bits) (8b, D-067) | CLAUDE | FEITO |
 | Validação do layout ELF do núcleo | CODEX | FEITO (#103). CI verifica a imagem PIE, as permissões dos segmentos e o ponto de entrada |

@@ -224,6 +224,14 @@ jobs:
           fi
 
           if [[ "$PROFILE" == release ]]; then
+            KITTY_QEMU_CPU=max,rdseed=off,rdrand=off run_case rng-weak \
+              --expect '[rng] seeded (RDSEED 0 words, RDRAND 0 words,' \
+              --expect 'WARNING: no trusted hardware RNG, weak entropy' \
+              --expect '[rng] random_fill self-test passed from ring 3' \
+              --expect '[aslr] self-test passed:' \
+              --expect '[kaslr] kernel base randomized by the bootloader' \
+              --expect '[kaslr] direct map (HHDM) base randomized'
+
             bridge_qemu="$RUNNER_TEMP/kitty-qemu-pci-bridge"
             cat > "$bridge_qemu" <<'EOF'
           #!/usr/bin/env bash

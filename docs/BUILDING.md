@@ -17,6 +17,8 @@ sudo apt-get install --no-install-recommends qemu-system-x86 ovmf xorriso
 `KITTY_QEMU` pode indicar o executável do QEMU. `KITTY_OVMF` pode
 indicar a imagem de código OVMF caso a deteção automática falhe.
 `KITTY_XORRISO` permite indicar o executável usado para criar a ISO.
+`KITTY_QEMU_CPU` permite indicar o modelo de CPU e os seus modificadores.
+O modelo por omissão é `max`.
 
 ## Arrancar no QEMU
 
@@ -29,6 +31,16 @@ cargo xtask test --bios --release # teste automático em BIOS
 
 `cargo xtask iso --release` escreve `build/kitty-os.iso`. O xtask obtém
 a versão de Limine fixada pelo projeto na primeira preparação da imagem.
+
+Em BIOS e UEFI release, a CI testa o arranque sem RDSEED nem RDRAND.
+Para repetir em UEFI, corre o comando abaixo. Acrescenta `--bios` para
+repetir com SeaBIOS.
+
+```sh
+KITTY_QEMU_CPU=max,rdseed=off,rdrand=off cargo xtask test --release \
+  --expect 'WARNING: no trusted hardware RNG, weak entropy' \
+  --expect '[rng] random_fill self-test passed from ring 3'
+```
 
 ## Verificar o arranque de vários CPUs
 
