@@ -354,7 +354,15 @@ jobs:
           run_case framebuffer-cache --features selftest-fb-lease \
             --expect '[mm] framebuffer HHDM self-test passed: writable, NX, supervisor, write-combining' \
             --expect '[boot] framebuffer lease self-test passed'
-          cargo xtask test-display "${flags[@]}"
+          if [[ "$PROFILE" == release ]]; then
+            cargo xtask test-display "${flags[@]}" --cpus 4
+            for mode in close exit; do
+              grep -F -- '[sched] SMP self-test passed: 4 CPUs schedule' \
+                "build/display-tests/$FIRMWARE-$PROFILE/$mode/serial.log"
+            done
+          else
+            cargo xtask test-display "${flags[@]}"
+          fi
           grep -F -- '[smp] IPI self-test skipped (no AP serves IPIs)' build/serial-logs/boot.log
           grep -F -- '[smp] IPI self-test passed: 3 APs answered, TLB shootdown made a remap visible' \
             build/serial-logs/smp-four.log

@@ -2761,6 +2761,23 @@ Formato:
   ligação a um compositor de produção segue na #74. A validação
   desta ronda usou QEMU.
 
+### [2026-11-29] — CODEX (revogação de DISPLAY em SMP)
+
+- **Feito** — removidas todas as páginas da concessão antes de um
+  único pedido de invalidação TLB aos outros CPUs. Só depois das
+  confirmações é que a consola recupera o framebuffer. A variante
+  release do teste de DISPLAY usa quatro vCPUs e confirma que todos
+  executam o scheduler, tanto no fecho como na saída.
+- **Testes** — BIOS e UEFI, debug e release, passaram com a árvore
+  final. BIOS correu em QEMU 8.2.2, UEFI em 10.0.13. Passaram fmt,
+  Clippy do workspace e do kernel com todas as features e actionlint.
+  Nas execuções instrumentadas concluídas em BIOS debug com quatro
+  vCPUs, a revogação de 1000 páginas passou de 1000 pedidos a um.
+- **Pendente** — CI e aprovação deste PR. Em BIOS debug com quatro
+  vCPUs ocorreu um timeout TLB antes do primeiro quadro, tanto na
+  base como na variante instrumentada. A matriz debug mantém um
+  vCPU para DISPLAY. Continua a faltar validação em hardware físico.
+
 ### [2026-11-29] — CLAUDE (Fase 9d-1: posse de funções PCI e BAR)
 - **Feito:**
   - `pci::claim` e `PciFunction::map_bar` (D-072, resposta à #70). O `claim` dá posse exclusiva, desliga o bus mastering e mede os BAR com o decode desligado. Os BAR só se mapeiam depois de validados;
