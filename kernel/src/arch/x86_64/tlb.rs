@@ -10,10 +10,9 @@
 //! 1. take `BUSY` (while waiting for it, serve requests from others);
 //! 2. publish the address and the target mask, then a new **generation**
 //!    number (Release), and send each target a [`VECTOR_TLB`] IPI;
-//! 3. wait until every target's `ACK[cpu]` reached that generation,
-//!    reissuing notifications to pending CPUs after a delay. A timeout
-//!    panics: going on with a stale TLB somewhere would be a memory-safety
-//!    bug;
+//! 3. wait until every target's `ACK[cpu]` reached that generation, with
+//!    a timeout that panics: going on with a stale TLB somewhere would be
+//!    a memory-safety bug;
 //! 4. release `BUSY`.
 //!
 //! Acks are per CPU and numbered (monotonic `fetch_max`), not bits in a
@@ -37,8 +36,6 @@ use super::{cpu, smp};
 const FULL_FLUSH: u64 = u64::MAX;
 /// A few seconds at any realistic TSC rate.
 const TIMEOUT_CYCLES: u64 = 20_000_000_000;
-/// Delay before reissuing an unacknowledged notification.
-const RETRY_CYCLES: u64 = 50_000_000;
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 static ADDRESS: AtomicU64 = AtomicU64::new(0);
@@ -46,6 +43,8 @@ static ADDRESS: AtomicU64 = AtomicU64::new(0);
 static TARGETS: AtomicU32 = AtomicU32::new(0);
 /// Number of the current request (0: none yet).
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// TSC at publication, used by the boot self-test's timeout report.
+static PUBLISHED_AT: AtomicU64 = AtomicU64::new(0);
 /// `ACK[i]`: newest request CPU `i` has flushed for.
 static ACK: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 static SHOOTDOWNS: AtomicU64 = AtomicU64::new(0);
@@ -91,27 +90,24 @@ fn shootdown(address: u64) {
     }
     ADDRESS.store(address, Ordering::Relaxed);
     TARGETS.store(targets, Ordering::Relaxed);
+    PUBLISHED_AT.store(cpu::rdtsc(), Ordering::Relaxed);
     // Release: a target that sees this generation also sees the address
     // and targets above (and the cleared PTE before them).
     let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
-    notify_unacknowledged(targets, generation);
+    for cpu_index in 0..MAX_CPUS {
+        if targets & (1 << cpu_index) != 0 {
+            ipi::send(cpu_index, VECTOR_TLB);
+        }
+    }
     let start = cpu::rdtsc();
-    let mut last_notification = start;
     let acked = || {
         (0..MAX_CPUS)
             .filter(|i| targets & (1 << i) != 0)
             .all(|i| ACK[i].load(Ordering::Acquire) >= generation)
     };
     while !acked() {
-        let now = cpu::rdtsc();
-        if now.wrapping_sub(start) > TIMEOUT_CYCLES {
+        if cpu::rdtsc().wrapping_sub(start) > TIMEOUT_CYCLES {
             panic!("TLB shootdown timed out (a CPU did not answer)");
-        }
-        if now.wrapping_sub(last_notification) >= RETRY_CYCLES {
-            // The acknowledgement proves the flush, even if an interrupt
-            // was delayed. Receivers already at this generation ignore it.
-            notify_unacknowledged(targets, generation);
-            last_notification = now;
         }
         core::hint::spin_loop();
     }
@@ -119,14 +115,6 @@ fn shootdown(address: u64) {
     BUSY.store(false, Ordering::Release);
     if were_enabled {
         cpu::enable_interrupts();
-    }
-}
-
-fn notify_unacknowledged(targets: u32, generation: u64) {
-    for (cpu, ack) in ACK.iter().enumerate() {
-        if targets & (1 << cpu) != 0 && ack.load(Ordering::Acquire) < generation {
-            ipi::send(cpu, VECTOR_TLB);
-        }
     }
 }
 
@@ -180,13 +168,37 @@ fn flush(address: u64) {
 
 /// The [`VECTOR_TLB`] handler.
 pub(super) fn on_ipi() {
-    // Finish the interrupt before publishing the flush acknowledgement.
-    // The sender may issue the next request as soon as it sees that ack.
-    ipi::eoi();
     poll_here();
+    ipi::eoi();
 }
 
 /// Shootdowns completed so far (for the boot report).
 pub fn count() -> u64 {
     SHOOTDOWNS.load(Ordering::Relaxed)
+}
+
+/// Generation, CPUs still owing an acknowledgement, and age in TSC cycles.
+/// A request that completes or is replaced during the sample may be omitted.
+pub(crate) fn pending_request() -> Option<(u64, u32, u64)> {
+    let generation = GENERATION.load(Ordering::Acquire);
+    let published_at = PUBLISHED_AT.load(Ordering::Relaxed);
+    let targets = TARGETS.load(Ordering::Relaxed);
+    let mut pending = 0;
+    for (cpu, ack) in ACK.iter().enumerate() {
+        let bit = 1 << cpu;
+        if targets & bit != 0 && ack.load(Ordering::Acquire) < generation {
+            pending |= bit;
+        }
+    }
+    if pending == 0
+        || !BUSY.load(Ordering::Acquire)
+        || GENERATION.load(Ordering::Acquire) != generation
+    {
+        return None;
+    }
+    Some((
+        generation,
+        pending,
+        cpu::rdtsc().saturating_sub(published_at),
+    ))
 }

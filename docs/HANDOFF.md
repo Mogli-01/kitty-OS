@@ -2572,15 +2572,19 @@ Formato:
   A série confirmou que o primeiro tick manteve a thread e o segundo
   trocou de contexto. A thread normal só registou progresso mais tarde.
   O autoteste agora verifica esse progresso depois de ambas terminarem.
-- **TLB** — o ensaio com um AP recusado falhou em BIOS debug na CI
-  original e na repetição do job. A falha também ocorreu localmente
-  com QEMU 8.2.2. Antecipar o EOI do LAPIC passou 24 repetições locais
-  mas a CI voltou a falhar neste cenário. O emissor volta a notificar
-  os CPUs que ainda devem um ACK dentro do prazo original. O ACK de
-  um CPU destinatário continua a exigir a invalidação. Com o reenvio,
-  passaram 16 repetições com um AP recusado e os sete casos até esse
-  ponto da matriz BIOS debug em QEMU 8.2.2. A CI do #134 regista o
-  resultado da execução no GitHub.
+- **BIOS debug** — a CI original e a repetição do job devolveram
+  `busy threads did not all exit` com um AP recusado. A falha também
+  ocorreu localmente em QEMU 8.2.2. Antecipar o EOI do LAPIC e
+  reenviar o IPI de TLB passaram localmente mas a CI falhou com
+  ambas as propostas, primeiro com um AP recusado e depois com
+  quatro CPUs ativos. O protocolo de TLB volta ao do #132.
+  A expiração do autoteste passa a registar a contagem das threads,
+  o estado do scheduler por CPU e as confirmações pendentes do TLB.
+  O #134 acompanha o resultado da CI e o diagnóstico da falha.
+  No QEMU 8.2.2 passaram os arranques BIOS debug com quatro CPUs,
+  um AP recusado e sem timer. Um prazo curto numa compilação
+  temporária confirmou o relatório na série. O commit conserva
+  o prazo do autoteste.
 - **Testes** — passaram 13 casos da matriz em QEMU 10.0.13, 24 repetições
   do autoteste de prioridades com um e quatro CPUs e a shell em Ring 3
   com quatro CPUs em BIOS e UEFI release. Passaram fmt, Clippy e actionlint.
