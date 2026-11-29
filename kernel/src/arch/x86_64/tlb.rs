@@ -165,8 +165,10 @@ fn flush(address: u64) {
 
 /// The [`VECTOR_TLB`] handler.
 pub(super) fn on_ipi() {
-    poll_here();
+    // Finish the interrupt before publishing the flush acknowledgement.
+    // The sender may issue the next request as soon as it sees that ack.
     ipi::eoi();
+    poll_here();
 }
 
 /// Shootdowns completed so far (for the boot report).
