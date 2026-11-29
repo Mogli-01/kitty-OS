@@ -2499,3 +2499,15 @@ Formato:
   antes de I/O; a fonte e a vista são só de leitura. Sem unsafe novo.
 - **Próximo passo** — ligar um controlador de blocos ao contrato e
   verificar a montagem pelo VFS em QEMU.
+
+### [2026-11-29] — CODEX (base do adaptador de sectores)
+
+- **Feito** — atualizei o rascunho #112 sobre o `main` de
+  `4411a18`, que já inclui GPT e FAT32. Os três conflitos
+  estavam na documentação.
+- **Testes** — 23 testes de storage e FAT32 no host e os mesmos
+  23 em Miri. Passaram fmt, Clippy e a compilação release de ambos
+  para `x86_64-unknown-none`.
+- **Pendente** — o dispositivo do QEMU e a montagem pelo VFS
+  precisam de um controlador de blocos com recursos BAR e DMA
+  definidos na #70.
