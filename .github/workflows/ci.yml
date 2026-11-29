@@ -215,12 +215,23 @@ jobs:
           run_case smp-four --cpus 4 --features selftest-preempt \
             --expect '[smp] 4 of 4 CPUs online (0 refused, 0 skipped, 0 silent)' \
             --expect '[sched] preemption self-test passed'
+          run_case smp-scheduler --cpus 4 --features selftest-sched-priority \
+            --expect '[sched] priority quantum self-test passed' \
+            --expect '[sched] SMP self-test passed: 4 CPUs schedule, threads ran on 4, 8 busy threads preempted' \
+            --expect ', 2000 cross-CPU hand-offs, 8 user processes'
+          grep -Eq '8 user processes \([1-9][0-9]* user switches on APs\)' build/serial-logs/smp-scheduler.log
+          run_case smp-no-timer --cpus 4 --features selftest-xapic \
+            --expect 'controller: I/O APIC + xAPIC' \
+            --expect '[sched] SMP self-test passed: 4 CPUs schedule' \
+            --expect ', 0 busy threads preempted, 2000 cross-CPU hand-offs, 8 user processes'
           run_case smp-refused --cpus 4 --features selftest-smp-refuse \
-            --expect '[smp] 3 of 4 CPUs online (1 refused, 0 skipped, 0 silent)'
+            --expect '[smp] 3 of 4 CPUs online (1 refused, 0 skipped, 0 silent)' \
+            --expect '[sched] SMP self-test passed: 3 CPUs schedule'
 
           if [[ "$FIRMWARE" == uefi && "$PROFILE" == release ]]; then
             run_case smp-limit --cpus 20 \
-              --expect '[smp] 16 of 20 CPUs online (0 refused, 4 skipped, 0 silent)'
+              --expect '[smp] 16 of 20 CPUs online (0 refused, 4 skipped, 0 silent)' \
+              --expect '[sched] SMP self-test passed: 16 CPUs schedule'
           fi
 
           if [[ "$PROFILE" == release ]]; then

@@ -838,6 +838,12 @@ Fornece: CLAUDE (`kernel/src/arch/x86_64/smp.rs`). Usa: a CI.
   visibilidade do remapeamento. Com `selftest-smp-refuse`, confirma
   duas respostas depois de um AP ser recusado. O ensaio de pânico confirma
   os quatro CPUs online, o motivo na série e o código de saída de pânico.
+- **Na CI da 9c**, o arranque com quatro CPUs verifica os quanta de
+  prioridade, execução em todos, preempção de oito threads, 2000 passagens
+  pelas filas de espera e oito processos de utilizador, com pelo menos
+  uma passagem para Ring 3 num AP. O cenário `selftest-xapic` verifica
+  as passagens e os processos sem timer periódico. Os ensaios de recusa
+  e limite confirmam que o scheduler usa apenas os CPUs admitidos.
 
 ### KASLR (Fase 8c, D-068)
 Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine) e a CI.

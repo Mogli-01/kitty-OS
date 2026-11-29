@@ -2561,3 +2561,19 @@ Formato:
   - IRQs de dispositivos nos APs (TPR e destino no I/O APIC);
   - medir a contenção do lock do scheduler antes de pensar em filas por CPU;
   - ronda de red team da Fase 9 na área do Codex.
+
+### [2026-11-29] — CODEX (CI do scheduler SMP)
+
+- **Feito** — a matriz exige os marcadores da Fase 9c com quatro CPUs.
+  Verifica preempção, passagens pelas filas de espera e execução em
+  Ring 3 nos CPUs secundários. Cobre também o arranque sem timer
+  periódico, a recusa de um AP e o limite de 16 CPUs.
+- **Corrigido** — o autoteste de prioridades falhou em BIOS release.
+  A série confirmou que o primeiro tick manteve a thread e o segundo
+  trocou de contexto. A thread normal só registou progresso mais tarde.
+  O autoteste agora verifica esse progresso depois de ambas terminarem.
+- **Testes** — passaram 13 casos da matriz em QEMU 10.0.13, 24 repetições
+  do autoteste de prioridades com um e quatro CPUs e a shell em Ring 3
+  com quatro CPUs em BIOS e UEFI release. Passaram fmt, Clippy e actionlint.
+- **Pendente** — rever a cobertura sobre o #132 e integrar a cadeia
+  da Fase 9b e 9c em `main` depois da CI e da aprovação humana.

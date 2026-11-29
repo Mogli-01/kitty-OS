@@ -133,7 +133,8 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Descoberta de dispositivos PCI | CODEX | Enumeração só de leitura (#110, #92), incluindo o barramento principal e uma placa atrás de uma ponte no QEMU. Validação em hardware real pendente |
 | Sistema de ficheiros em disco | CODEX | Leitor FAT32 só de leitura no #84. Partições GPT com validação e vistas limitadas em revisão. Leitura GPT → FAT32 verificada no host. Ligação ao VFS e ao driver de blocos pendente |
 | Mais drivers (AHCI/NVMe, rede) | CODEX | TODO |
-| Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | Em revisão no #131, sobre o #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |
+| Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | #131 incorporado no ramo do #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |
+| Cobertura do scheduler SMP em QEMU | CODEX | Em revisão sobre o #132. Verifica preempção e processos em Ring 3, com cenários sem timer periódico, de recusa e de limite. |
 
 ## Fase 10 — Gráficos base
 | Tarefa | Dono | Estado |

@@ -8,7 +8,7 @@ use crate::arch::x86_64::cpu;
 
 static HIGH_READY: AtomicBool = AtomicBool::new(false);
 static NORMAL_RAN: AtomicBool = AtomicBool::new(false);
-static PASSED: AtomicBool = AtomicBool::new(false);
+static QUANTUM_VERIFIED: AtomicBool = AtomicBool::new(false);
 
 fn normal() {
     while !HIGH_READY.load(Ordering::Relaxed) {
@@ -31,11 +31,7 @@ fn high() {
             let kept_cpu = switches() == before && current() == id;
             tick();
             preempt_if_requested();
-            let normal_ran = NORMAL_RAN.load(Ordering::Relaxed);
-            PASSED.store(
-                kept_cpu && switches() > before && normal_ran,
-                Ordering::Relaxed,
-            );
+            QUANTUM_VERIFIED.store(kept_cpu && switches() > before, Ordering::Relaxed);
             cpu::enable_interrupts();
             return;
         }
@@ -58,7 +54,9 @@ pub fn run() -> bool {
     for _ in 0..1024 {
         yield_now();
         if thread_count() == baseline {
-            return PASSED.load(Ordering::Relaxed);
+            // A hardware tick can interrupt the normal thread before it
+            // records progress. Check its result after both workers exit.
+            return QUANTUM_VERIFIED.load(Ordering::Relaxed) && NORMAL_RAN.load(Ordering::Relaxed);
         }
     }
     false
