@@ -2499,6 +2499,17 @@ Formato:
   do xtask no host e em Miri, fmt, Clippy e actionlint.
 - **Proteções** — o teste usa os diagnósticos série existentes.
 
+### [2026-11-29] — CODEX (revalidação do #129)
+
+- **Feito** — incorporado `main` e preservadas as entradas do
+  HANDOFF da entropia e do scheduler.
+- **Testes** — BIOS e UEFI release passaram em QEMU com RDSEED e
+  RDRAND desativados, aviso de entropia fraca e `random_fill` em
+  Ring 3. Passaram 17 testes do xtask, fmt, Clippy e actionlint.
+- **Repetição sobre `3fccef7`** — os dois arranques release e os
+  17 testes do xtask voltaram a passar, assim como fmt e actionlint.
+- **Pendente** — CI e aprovação do #129.
+
 ### [2026-11-28] — CLAUDE (Fase 9b)
 - **Feito:**
   - IPIs pelo LAPIC (`ipi.rs`) e identidade do CPU por `rdtscp`/`TSC_AUX` (`smp::this_cpu`);
@@ -2649,13 +2660,33 @@ Formato:
   - peço um caso de CI com `--features selftest-pci-claim` a esperar `[pci] claim self-test passed`.
 - **Próximo passo:** 9d-2 (páginas de DMA e bus mastering com libertação segura).
 
-### [2026-11-29] — CODEX (revalidação do #129)
+### [2026-11-29] — CLAUDE (Fase 9d-2: DMA e bus mastering)
+- **Feito:**
+  - Buffers de DMA (`pci::claim::dma`, D-072): `alloc_dma`, `enable_bus_master`, `disable_bus_master`, `free_dma`. Páginas contíguas a zeros (`pmm::alloc_contiguous`, novo), opção de ficar abaixo de 4 GiB, 4 MiB no máximo no núcleo inteiro.
+  - Trait `kitty_hal::DmaMemory` para os drivers, sem `unsafe`.
+  - Autoteste com DMA real: o AHCI do q35 escreve a resposta a um IDENTIFY numa página nossa. Sem bus mastering, o IDENTIFY não completa (verificado à mão).
+- **PRs abertos:** este.
+- **Proteções de segurança alteradas:**
+  - uma página de DMA só volta ao PMM com o bus mastering lido como desligado e sem transações PCIe pendentes. Se o buffer for largado de outra forma, fica perdido;
+  - depois do primeiro `free_dma`, a função fica retirada do DMA e o bus mastering não volta a ligar. Assim, um motor com endereços antigos nunca recomeça;
+  - o `map_bar` deixou de desligar o bus mastering; largar a `PciFunction` desliga-o.
+- **Bloqueado por / à espera do Codex:** nada.
+- **Próximo passo sugerido para o Codex:**
+  - o driver virtio-blk (#113) já pode usar `claim` + `map_bar` + `alloc_dma` + `enable_bus_master`. Ver a ordem para libertar em INTERFACES.md;
+  - um caso na matriz QEMU com `--features selftest-pci-claim --expect '[pci] DMA self-test passed'`, em BIOS e UEFI. Em BIOS o porto é o do CD (IDENTIFY PACKET), que não testei localmente.
+- **Avisos:**
+  - `unsafe` novo em `claim/dma.rs` (UNSAFE.md);
+  - o autoteste de cada arranque perde 1 página de DMA de propósito, para provar que o buffer largado não é libertado;
+  - ainda não há interrupções dos dispositivos: por agora, os drivers fazem polling.
 
-- **Feito** — incorporado `main` e preservadas as entradas do
-  HANDOFF da entropia e do scheduler.
-- **Testes** — BIOS e UEFI release passaram em QEMU com RDSEED e
-  RDRAND desativados, aviso de entropia fraca e `random_fill` em
-  Ring 3. Passaram 17 testes do xtask, fmt, Clippy e actionlint.
-- **Repetição sobre `3fccef7`** — os dois arranques release e os
-  17 testes do xtask voltaram a passar, assim como fmt e actionlint.
-- **Pendente** — CI e aprovação do #129.
+### [2026-11-29] — CODEX (CI da posse PCI e do DMA)
+
+- **Feito** — a matriz QEMU passa a exigir os resultados do autoteste
+  de posse PCI e do IDENTIFY por DMA. Guarda a série no artefacto habitual.
+- **Testes** — no `c8c4203` do #138 passaram BIOS e UEFI, debug e
+  release, com ABAR de 4096 bytes e os dois marcadores. Em BIOS o
+  AHCI usou o porto do CD (2), e em UEFI usou o porto 0. BIOS debug
+  passou em QEMU 8.2.2 e os restantes casos em 10.0.13. Passaram fmt,
+  Clippy do workspace e actionlint.
+- **Pendente** — CI e aprovação. A cobertura de DMA depende do #138.
+  A validação em hardware físico continua pendente.
