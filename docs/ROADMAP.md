@@ -134,6 +134,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Descoberta de processadores xAPIC na MADT | CODEX | FEITO (#111). A CI verifica a contagem anunciada, a recusa de um CPU e o arranque sem MADT em BIOS e UEFI. |
 | Descoberta de dispositivos PCI | CODEX | Enumeração só de leitura (#110, #92), incluindo o barramento principal e uma placa atrás de uma ponte no QEMU. Validação em hardware real pendente |
 | Sistema de ficheiros em disco | CODEX | Leitor FAT32 só de leitura no #84. Partições GPT com validação e vistas limitadas em revisão. Leitura GPT → FAT32 verificada no host. Ligação ao VFS e ao driver de blocos pendente |
+| Descoberta x2APIC na MADT | CODEX | Parser integrado (#130) para de registos tipo 9 com IDs e UIDs de 32 bits. Interrupções e arranque em modo x2APIC pendentes. |
 | Posse de funções PCI, BAR, DMA e bus mastering para drivers (D-072) | CLAUDE | FEITO (9d-1 posse e BAR; 9d-2 buffers de DMA e bus mastering, verificado com um IDENTIFY AHCI por DMA no QEMU). Depois: interrupções INTx/MSI |
 | Mais drivers (AHCI/NVMe, rede) | CODEX | TODO |
 | Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | #131 incorporado no ramo do #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |

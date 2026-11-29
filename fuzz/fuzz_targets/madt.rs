@@ -1,5 +1,7 @@
 #![no_main]
 
+use std::collections::BTreeSet;
+
 use kitty_acpi::madt::{Error, IsaRoute, Madt, Polarity, TriggerMode};
 use libfuzzer_sys::fuzz_target;
 
@@ -75,6 +77,15 @@ fn exercise(input: &[u8]) {
             assert!(io_apic.address.is_multiple_of(4096));
         }
         assert!(madt.isa_override(16).is_none());
+        if let Ok(processors) = madt.local_x2apic_processors() {
+            let mut apic_ids = BTreeSet::new();
+            let mut processor_uids = BTreeSet::new();
+            for processor in processors {
+                assert_ne!(processor.apic_id, u32::MAX);
+                assert!(apic_ids.insert(processor.apic_id));
+                assert!(processor_uids.insert(processor.acpi_uid));
+            }
+        }
         assert_eq!(madt.local_nmis(0xff), Err(Error::MissingLocalProcessor));
         for id in [0, input.last().copied().unwrap_or(0)] {
             if let Err(Error::ConflictingLocalNmi { lint }) = madt.local_nmis(id) {

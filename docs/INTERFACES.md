@@ -315,6 +315,15 @@ pub fn arch::apic::io_apic(phys: u64) -> Result<IoApicRegisters, ApicError>;
 - **Não usar as capacidades no handler de NMI**: usam `IrqSpinLock` e o
   `cli` não mascara NMIs (deadlock se a NMI chegar com o lock preso).
 
+`kitty_acpi::madt::Madt::local_x2apic_processors()` lê os registos
+Processor Local x2APIC de tipo 9. Devolve os processadores ativos pela
+ordem do firmware, com o ID x2APIC e o UID ACPI de 32 bits. A consulta
+recusa IDs ou UIDs ativos repetidos entre esses registos. A validação
+de forma e dos campos reservados ocorre ao analisar a tabela. A consulta
+serve a descoberta de topologia. Usar x2APIC para interrupções ou para
+arrancar processadores requer uma interface própria do núcleo.
+[ACPI 6.5, secção 5.2.12.12](https://uefi.org/specs/ACPI/6.5/05_ACPI_Software_Programming_Model.html#processor-local-x2apic-structure)
+
 **Transição PIC → APIC** (em `devices::init`, com interrupções desligadas):
 1. Estado à entrada: PIC remapeado e com **todas** as linhas mascaradas;
    MADT validada; endereços dos I/O APIC registados no kernel.
