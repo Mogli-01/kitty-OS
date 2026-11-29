@@ -117,6 +117,9 @@ pub struct PciFunction {
     bars: [Bar; 6],
     /// Bit per BAR already mapped.
     mapped: u8,
+    /// Set by the first successful `dma::free_dma`: bus mastering never
+    /// comes back on (the device may still hold the freed addresses).
+    dma_retired: bool,
 }
 
 /// Claims the function at `address`. Turns its bus mastering off and
@@ -143,6 +146,7 @@ pub fn claim(address: PciAddress) -> Result<PciFunction, ClaimError> {
         class,
         bars,
         mapped: 0,
+        dma_retired: false,
     })
 }
 

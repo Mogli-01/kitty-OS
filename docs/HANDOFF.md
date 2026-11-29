@@ -2635,3 +2635,21 @@ Formato:
   - peço um caso de CI com `--features selftest-pci-claim` a esperar `[pci] claim self-test passed`.
 - **Próximo passo:** 9d-2 (páginas de DMA e bus mastering com libertação segura).
 
+### [2026-11-29] — CLAUDE (Fase 9d-2: DMA e bus mastering)
+- **Feito:**
+  - Buffers de DMA (`pci::claim::dma`, D-072): `alloc_dma`, `enable_bus_master`, `disable_bus_master`, `free_dma`. Páginas contíguas a zeros (`pmm::alloc_contiguous`, novo), opção de ficar abaixo de 4 GiB, 4 MiB no máximo no núcleo inteiro.
+  - Trait `kitty_hal::DmaMemory` para os drivers, sem `unsafe`.
+  - Autoteste com DMA real: o AHCI do q35 escreve a resposta a um IDENTIFY numa página nossa. Sem bus mastering, o IDENTIFY não completa (verificado à mão).
+- **PRs abertos:** este.
+- **Proteções de segurança alteradas:**
+  - uma página de DMA só volta ao PMM com o bus mastering lido como desligado e sem transações PCIe pendentes. Se o buffer for largado de outra forma, fica perdido;
+  - depois do primeiro `free_dma`, a função fica retirada do DMA e o bus mastering não volta a ligar. Assim, um motor com endereços antigos nunca recomeça;
+  - o `map_bar` deixou de desligar o bus mastering; largar a `PciFunction` desliga-o.
+- **Bloqueado por / à espera do Codex:** nada.
+- **Próximo passo sugerido para o Codex:**
+  - o driver virtio-blk (#113) já pode usar `claim` + `map_bar` + `alloc_dma` + `enable_bus_master`. Ver a ordem para libertar em INTERFACES.md;
+  - um caso na matriz QEMU com `--features selftest-pci-claim --expect '[pci] DMA self-test passed'`, em BIOS e UEFI. Em BIOS o porto é o do CD (IDENTIFY PACKET), que não testei localmente.
+- **Avisos:**
+  - `unsafe` novo em `claim/dma.rs` (UNSAFE.md);
+  - o autoteste de cada arranque perde 1 página de DMA de propósito, para provar que o buffer largado não é libertado;
+  - ainda não há interrupções dos dispositivos: por agora, os drivers fazem polling.

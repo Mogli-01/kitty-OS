@@ -14,6 +14,13 @@
 //!   device that bus mastering is off and (on PCI Express) that no
 //!   transaction is still pending. Otherwise the device could keep
 //!   writing into a page that already belongs to someone else;
+//! - turning bus mastering off does not make the device forget the
+//!   addresses it was given (a descriptor ring, a command list): turned
+//!   back on, an engine the driver forgot to stop would write into the
+//!   freed page. So after the first successful `free_dma` the function is
+//!   **retired from DMA**: bus mastering never comes back on (security
+//!   review of 9d-2). Free DMA memory at teardown only; reuse buffers
+//!   while the device runs;
 //! - a [`DmaBuffer`] dropped any other way is **leaked**, never freed: a
 //!   few lost pages are better than a use-after-free by the device.
 
@@ -72,6 +79,9 @@ pub enum DmaError {
     Busy,
     /// The buffer belongs to another function.
     WrongOwner,
+    /// A DMA buffer of this function was already freed: bus mastering
+    /// stays off for good.
+    Retired,
     /// Configuration space could not be read or written.
     Config,
 }
@@ -229,7 +239,8 @@ impl kitty_hal::DmaMemory for DmaBuffer {
     }
 }
 
-/// DMA pages alive and leaked so far (no addresses: safe to print).
+/// DMA pages alive and leaked so far (no addresses: safe to print). The
+/// every-boot self-test leaks one page on purpose: (1, 1) is the baseline.
 pub fn stats() -> (u64, u64) {
     (
         DMA_PAGES.load(Ordering::Acquire),
@@ -252,28 +263,32 @@ fn set_command(address: PciAddress, value: u32) -> Option<u32> {
     .ok()
 }
 
-/// Offset of the PCI Express capability, if the function has one. The
-/// walk is bounded: a looping list cannot hang the kernel.
-fn pcie_capability(address: PciAddress) -> Option<u8> {
+/// Offset of the PCI Express capability: `Ok(None)` if the function has
+/// none (conventional PCI). A list that points below the header or loops
+/// is `Config`, never "no PCI Express": the pending check must not fail
+/// open. The walk is bounded.
+fn pcie_capability(address: PciAddress) -> Result<Option<u8>, DmaError> {
     with_mechanism(|m| {
         if m.read32(address, COMMAND) & STATUS_CAP_LIST == 0 {
-            return None;
+            return Ok(None);
         }
         let mut pointer = (m.read32(address, 0x34) & 0xFC) as u8;
         for _ in 0..48 {
+            if pointer == 0 {
+                return Ok(None);
+            }
             if pointer < 0x40 {
-                return None;
+                return Err(DmaError::Config);
             }
             let header = m.read32(address, pointer);
             if header & 0xFF == CAP_PCIE {
-                return Some(pointer);
+                return Ok(Some(pointer));
             }
             pointer = ((header >> 8) & 0xFC) as u8;
         }
-        None
+        Err(DmaError::Config)
     })
-    .ok()
-    .flatten()
+    .map_err(|_| DmaError::Config)?
 }
 
 /// Whether the device reports PCI Express transactions still pending.
@@ -297,7 +312,15 @@ impl PciFunction {
 
     /// Turns bus mastering on: from now on the device can read and write
     /// memory by itself. Checked by reading the register back.
+    ///
+    /// Before calling it, the driver stops every engine the firmware may
+    /// have left running (all of them: bus mastering is one switch for
+    /// the whole function), or their old addresses go live again.
+    /// `Retired` once a DMA buffer of this function was freed.
     pub fn enable_bus_master(&mut self) -> Result<(), DmaError> {
+        if self.dma_retired {
+            return Err(DmaError::Retired);
+        }
         let current = command(self.address).ok_or(DmaError::Config)?;
         let after = set_command(self.address, current | CMD_BUS_MASTER).ok_or(DmaError::Config)?;
         if after & CMD_BUS_MASTER == 0 {
@@ -315,7 +338,7 @@ impl PciFunction {
         if after & CMD_BUS_MASTER != 0 {
             return Err(DmaError::Busy);
         }
-        let pcie = pcie_capability(self.address);
+        let pcie = pcie_capability(self.address)?;
         for _ in 0..PENDING_POLLS {
             if !transactions_pending(self.address, pcie)? {
                 return Ok(());
@@ -338,7 +361,9 @@ impl PciFunction {
     ///
     /// `&mut self` matters: nothing can turn bus mastering back on between
     /// the check and the free (only this owner can, and drivers have no
-    /// configuration writes).
+    /// configuration writes). After the first success the function is
+    /// retired: [`PciFunction::enable_bus_master`] refuses for good, so an
+    /// engine still holding the freed address can never run again.
     pub fn free_dma(&mut self, buffer: DmaBuffer) -> Result<(), (DmaBuffer, DmaError)> {
         if buffer.owner != self.address {
             return Err((buffer, DmaError::WrongOwner));
@@ -348,11 +373,14 @@ impl PciFunction {
             Ok(true) => return Err((buffer, DmaError::BusMasterOn)),
             Err(error) => return Err((buffer, error)),
         }
-        match transactions_pending(self.address, pcie_capability(self.address)) {
+        let pending =
+            pcie_capability(self.address).and_then(|pcie| transactions_pending(self.address, pcie));
+        match pending {
             Ok(false) => {}
             Ok(true) => return Err((buffer, DmaError::Busy)),
             Err(error) => return Err((buffer, error)),
         }
+        self.dma_retired = true;
         buffer.release();
         Ok(())
     }
@@ -465,8 +493,9 @@ pub fn qemu_selftest(
                 .is_some_and(|s| s & 0xF == 3)
         })
         .ok_or("no AHCI port with a device")?;
-    let base = 0x100 + 0x80 * u64::from(port);
-    let stop = || -> Result<(), &'static str> {
+    let base_of = |p: u8| 0x100 + 0x80 * u64::from(p);
+    let base = base_of(port);
+    let stop_port = |base: u64| -> Result<(), &'static str> {
         set(base + P_CMD, reg(base + P_CMD)? & !CMD_ST)?;
         if !wait_until(POLLS, || {
             abar.read::<u32>(base + P_CMD)
@@ -483,8 +512,13 @@ pub fn qemu_selftest(
         }
         Ok(())
     };
-    // The firmware may have left the port running.
-    stop()?;
+    let stop = || stop_port(base);
+    // The firmware may have left any port running, with addresses in
+    // memory that is now ours; bus mastering is one switch for the whole
+    // HBA, so stop them all before it goes on.
+    for p in (0..32u8).filter(|p| implemented & (1 << p) != 0) {
+        stop_port(base_of(p))?;
+    }
 
     let mut buffer = function
         .alloc_dma(PAGE_SIZE, DmaReach::Below4G)
@@ -564,6 +598,12 @@ pub fn qemu_selftest(
         .map_err(|_| "the DMA page was not freed with bus mastering off")?;
     if stats().0 != live - 1 {
         return Err("the freed DMA page was not returned");
+    }
+    // Retired: the freed address may still sit in the HBA's registers.
+    if function.enable_bus_master() != Err(DmaError::Retired)
+        || function.bus_master_enabled() != Ok(false)
+    {
+        return Err("bus mastering came back after a DMA page was freed");
     }
     Ok(port)
 }

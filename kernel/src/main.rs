@@ -261,7 +261,7 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
                 len, version
             ));
             console::debug_print(format_args!(
-                "[pci] DMA self-test passed: IDENTIFY written by the device on AHCI port {}, page not freeable with bus mastering on, freed once off
+                "[pci] DMA self-test passed: IDENTIFY written by the device on AHCI port {}, page not freeable with bus mastering on, freed once off, then retired
 ",
                 port
             ));

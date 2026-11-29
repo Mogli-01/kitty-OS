@@ -219,7 +219,9 @@ impl Pmm {
 
     /// Takes `pages` free frames in a row, all ending at or below physical
     /// `limit`, at or above 1 MiB. O(frames): scans the database for the
-    /// run, then the free list once to unlink it.
+    /// run, then the free list once to unlink it, interrupts off (about
+    /// 4M entries twice with 16 GiB: milliseconds). Driver set-up only; a
+    /// doubly linked free list is the fix if this is ever measured hot.
     fn alloc_run(&mut self, pages: usize, limit: u64) -> Option<PhysAddr> {
         if pages == 0 || pages > MAX_CONTIGUOUS || self.free < pages as u64 {
             return None;
@@ -244,6 +246,10 @@ impl Pmm {
         }
         let start = start?;
         let run_range = start..start + pages;
+        // Every address of the run is representable: check before the free
+        // list changes, so nothing below can fail half way.
+        let first = PhysAddr::new(start as u64 * PAGE_SIZE)?;
+        PhysAddr::new((start + pages) as u64 * PAGE_SIZE - 1)?;
 
         // Unlink the run from the free list in one pass.
         let mut removed = 0;
@@ -271,14 +277,14 @@ impl Pmm {
             let info = &mut self.frames[idx];
             info.refcount = 1;
             info.next_free = NONE;
-            let dirty = mem::replace(&mut info.dirty, false);
-            let addr = PhysAddr::new(idx as u64 * PAGE_SIZE)?;
-            if dirty {
+            if mem::replace(&mut info.dirty, false)
+                && let Some(addr) = PhysAddr::new(idx as u64 * PAGE_SIZE)
+            {
                 zero_frame(addr);
             }
         }
         self.free -= pages as u64;
-        PhysAddr::new(start as u64 * PAGE_SIZE)
+        Some(first)
     }
 
     fn add_ref(&mut self, addr: PhysAddr) -> Result<(), FrameError> {
@@ -512,13 +518,9 @@ pub fn selftest() {
         let Some(addr) = PhysAddr::new(start + i * PAGE_SIZE) else {
             panic!("pmm selftest: bad run address");
         };
-        // SAFETY: the frame is part of `run`, owned here; reconstructing a
-        // `PhysFrame` only to read it, then forgetting it so the reference
-        // is not released twice.
-        let frame = unsafe { PhysFrame::from_raw(addr) };
-        let word = read_first_word(&frame);
-        write_first_word(&frame, 0x5A5A);
-        mem::forget(frame);
+        // `run` owns the frame.
+        let word = read_word(addr);
+        write_word(addr, 0x5A5A);
         assert!(word == 0, "pmm selftest: contiguous frame not zeroed");
     }
     drop(run);
@@ -526,14 +528,23 @@ pub fn selftest() {
 }
 
 fn read_first_word(frame: &PhysFrame) -> u64 {
-    let ptr = hhdm::phys_to_virt(frame.addr()).as_u64() as *const u64;
+    read_word(frame.addr())
+}
+
+fn write_first_word(frame: &PhysFrame, value: u64) {
+    write_word(frame.addr(), value)
+}
+
+/// First word of a frame the self-test owns (a `PhysFrame` or a run).
+fn read_word(addr: PhysAddr) -> u64 {
+    let ptr = hhdm::phys_to_virt(addr).as_u64() as *const u64;
     // SAFETY: we own a reference to the frame; it is mapped in the HHDM and
     // aligned. Volatile so the test really reads memory.
     unsafe { ptr.read_volatile() }
 }
 
-fn write_first_word(frame: &PhysFrame, value: u64) {
-    let ptr = hhdm::phys_to_virt(frame.addr()).as_u64() as *mut u64;
+fn write_word(addr: PhysAddr, value: u64) {
+    let ptr = hhdm::phys_to_virt(addr).as_u64() as *mut u64;
     // SAFETY: as in `read_first_word`; the frame is not mapped anywhere else
     // (it was just allocated by this test).
     unsafe { ptr.write_volatile(value) }
