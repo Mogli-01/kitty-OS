@@ -30,9 +30,8 @@ durante a transmissão para a operação seguinte de receção. Um erro de
 paridade, de trama ou um sinal de *break* faz descartar o byte afetado. O
 *overrun* indica que se perdeu um byte novo e preserva os bytes em fila.
 
-O kernel usa a consola série de arranque para COM1. A ligação de
-`kitty-uart` ao hardware depende de um contrato de posse das portas e
-entrega de IRQs.
+A consola série de arranque usa a COM1. O driver de receção usa
+a concessão exclusiva COM2 e IRQ 3.
 
 ```sh
 cargo test -p kitty-uart --locked
@@ -56,11 +55,21 @@ UART de um PC. Para desligar, fecha esse caminho e limpa o IER. Se
 uma escrita falhar ao ativar, tenta as duas operações de desativação.
 O chamador mantém a linha do controlador mascarada em caso de erro.
 
-O futuro handler pode consultar `interrupt_cause()` e chamar
-`try_read()` para tratar cada byte ou erro de linha. O handler precisa
-de um limite de trabalho e de uma estratégia para continuar a drenar
-a FIFO. O núcleo é responsável pelo EOI. A ligação às portas reais
-e a escolha da linha IRQ estão descritas na issue #72.
+O driver testa dois valores no registo scratch antes de configurar a
+COM2. O handler consulta `interrupt_cause()` e chama `try_read()` até
+esvaziar a FIFO ou atingir o limite de 64 operações. Ao atingir o limite,
+rearma a fonte para que um controlador por flanco também volte a
+entregar a interrupção. O núcleo envia o EOI.
+
+```sh
+cargo xtask test-uart --release
+cargo xtask test-uart --release --bios
+cargo xtask test-uart --release --features xapic
+```
+
+O QEMU recebe duas sequências pela COM2. O processo de teste espera pela
+confirmação da primeira antes de enviar a segunda. A COM1 guarda o log
+de diagnóstico e a CI cobre também o arranque sem COM2.
 
 ## Transição para I/O APIC e xAPIC
 

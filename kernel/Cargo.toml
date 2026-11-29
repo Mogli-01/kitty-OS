@@ -16,6 +16,7 @@ test = false
 bench = false
 
 [features]
+selftest-uart-rx = []
 boot-splash = []
 pantufa = ["dep:kitty-pantufa"]
 # Only for automated tests: lets the kernel power off QEMU through the
@@ -50,6 +51,7 @@ selftest-lapic-scheduler = ["lapic-scheduler-timer"]
 # Two busy threads that never yield must both make progress (PIT ticks call
 # sched::tick). Does not panic: expect exit code 33.
 selftest-preempt = []
+selftest-sched-priority = []
 # A kernel thread recurses into its stack guard page: expect a double fault.
 selftest-thread-stack-overflow = []
 
@@ -81,4 +83,5 @@ kitty-apic = { path = "../drivers/apic", optional = true }
 kitty-pci = { path = "../drivers/pci" }
 kitty-pit = { path = "../drivers/pit" }
 kitty-ps2 = { path = "../drivers/ps2" }
+kitty-uart = { path = "../drivers/uart" }
 kitty-vfs = { path = "../fs/vfs" }

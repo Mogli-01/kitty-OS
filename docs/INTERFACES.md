@@ -409,7 +409,14 @@ Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).
 - **A ordem é obrigatória:** configurar com as interrupções da UART desligadas (IER = 0, OUT2 = 0) → publicar o estado do driver → `register_isa(3, …)` → ligar IER/OUT2. O núcleo envia o EOI.
 - **Para parar:** pôr IER e OUT2 a 0 → `irq::unregister_isa(3)` → largar o `LegacyPorts`. O `Drop` só liberta a posse das portas e não desliga a UART: se ficar ligada, as IRQ 3 continuam a chegar como inesperadas.
 - **A COM1 (0x3F8) não pode ser reclamada:** continua a ser o canal de diagnóstico e de pânico do núcleo. Os caminhos de emergência nunca reconfiguram uma UART que pertença a outro dono. A saída de diagnóstico nunca se mistura com dados de user space.
-- **No QEMU:** o primeiro `-serial` é a COM1 e o segundo é a COM2. O `xtask` precisa de um segundo `-serial` (por exemplo `file:` ou `pty`) para o teste de receção.
+- **Receção no núcleo:** `devices::uart::read(&mut [u8]) -> Result<usize, ReadError>`
+  espera em contexto de thread. Devolve `Unavailable` sem COM2 e
+  `DataLost` quando o hardware reporta um erro ou a fila de 256 bytes
+  descarta dados. A indicação de perda antecede a próxima leitura de
+  bytes em fila.
+- **No QEMU:** o primeiro `-serial` é a COM1 e o segundo é a COM2.
+  `cargo xtask test-uart` envia bytes para a segunda porta pela interface
+  local do host e verifica os marcadores pela primeira.
 
 ### `sync::IrqSpinLock<T>` — ESTÁVEL
 Fornece: CLAUDE (`kernel/src/sync/irq_spinlock.rs`). Usa: todos.
@@ -426,6 +433,9 @@ Fornece: CLAUDE (`kernel/src/sched/`). Usa: CODEX (timer, drivers com
 threads), núcleo.
 ```rust
 pub fn sched::spawn(name: &'static str, entry: fn()) -> Result<ThreadId, SpawnError>;
+pub fn sched::spawn_with_priority(
+    name: &'static str, entry: fn(), priority: Priority,
+) -> Result<ThreadId, SpawnError>;
 pub fn sched::yield_now();
 pub fn sched::exit() -> !;          // também acontece quando `entry` volta
 pub fn sched::tick();               // chamar no handler do timer
@@ -435,6 +445,10 @@ pub fn sched::switches() -> u64;
 - **Timer (Codex):** o handler do IRQ do timer só tem de chamar
   `sched::tick()` (não aloca nem toma locks). Não troca de thread dentro do handler: o núcleo fá-lo no
   fim do dispatch, depois do EOI. Frequência sugerida: 100–1000 Hz.
+- **Prioridade:** `Normal` recebe um tick por vez e `High` recebe dois.
+  Ambas usam a mesma fila FIFO, pelo que uma thread normal pronta mantém
+  a sua vez. Um `yield` voluntário cede logo o CPU quando há outra thread
+  pronta. `spawn` e os processos de user space mantêm `Normal`.
 - Cada thread tem 32 KiB de pilha com página de guarda; um overflow dá
   double fault com relatório (não corrompe outra thread).
 - **Não preempta** enquanto houver um `SpinLock` simples preso; por isso,
@@ -680,6 +694,45 @@ todo o arranque.
 `cargo run -p kitty-pantufa --example boot_png` grava frames em
 `target/pantufa/` para rever a arte sem arrancar o sistema.
 
+Outras cenas e peças (mesma cena de 320×180, mesma paleta):
+
+```rust
+pub struct Room;          // ~64 KiB: static ou heap, nunca por valor na pilha
+impl Room {
+    pub const SOFA_SPOT: (f32, f32);
+    pub fn build(&mut self, sky: Sky, lamp_on: bool); // só redesenha se mudar
+    pub fn draw(&mut self, scene: &mut Canvas<'_>, t_ms: u32);
+    pub fn sleeping_cat(t_ms: u32) -> CatStyle;       // o gato do sofá
+}
+pub struct Shutdown;      // ~77 KiB com a sala
+impl Shutdown {
+    pub fn draw(&mut self, scene: &mut Canvas<'_>, t_ms: u32, done: bool) -> BootFrame;
+}
+pub struct PanicScene;    // ~11 KiB: static, para o panic não precisar de memória
+impl PanicScene {
+    pub fn draw(&mut self, scene: &mut Canvas<'_>, kind: PanicKind,
+                code: &str, details: &[&str], t_ms: u32);
+}
+pub fn draw_cat(scene, &mut CatSprite, x, y, &CatStyle); // Sit, Back, Curl, Stretch, Ball, Walk, Puff
+pub fn draw_head(scene, &mut HeadSprite, x, y, scale, &HeadStyle); // login, notificações, botão iniciar
+```
+
+`Room` desenha a sala uma vez e, por frame, só o tempo lá fora (chuva à
+noite, nuvens de dia, pássaros ao pôr do sol) e o vapor da caneca; o
+gato vai por cima, em `SOFA_SPOT`. `Shutdown` segue a mesma regra do
+arranque: com `done` ainda falso, o gato dorme em loop e o ecrã só fica
+negro (`finished`) 400 ms depois de `done`. `PanicScene` desenha sem
+relógio (`t_ms = u32::MAX` dá o frame final), mostra até
+`PANIC_MAX_LINES` (7) linhas de até `PANIC_MAX_CHARS` (50) carateres e
+corta o resto; quem chama decide o texto e não deve pôr endereços que o
+user space possa ler. No kernel, a `PanicScene` e o buffer de 57 600
+bytes da cena ficam em `static`s reservados no arranque (o panic pode
+correr numa pilha IST de 16 KiB) e acedem-se com `try_lock`. `Room`,
+`Shutdown` e `PanicScene` não têm `Default`: só se criam com `new()` em
+contexto `const`.
+`cargo run -p kitty-pantufa --example scenes_png` grava as poses e as
+cenas em `target/pantufa/`.
+
 ### Aleatoriedade: `rng` e `kitty-crypto` (Fase 8a) — INSTÁVEL
 Fornece: CLAUDE (`kernel/src/rng.rs`, crate `crypto/` = `kitty-crypto`, D-066). Usa: núcleo (ASLR, KASLR, chaves) e user space (`random_fill`).
 ```rust
@@ -698,6 +751,10 @@ pub fn kitty_crypto::{wipe, ct_eq};   // apagar segredos; comparar em tempo cons
 Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscalls em `userland/`, shell).
 - **Entrada:** `syscall`. O número vai em `rax`, os argumentos em `rdi, rsi, rdx, r10, r8, r9` e o resultado em `rax` (`< 0` = erro, D-049). O `rcx`/`r11` são destruídos; todos os outros registos são preservados.
 - **Números e erros:** ver a tabela em `docs/FASE6.md` §3. A ABI é estável.
+- **Rust em user space:** `kitty-syscall` fornece as chamadas 0–13,
+  handles, direitos e os registos de grant e de INPUT. As contagens
+  são verificadas antes de indexar buffers. Os códigos negativos
+  chegam ao chamador sem perder os valores desconhecidos.
 - O processo começa com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`).
 - Um handle é um `u32` (índice + geração). Depois de `handle_close`, o número **nunca mais** é válido.
 - **`console_write`:** até 4096 B. Os caracteres de controlo (exceto `\n` e `\t`) e os invisíveis aparecem como `?`; o texto de user tem `[u] ` na série. **`console_read`:** devolve no máximo 512 B por chamada.

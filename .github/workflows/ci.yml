@@ -45,6 +45,7 @@ jobs:
       - run: cargo test --locked -p kitty-pantufa
       - run: cargo clippy --workspace --locked -- -D warnings
       - run: cargo clippy -p kitty-kernel --locked --all-features -- -D warnings
+      - run: cargo clippy -p kitty-syscall -p kitty-shell --features kitty-shell/init-image --target x86_64-unknown-none --locked -- -D warnings
       - run: cargo clippy --workspace --locked --release -- -D warnings
       - name: Build release without test features
         run: cargo build --workspace --locked --release
@@ -209,6 +210,8 @@ jobs:
           run_case animated-splash --features boot-splash \
             --expect '[splash] animation complete' \
             --expect '[sched] cooperative self-test passed'
+          run_case sched-priority --features selftest-sched-priority \
+            --expect '[sched] priority quantum self-test passed'
           run_case smp-four --cpus 4 --features selftest-preempt \
             --expect '[smp] 4 of 4 CPUs online (0 refused, 0 skipped, 0 silent)' \
             --expect '[sched] preemption self-test passed'
@@ -331,6 +334,13 @@ jobs:
           controller='[irq] interrupts enabled (controller: 8259 PIC)'
           cargo xtask test-keyboard "${flags[@]}" --expect "$controller"
           cargo xtask test-mouse "${flags[@]}" --expect "$controller"
+          cargo xtask test-uart "${flags[@]}" --expect "$controller"
+          if [[ "$PROFILE" == release ]]; then
+            cp "build/uart-tests/$FIRMWARE-$PROFILE/serial.log" build/serial-logs/uart-pic.log
+            run_case uart-absent --features selftest-uart-rx --expect '[uart] COM2 absent'
+            cargo xtask test-uart "${flags[@]}" --features xapic \
+              --expect 'controller: I/O APIC + xAPIC'
+          fi
           cargo xtask test-initrd "${flags[@]}"
           cargo xtask test-shell "${flags[@]}"
       - name: Upload serial logs and framebuffer capture
@@ -344,5 +354,6 @@ jobs:
             build/serial-keyboard.log
             build/shell-tests/*/serial.log
             build/serial-mouse.log
+            build/uart-tests/*/serial.log
             build/initrd-tests/*/*.log
           if-no-files-found: ignore

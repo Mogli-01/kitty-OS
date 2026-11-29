@@ -13,6 +13,7 @@
 //!   test-keyboard [--release] [--bios] check PS/2 key events through IRQ1 in QEMU
 //!   test-mouse [--release] [--bios]    check PS/2 mouse reports through IRQ12 in QEMU
 //!   bench-scheduler [--release] [--bios]   sample cooperative yield+switch TSC cycles
+//!   bench-syscall [--release] [--bios]     sample null syscall TSC cycles
 //!   test-initrd [--release] [--bios]   check initrd mounting and rejection in QEMU
 //!
 //! Extra options:
@@ -39,12 +40,13 @@ use std::time::Duration;
 mod boot_bench;
 mod boot_trace;
 mod elf_layout;
+mod guest_bench;
 mod initrd;
 mod initrd_tests;
 mod input_tests;
 mod memory_tests;
-mod scheduler_bench;
 mod shell_tests;
+mod uart_tests;
 mod visual_test;
 
 /// Limine binary release we boot with. Pinned to an exact commit of the
@@ -168,9 +170,11 @@ fn main() -> ExitCode {
         "bench-boot" => boot_bench::run(&opts),
         "test-keyboard" => input_tests::run(&opts, input_tests::KEYBOARD),
         "test-mouse" => input_tests::run(&opts, input_tests::MOUSE),
-        "bench-scheduler" => scheduler_bench::run(&opts),
+        "bench-scheduler" => guest_bench::run(&opts, guest_bench::Measurement::Scheduler),
+        "bench-syscall" => guest_bench::run(&opts, guest_bench::Measurement::Syscall),
         "test-initrd" => initrd_tests::run(&opts),
         "test-shell" => shell_tests::run(&opts),
+        "test-uart" => uart_tests::run(&opts),
         "shell-initrd" => shell_tests::package(&build_dir().join("shell"))
             .map(|path| println!("shell initrd: {}", path.display())),
 
@@ -185,9 +189,14 @@ fn main() -> ExitCode {
             eprintln!(
                 "       cargo xtask <test-keyboard|test-mouse> [--release] [--bios] [--features a,b] [--expect text]"
             );
-            eprintln!("       cargo xtask bench-scheduler [--release] [--bios]");
+            eprintln!(
+                "       cargo xtask <bench-scheduler|bench-syscall> [--release] [--bios] [--cpus N]"
+            );
             eprintln!("       cargo xtask test-initrd [--release] [--bios]");
             eprintln!("       cargo xtask test-shell [--release] [--bios]");
+            eprintln!(
+                "       cargo xtask test-uart [--release] [--bios] [--features a,b] [--expect text]"
+            );
             eprintln!("       cargo xtask shell-initrd");
             eprintln!("       add --cpus <n> to specify the CPU count for QEMU commands");
             return ExitCode::FAILURE;
