@@ -32,13 +32,18 @@ use super::gdt::MAX_CPUS;
 use super::ipi::{self, VECTOR_TLB};
 use super::{cpu, smp};
 
-/// "Flush everything" instead of one page.
+/// "Flush everything" instead of a range of pages.
 const FULL_FLUSH: u64 = u64::MAX;
+/// Longest range flushed page by page; a longer one flushes everything
+/// (cheaper than that many `invlpg`s, and bounds a target's work).
+const MAX_RANGE_PAGES: u64 = 32;
 /// A few seconds at any realistic TSC rate.
 const TIMEOUT_CYCLES: u64 = 20_000_000_000;
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 static ADDRESS: AtomicU64 = AtomicU64::new(0);
+/// Pages from `ADDRESS` the current request covers (1..=MAX_RANGE_PAGES).
+static PAGES: AtomicU64 = AtomicU64::new(0);
 /// CPUs that must flush the current request (bit per index).
 static TARGETS: AtomicU32 = AtomicU32::new(0);
 /// Number of the current request (0: none yet).
@@ -55,16 +60,27 @@ static LONGEST: AtomicU64 = AtomicU64::new(0);
 /// caller already cleared the entry and flushed its own TLB). Returns at
 /// once on a single CPU.
 pub fn shootdown_page(virt: u64) {
-    shootdown(virt & !0xFFF);
+    shootdown(virt & !0xFFF, 1);
+}
+
+/// Like [`shootdown_page`] for `pages` consecutive pages from `virt`, with
+/// a single request: every target is interrupted once, not once per page
+/// (a dead thread's stack, Phase 9c). Does nothing for 0 pages.
+pub fn shootdown_pages(virt: u64, pages: u64) {
+    match pages {
+        0 => {}
+        1..=MAX_RANGE_PAGES => shootdown(virt & !0xFFF, pages),
+        _ => shootdown(FULL_FLUSH, 0),
+    }
 }
 
 /// Like [`shootdown_page`] for the whole TLB (non-global entries; global
 /// ones are dropped too, see `flush`).
 pub fn shootdown_all() {
-    shootdown(FULL_FLUSH);
+    shootdown(FULL_FLUSH, 0);
 }
 
-fn shootdown(address: u64) {
+fn shootdown(address: u64, pages: u64) {
     if cfg!(feature = "selftest-tlb-stale") {
         return; // test only: prove the TLB self-test catches a missing flush
     }
@@ -91,6 +107,7 @@ fn shootdown(address: u64) {
         core::hint::spin_loop();
     }
     ADDRESS.store(address, Ordering::Relaxed);
+    PAGES.store(pages, Ordering::Relaxed);
     TARGETS.store(targets, Ordering::Relaxed);
     // Release: a target that sees this generation also sees the address
     // and targets above (and the cleared PTE before them).
@@ -155,18 +172,24 @@ fn poll_here() {
     // Read after the generation (Acquire): for a request that targets us
     // these are its values, since it cannot finish (and be replaced)
     // without our ack. For one that does not, a newer request may already
-    // have replaced them; flushing an extra address is harmless.
+    // have replaced them; flushing extra addresses is harmless (and
+    // `flush` bounds the count).
     if TARGETS.load(Ordering::Relaxed) & (1 << me) != 0 {
-        flush(ADDRESS.load(Ordering::Relaxed));
+        flush(
+            ADDRESS.load(Ordering::Relaxed),
+            PAGES.load(Ordering::Relaxed),
+        );
     }
     ack.fetch_max(generation, Ordering::Release);
 }
 
-fn flush(address: u64) {
-    if address == FULL_FLUSH {
+fn flush(address: u64, pages: u64) {
+    if address == FULL_FLUSH || pages > MAX_RANGE_PAGES {
         cpu::flush_tlb_all();
     } else {
-        cpu::invlpg(address);
+        for page in 0..pages {
+            cpu::invlpg(address.wrapping_add(page * 4096));
+        }
     }
 }
 
