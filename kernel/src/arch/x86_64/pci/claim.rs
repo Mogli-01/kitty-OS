@@ -7,9 +7,11 @@
 //!   controllers — the console owns the framebuffer — and base system
 //!   peripherals such as interrupt controllers or IOMMUs);
 //! - gives each function to one owner only, for the rest of the boot;
-//! - **turns bus mastering off** (DMA is a separate, later grant), then
-//!   sizes the BARs with decoding off, so a BAR briefly set to all ones
-//!   never answers on top of something else;
+//! - **turns bus mastering off** (DMA is a separate, later grant) and
+//!   **decoding off**, then sizes the BARs, so a BAR briefly set to all
+//!   ones never answers on top of something else. Memory decoding comes
+//!   back only in `map_bar`, once every memory BAR of the function passed
+//!   the checks (it is one switch for all of them);
 //! - maps a memory BAR only if firmware placed it somewhere harmless:
 //!   naturally aligned, at or above 1 MiB, not over RAM or firmware memory
 //!   (`vmm::map_mmio`), not over the APIC/HPET range, not over another
@@ -242,8 +244,11 @@ fn size_bars(m: &Mechanism, address: PciAddress) -> [Bar; 6] {
             _ => i += 1,
         }
     }
-    // Decoding back as firmware left it; bus mastering stays off.
-    m.write32(address, COMMAND, quiet | (command & (CMD_IO | CMD_MEMORY)));
+    // Decoding and bus mastering stay off: memory decoding comes back only
+    // through `map_bar`, after every memory BAR passed the checks (second
+    // security review of 9d-1). I/O decoding stays off too: there is no
+    // I/O BAR grant yet.
+    m.write32(address, COMMAND, quiet);
     bars
 }
 
@@ -301,14 +306,18 @@ impl PciFunction {
         // on *every* memory BAR, not only this one. So every memory BAR
         // of the function must be harmless before it is turned on
         // (security review of 9d-1).
-        self.check_all_bars()?;
+        let ranges = self.check_all_bars()?;
 
+        // Every memory BAR of the function (all go live together) against
+        // every BAR already mapped, this function's own excepted. Two
+        // overlapping power-of-two aligned ranges always nest, so this
+        // also catches ours inside a larger mapped one.
         let mut mapped = MAPPED.lock();
-        if mapped
-            .iter()
-            .flatten()
-            .any(|&(s, e)| base < e && s < base + len)
-        {
+        let clash = mapped.iter().flatten().any(|&(s, e)| {
+            !ranges.contains(&Some((s, e)))
+                && ranges.iter().flatten().any(|&(b, end)| b < e && s < end)
+        });
+        if clash {
             return Err(BarError::Protected);
         }
         let slot = mapped
@@ -350,8 +359,11 @@ impl PciFunction {
 impl PciFunction {
     /// Every memory BAR of this function passes [`check_memory_bar`],
     /// touches no memory map entry, and covers no other function's memory
-    /// BAR base (a device lying about its size to reach a neighbour).
-    fn check_all_bars(&self) -> Result<(), BarError> {
+    /// BAR base (firmware that assigned overlapping BARs). Returns the
+    /// function's memory BAR ranges. This guards against misconfigured
+    /// firmware, not hostile hardware: a hostile device can answer at any
+    /// address whatever its BARs say (D-072).
+    fn check_all_bars(&self) -> Result<[Option<(u64, u64)>; 6], BarError> {
         let lapic = cpu::local_apic_base();
         let mut ranges = [None; 6];
         for (slot, bar) in ranges.iter_mut().zip(self.bars) {
@@ -370,8 +382,14 @@ impl PciFunction {
                 let address = PciAddress::new(a.bus, a.device, a.function)?;
                 match super::read_config(address, bytes) {
                     Ok(()) => {
-                        if address != me && bytes[0x0E] & 0x7F == 0 {
-                            foreign |= foreign_base_inside(bytes, &ranges);
+                        // Endpoints have six BARs, bridges two.
+                        let slots = match bytes[0x0E] & 0x7F {
+                            0 => 6,
+                            1 => 2,
+                            _ => 0,
+                        };
+                        if address != me {
+                            foreign |= foreign_base_inside(bytes, slots, &ranges);
                         }
                         Ok(true)
                     }
@@ -384,13 +402,13 @@ impl PciFunction {
         if scan.is_err() || foreign {
             return Err(BarError::Protected);
         }
-        Ok(())
+        Ok(ranges)
     }
 }
 
-/// Whether one of the raw memory BAR bases in a type 0 header `bytes`
-/// falls inside one of `ranges`.
-fn foreign_base_inside(bytes: &[u8], ranges: &[Option<(u64, u64)>; 6]) -> bool {
+/// Whether one of the first `slots` raw memory BAR bases in header
+/// `bytes` falls inside one of `ranges`.
+fn foreign_base_inside(bytes: &[u8], slots: usize, ranges: &[Option<(u64, u64)>; 6]) -> bool {
     let raw = |i: usize| {
         bytes
             .get(0x10 + 4 * i..0x14 + 4 * i)
@@ -398,7 +416,7 @@ fn foreign_base_inside(bytes: &[u8], ranges: &[Option<(u64, u64)>; 6]) -> bool {
             .map_or(0, u32::from_le_bytes)
     };
     let mut i = 0;
-    while i < 6 {
+    while i < slots.min(6) {
         let low = raw(i);
         if low & 1 == 1 {
             i += 1;
@@ -435,30 +453,29 @@ pub fn validation_selftest() -> Result<(), &'static str> {
             return Err("a BAR check gave the wrong answer");
         }
     }
-    // A neighbour's 64-bit BAR at 0xC000_1000 lies inside a claimed
-    // [0xC000_0000, 0xC001_0000); an I/O BAR and a BAR elsewhere do not.
+    // A neighbour's header: an I/O BAR whose raw bits, read as memory,
+    // would fall at 0xC000_2000; a 64-bit BAR at 0x1_C000_1000 (the upper
+    // half matters); a 32-bit BAR at 0xD000_0000 in slot 3.
     let mut header = [0u8; 64];
-    header[0x10..0x14].copy_from_slice(&0x0000_C001u32.to_le_bytes()); // I/O
-    header[0x14..0x18].copy_from_slice(&0xC000_1004u32.to_le_bytes()); // 64-bit
+    header[0x10..0x14].copy_from_slice(&0xC000_2001u32.to_le_bytes()); // I/O
+    header[0x14..0x18].copy_from_slice(&0xC000_1004u32.to_le_bytes()); // 64-bit low
+    header[0x18..0x1C].copy_from_slice(&0x0000_0001u32.to_le_bytes()); // 64-bit high
     header[0x1C..0x20].copy_from_slice(&0xD000_0000u32.to_le_bytes());
-    let claimed = [
-        Some((0xC000_0000, 0xC001_0000)),
-        None,
-        None,
-        None,
-        None,
-        None,
+    let one = |s: u64, e: u64| [Some((s, e)), None, None, None, None, None];
+    let checks = [
+        // Only an I/O BAR mistaken for memory, or a lost upper half, would
+        // hit these:
+        (6, one(0xC000_0000, 0xC001_0000), false),
+        (6, one(0x1_C000_0000, 0x1_C001_0000), true),
+        (6, one(0xD000_0000, 0xD001_0000), true),
+        // A bridge has two BARs: slot 3 is not one of them.
+        (2, one(0xD000_0000, 0xD001_0000), false),
+        (6, one(0xE000_0000, 0xE001_0000), false),
     ];
-    let elsewhere = [
-        Some((0xE000_0000, 0xE001_0000)),
-        None,
-        None,
-        None,
-        None,
-        None,
-    ];
-    if !foreign_base_inside(&header, &claimed) || foreign_base_inside(&header, &elsewhere) {
-        return Err("the neighbouring BAR check gave the wrong answer");
+    for (slots, ranges, want) in checks {
+        if foreign_base_inside(&header, slots, &ranges) != want {
+            return Err("the neighbouring BAR check gave the wrong answer");
+        }
     }
     // Read-only: `classify`, never `claim` (which writes the command
     // register), so a machine with an unusual 00:00.0 is not touched.
