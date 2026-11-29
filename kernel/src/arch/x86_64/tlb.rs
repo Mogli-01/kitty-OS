@@ -46,6 +46,10 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// `ACK[i]`: newest request CPU `i` has flushed for.
 static ACK: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 static SHOOTDOWNS: AtomicU64 = AtomicU64::new(0);
+/// TSC cycles initiators spent waiting for acks: in total, and the longest
+/// single request (measurement for the boot report).
+static WAITED: AtomicU64 = AtomicU64::new(0);
+static LONGEST: AtomicU64 = AtomicU64::new(0);
 
 /// Makes every other CPU drop its TLB entry for the page at `virt` (the
 /// caller already cleared the entry and flushed its own TLB). Returns at
@@ -108,6 +112,9 @@ fn shootdown(address: u64) {
         }
         core::hint::spin_loop();
     }
+    let waited = cpu::rdtsc().wrapping_sub(start);
+    WAITED.fetch_add(waited, Ordering::Relaxed);
+    LONGEST.fetch_max(waited, Ordering::Relaxed);
     SHOOTDOWNS.fetch_add(1, Ordering::Relaxed);
     BUSY.store(false, Ordering::Release);
     if were_enabled {
@@ -172,4 +179,14 @@ pub(super) fn on_ipi() {
 /// Shootdowns completed so far (for the boot report).
 pub fn count() -> u64 {
     SHOOTDOWNS.load(Ordering::Relaxed)
+}
+
+/// Shootdowns so far, TSC cycles their initiators waited in total, and
+/// the longest wait (no addresses: safe for any log).
+pub fn wait_stats() -> (u64, u64, u64) {
+    (
+        SHOOTDOWNS.load(Ordering::Relaxed),
+        WAITED.load(Ordering::Relaxed),
+        LONGEST.load(Ordering::Relaxed),
+    )
 }

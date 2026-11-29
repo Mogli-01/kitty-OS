@@ -12,7 +12,8 @@
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use super::{WaitQueue, spawn, yield_now};
-use crate::arch::x86_64::{cpu, smp};
+use crate::arch::x86_64::{cpu, smp, tlb};
+use crate::console::debug_print;
 
 /// What [`run`] measured.
 #[derive(Clone, Copy, Debug)]
@@ -98,12 +99,26 @@ pub fn run(cpus: u32, timer: bool) -> Result<SmpSchedReport, &'static str> {
     for _ in 0..busy_threads {
         spawn("smp-busy", busy).map_err(|_| "could not spawn a busy thread")?;
     }
+    let t0 = cpu::rdtsc();
     let all_started = wait_for(|| STARTED.load(Ordering::Acquire) >= busy_threads);
+    let t1 = cpu::rdtsc();
     STOP.store(true, Ordering::Release);
+    let all_exited = all_started && wait_for(|| EXITED.load(Ordering::Acquire) >= busy_threads);
+    let t2 = cpu::rdtsc();
+    // Measurement (serial only): how far each phase is from the timeout.
+    let (shootdowns, waited, longest) = tlb::wait_stats();
+    debug_print(format_args!(
+        "[sched] SMP busy phase: start {} cycles, exit {} cycles; TLB: {} shootdowns, initiators waited {} cycles, longest {}\n",
+        t1.wrapping_sub(t0),
+        t2.wrapping_sub(t1),
+        shootdowns,
+        waited,
+        longest
+    ));
     if !all_started {
         return Err("busy threads did not all start (a CPU was not preempted)");
     }
-    if !wait_for(|| EXITED.load(Ordering::Acquire) >= busy_threads) {
+    if !all_exited {
         return Err("busy threads did not all exit");
     }
 
