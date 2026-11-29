@@ -297,6 +297,35 @@ impl AddressSpace {
     /// CPU too (Phase 9b) before returning, so the caller may free the
     /// frame at once.
     pub fn unmap_4k(&mut self, virt: VirtAddr) -> Result<PhysAddr, MapError> {
+        let phys = self.clear_4k(virt)?;
+        crate::arch::x86_64::tlb::shootdown_page(virt.as_u64());
+        Ok(phys)
+    }
+
+    /// Removes the `N` consecutive 4 KiB mappings from `start` (where there
+    /// are any) with **one** TLB shootdown for the whole range, and returns
+    /// each page's frame (`None`: nothing was mapped there). Like
+    /// [`unmap_4k`](Self::unmap_4k), every CPU has forgotten them when it
+    /// returns, so the caller may free the frames at once.
+    pub fn unmap_range_4k<const N: usize>(&mut self, start: VirtAddr) -> [Option<PhysAddr>; N] {
+        let mut frames = [None; N];
+        for (i, slot) in frames.iter_mut().enumerate() {
+            *slot = start
+                .as_u64()
+                .checked_add(i as u64 * PAGE_SIZE)
+                .and_then(VirtAddr::new)
+                .and_then(|virt| self.clear_4k(virt).ok());
+        }
+        if frames.iter().any(Option::is_some) {
+            crate::arch::x86_64::tlb::shootdown_pages(start.as_u64(), N as u64);
+        }
+        frames
+    }
+
+    /// Clears a 4 KiB mapping and flushes it from **this** CPU's TLB only.
+    /// Private: callers must shoot it down elsewhere before the frame is
+    /// reused.
+    fn clear_4k(&mut self, virt: VirtAddr) -> Result<PhysAddr, MapError> {
         let mut table = self.root;
         for level in (2..=4).rev() {
             let entry = read_entry(table, index(virt, level));
@@ -315,7 +344,6 @@ impl AddressSpace {
         }
         write_entry(table, idx, 0);
         cpu::invlpg(virt.as_u64());
-        crate::arch::x86_64::tlb::shootdown_page(virt.as_u64());
         entry_addr(entry).ok_or(MapError::NotMapped)
     }
 
@@ -448,8 +476,9 @@ impl AddressSpace {
     /// the CPU is walking would be a use-after-free in hardware).
     pub fn destroy_user(self) -> u64 {
         assert!(
-            active_root() != Some(self.root),
-            "paging: destroying the active address space"
+            active_root() != Some(self.root)
+                && !crate::arch::x86_64::smp::root_in_use(self.root.as_u64()),
+            "paging: destroying an address space some CPU has loaded"
         );
         let mut freed = 0;
         for i in 0..KERNEL_PML4_START {

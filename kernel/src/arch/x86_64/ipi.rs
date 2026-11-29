@@ -25,6 +25,9 @@ use crate::mm::{CacheType, PhysAddr};
 pub const VECTOR_CALL: u8 = 0xF1;
 /// Flushes TLB entries another CPU asked for (`tlb::shootdown_page`).
 pub const VECTOR_TLB: u8 = 0xF2;
+/// Reschedule: the timer tick passed on by the boot CPU, or "work was
+/// queued" for an idle CPU (Phase 9c).
+pub const VECTOR_RESCHED: u8 = 0xF3;
 
 const LAPIC_ID: u64 = 0x020;
 const VERSION: u64 = 0x030;
@@ -170,7 +173,7 @@ pub(crate) fn eoi() {
 /// serve IPIs (`smp::ipi_targets`): never to an AP left in Limine's loop
 /// or in `ap_park`, where another IDT would take it.
 pub(crate) fn send(index: usize, vector: u8) {
-    if vector == VECTOR_CALL || vector == VECTOR_TLB {
+    if matches!(vector, VECTOR_CALL | VECTOR_TLB | VECTOR_RESCHED) {
         send_to(index, ICR_FIXED | ICR_ASSERT | u32::from(vector));
     }
 }

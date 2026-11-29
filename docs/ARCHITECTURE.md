@@ -101,7 +101,17 @@ AP, nas tabelas do kernel (ap_main):
 - **Pânico:** o primeiro CPU a entrar em pânico pára os outros com uma NMI. Um segundo pânico só pára esse CPU.
 - **Páginas reservadas:** as 8 páginas a partir de `0xFFFF_CF00_0000_0000` (entre o heap e a janela de MMIO) são só para o autoteste do shootdown. O teste usa as 8, uma de cada vez, porque um TLB pode largar uma entrada a qualquer momento: com uma página só, a feature `selftest-tlb-stale` às vezes não via a entrada desatualizada.
 
-Os APs ainda não correm threads: o scheduler nos APs, o `set_kernel_stack`/GS por CPU e o shootdown dos espaços de user vêm na 9c.
+**Fase 9c (scheduler em todos os CPUs, D-071):**
+```
+fim dos autotestes no BSP
+  -> sched::start_aps_scheduling: cada AP cria a sua thread idle e entra no scheduler
+  -> fila de threads prontas partilhada (lock do scheduler)
+  -> BSP: timer -> tick -> IPI 0xF3 aos CPUs ocupados (preempção neles)
+  -> CPU sem trabalho: bit no IDLE, hlt; make_ready acorda-o com 0xF3
+```
+- **Troca de contexto:** a thread que sai fica `Switching`; o `finish_switch()` no CPU de destino é que a devolve à fila ou a bloqueia, depois de os registos estarem guardados.
+- **Por CPU:** thread atual e idle, contador de preempção, TSS RSP0, bloco do GS, MSRs do `syscall`, raiz carregada (`LOADED_ROOT`).
+- **Regra:** `this_cpu()` só com interrupções desligadas (uma thread pode migrar a qualquer preempção).
 
 ## Interrupções de hardware (Fase 4)
 
