@@ -2653,3 +2653,15 @@ Formato:
   - `unsafe` novo em `claim/dma.rs` (UNSAFE.md);
   - o autoteste de cada arranque perde 1 página de DMA de propósito, para provar que o buffer largado não é libertado;
   - ainda não há interrupções dos dispositivos: por agora, os drivers fazem polling.
+
+### [2026-11-29] — CODEX (CI da posse PCI e do DMA)
+
+- **Feito** — a matriz QEMU passa a exigir os resultados do autoteste
+  de posse PCI e do IDENTIFY por DMA. Guarda a série no artefacto habitual.
+- **Testes** — no `c8c4203` do #138 passaram BIOS e UEFI, debug e
+  release, com ABAR de 4096 bytes e os dois marcadores. Em BIOS o
+  AHCI usou o porto do CD (2), e em UEFI usou o porto 0. BIOS debug
+  passou em QEMU 8.2.2 e os restantes casos em 10.0.13. Passaram fmt,
+  Clippy do workspace e actionlint.
+- **Pendente** — CI e aprovação. A cobertura de DMA depende do #138.
+  A validação em hardware físico continua pendente.
