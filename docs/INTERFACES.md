@@ -391,8 +391,12 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   `ConfigSpace::virtio_block_layout()` usa a cópia de 256 B para
   localizar as regiões comuns, de notificação, ISR e de configuração
   do dispositivo. Exige uma capacidade válida de cada tipo e fornece
-  o multiplicador de notificações. Antes de aceder aos registos,
-  o controlador deve chamar `validate_bar_lengths` com os comprimentos
+  o multiplicador de notificações. Os deslocamentos das regiões de
+  configuração comum e específica do dispositivo têm alinhamento de
+  4 bytes. Para notificações de 16 bits, a região tem alinhamento de
+  2 bytes e o multiplicador pode ser zero ou uma potência de dois a
+  partir de 2. O ISR ocupa um byte. Antes de aceder aos registos, o
+  controlador deve chamar `validate_bar_lengths` com os comprimentos
   das concessões de memória para essa função PCI. Um BAR ausente ou de
   I/O corresponde a `None`. `queue_notify_bar_offset` calcula o
   deslocamento alinhado de 16 bits dentro da região de notificação,
@@ -400,6 +404,7 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   Com `selftest-virtio-blk-pci`, o núcleo reporta o ID PCI e anuncia
   a configuração moderna apenas quando encontra as capacidades
   obrigatórias. A CI exercita os modos moderno e legado do QEMU.
+  [Virtio 1.2, secção 4.1.4](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)
 
 ### UART para drivers: COM2 (`LegacyDevice::Com2`) — INSTÁVEL
 Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).

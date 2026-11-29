@@ -2542,3 +2542,17 @@ Formato:
 - **Pendente** — as capacidades desta etapa são lidas pela
   configuração PCI. As concessões de BAR e DMA da #70
   continuam necessárias para ler sectores e ligar o #112.
+
+### [2026-11-29] — CODEX (alinhamento dos registos virtio-blk)
+
+- **Feito** — o #113 valida os alinhamentos das regiões na leitura
+  das capacidades PCI e ao verificar os limites dos BARs. Para
+  notificações de 16 bits, aceita um multiplicador zero ou uma
+  potência de dois par.
+- **Testes** — 20 testes de PCI no host e em Miri, fmt, Clippy,
+  actionlint e compilação para `x86_64-unknown-none`. Em QEMU
+  10.0.13, os seis arranques release em BIOS e UEFI distinguiram
+  os modos moderno, só legado e de transição. O dispositivo de
+  transição anunciou capacidades modernas com o ID legado.
+- **Pendente** — a leitura de sectores aguarda os contratos de
+  BAR e DMA da #70.

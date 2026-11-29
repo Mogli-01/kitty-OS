@@ -35,7 +35,9 @@ pub enum VirtioLayoutError {
 pub enum VirtioBoundsError {
     MissingBar(u8),
     RegionTooShort(u8),
+    MisalignedRegion(u8),
     RegionOutsideBar(u8),
+    InvalidNotificationMultiplier,
     InvalidNotificationOffset,
 }
 
@@ -47,11 +49,11 @@ impl VirtioBlockLayout {
         &self,
         lengths: &[Option<u64>; 6],
     ) -> Result<(), VirtioBoundsError> {
-        for (region, minimum) in [
-            (self.common, COMMON_MIN),
-            (self.notify, NOTIFY_MIN),
-            (self.isr, ISR_MIN),
-            (self.device, DEVICE_MIN),
+        for (region, minimum, alignment) in [
+            (self.common, COMMON_MIN, CONFIG_ALIGNMENT),
+            (self.notify, NOTIFY_MIN, NOTIFY_MIN),
+            (self.isr, ISR_MIN, 1),
+            (self.device, DEVICE_MIN, CONFIG_ALIGNMENT),
         ] {
             let bar_length = lengths
                 .get(usize::from(region.bar))
@@ -61,9 +63,15 @@ impl VirtioBlockLayout {
             if region.length < minimum {
                 return Err(VirtioBoundsError::RegionTooShort(region.bar));
             }
+            if !region.offset.is_multiple_of(alignment) {
+                return Err(VirtioBoundsError::MisalignedRegion(region.bar));
+            }
             if u64::from(region.offset) + u64::from(region.length) > bar_length {
                 return Err(VirtioBoundsError::RegionOutsideBar(region.bar));
             }
+        }
+        if !valid_notification_multiplier(self.notify_multiplier) {
+            return Err(VirtioBoundsError::InvalidNotificationMultiplier);
         }
         Ok(())
     }
@@ -72,6 +80,9 @@ impl VirtioBlockLayout {
     /// when VIRTIO_F_NOTIFICATION_DATA has not been negotiated. Validate
     /// the layout against BAR grants before using the resulting offset.
     pub fn queue_notify_bar_offset(&self, queue_notify_off: u16) -> Result<u64, VirtioBoundsError> {
+        if !valid_notification_multiplier(self.notify_multiplier) {
+            return Err(VirtioBoundsError::InvalidNotificationMultiplier);
+        }
         let offset = u64::from(queue_notify_off) * u64::from(self.notify_multiplier);
         let bar_offset = u64::from(self.notify.offset) + offset;
         if offset + u64::from(NOTIFY_MIN) > u64::from(self.notify.length)
@@ -87,6 +98,11 @@ const COMMON_MIN: u32 = 56;
 const NOTIFY_MIN: u32 = 2;
 const ISR_MIN: u32 = 1;
 const DEVICE_MIN: u32 = 8;
+const CONFIG_ALIGNMENT: u32 = 4;
+
+fn valid_notification_multiplier(multiplier: u32) -> bool {
+    multiplier == 0 || (multiplier >= NOTIFY_MIN && multiplier.is_power_of_two())
+}
 
 impl Header {
     pub fn is_virtio_block(&self) -> bool {
@@ -118,11 +134,11 @@ impl ConfigSpace<'_> {
             let invalid = VirtioLayoutError::InvalidCapability(entry.offset);
             let tail = self.bytes.get(usize::from(entry.offset)..).ok_or(invalid)?;
             let &[_, _, length, kind] = tail.first_chunk::<4>().ok_or(invalid)?;
-            let (header_len, minimum_region) = match kind {
-                1 => (16, COMMON_MIN),
-                2 => (20, NOTIFY_MIN),
-                3 => (16, ISR_MIN),
-                4 => (16, DEVICE_MIN),
+            let (header_len, minimum_region, alignment) = match kind {
+                1 => (16, COMMON_MIN, CONFIG_ALIGNMENT),
+                2 => (20, NOTIFY_MIN, NOTIFY_MIN),
+                3 => (16, ISR_MIN, 1),
+                4 => (16, DEVICE_MIN, CONFIG_ALIGNMENT),
                 _ => continue,
             };
             let cap = tail.get(..usize::from(length)).ok_or(invalid)?;
@@ -141,7 +157,7 @@ impl ConfigSpace<'_> {
                 offset: word(8)?,
                 length: word(12)?,
             };
-            if region.length < minimum_region {
+            if region.length < minimum_region || !region.offset.is_multiple_of(alignment) {
                 return Err(invalid);
             }
             if regions[usize::from(kind - 1)].replace(region).is_some() {
@@ -149,6 +165,9 @@ impl ConfigSpace<'_> {
             }
             if kind == 2 {
                 notify_multiplier = word(16)?;
+                if !valid_notification_multiplier(notify_multiplier) {
+                    return Err(invalid);
+                }
             }
         }
         let [common, notify, isr, device] = regions;

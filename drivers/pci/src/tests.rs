@@ -454,6 +454,74 @@ fn rejects_incomplete_ambiguous_and_out_of_bounds_virtio_regions() {
 }
 
 #[test]
+fn enforces_virtio_register_alignment_by_region() {
+    let decode = |bytes: &[u8]| ConfigSpace::parse(bytes).unwrap().virtio_block_layout();
+    let valid = virtio_block_snapshot();
+    for capability in [64, 80, 116] {
+        let mut bytes = valid;
+        bytes[capability + 8] = 1;
+        assert_eq!(
+            decode(&bytes),
+            Err(VirtioLayoutError::InvalidCapability(capability as u8))
+        );
+    }
+
+    let mut bytes = valid;
+    bytes[80 + 8] = 2;
+    bytes[100 + 8] = 1;
+    bytes[96..100].copy_from_slice(&2u32.to_le_bytes());
+    let mut layout = decode(&bytes).unwrap().unwrap();
+    assert_eq!(layout.isr.offset, 0x3001);
+    assert_eq!(layout.queue_notify_bar_offset(1), Ok(0x2004));
+    let mut lengths = [None; 6];
+    lengths[4] = Some(0x4008);
+    assert_eq!(layout.validate_bar_lengths(&lengths), Ok(()));
+    layout.common.offset += 2;
+    assert_eq!(
+        layout.validate_bar_lengths(&lengths),
+        Err(VirtioBoundsError::MisalignedRegion(4))
+    );
+}
+
+#[test]
+fn requires_zero_or_an_even_power_of_two_as_notification_multiplier() {
+    let mut bytes = virtio_block_snapshot();
+    let mut lengths = [None; 6];
+    lengths[4] = Some(0x4008);
+    for multiplier in [0u32, 2, 4, 1 << 31] {
+        bytes[96..100].copy_from_slice(&multiplier.to_le_bytes());
+        let layout = ConfigSpace::parse(&bytes)
+            .unwrap()
+            .virtio_block_layout()
+            .unwrap()
+            .unwrap();
+        assert_eq!(layout.notify_multiplier, multiplier);
+        assert_eq!(layout.validate_bar_lengths(&lengths), Ok(()));
+    }
+    let mut layout = ConfigSpace::parse(&bytes)
+        .unwrap()
+        .virtio_block_layout()
+        .unwrap()
+        .unwrap();
+    for multiplier in [1u32, 3, 6, u32::MAX] {
+        bytes[96..100].copy_from_slice(&multiplier.to_le_bytes());
+        assert_eq!(
+            ConfigSpace::parse(&bytes).unwrap().virtio_block_layout(),
+            Err(VirtioLayoutError::InvalidCapability(80))
+        );
+        layout.notify_multiplier = multiplier;
+        assert_eq!(
+            layout.validate_bar_lengths(&lengths),
+            Err(VirtioBoundsError::InvalidNotificationMultiplier)
+        );
+        assert_eq!(
+            layout.queue_notify_bar_offset(0),
+            Err(VirtioBoundsError::InvalidNotificationMultiplier)
+        );
+    }
+}
+
+#[test]
 fn bounds_all_virtio_regions_against_granted_memory_bars() {
     let bytes = virtio_block_snapshot();
     let mut layout = ConfigSpace::parse(&bytes)
@@ -515,7 +583,7 @@ fn bounds_the_16_bit_queue_notification_with_a_checked_offset() {
     );
     layout.notify.offset -= 1;
     layout.notify.length = u32::MAX;
-    layout.notify_multiplier = u32::MAX;
+    layout.notify_multiplier = 1 << 31;
     assert_eq!(
         layout.queue_notify_bar_offset(u16::MAX),
         Err(VirtioBoundsError::InvalidNotificationOffset)

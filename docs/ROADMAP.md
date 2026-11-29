@@ -132,6 +132,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Cobertura de arranque SMP em QEMU | CODEX | Em revisão sobre o #118. A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
 | Descoberta de dispositivos PCI | CODEX | Enumeração só de leitura (#110, #92), incluindo o barramento principal e uma placa atrás de uma ponte no QEMU. Validação em hardware real pendente |
 | Sistema de ficheiros em disco | CODEX | Leitor FAT32 só de leitura no #84. Partições GPT com validação e vistas limitadas em revisão. Leitura GPT → FAT32 verificada no host. Ligação ao VFS e ao driver de blocos pendente |
+| Controlador virtio-blk | CODEX | Descoberta PCI e validação de limites e alinhamentos em revisão (#113). A leitura de sectores depende dos contratos de BAR e DMA (#70). |
 | Mais drivers (virtio-blk, AHCI/NVMe, rede) | CODEX | Descoberta PCI moderna e validação de intervalos BAR e notificações em revisão no #113. A CI distingue os modos moderno e legado em QEMU. Concessões do núcleo, filas e leitura de sectores pendentes |
 
 ## Fase 10 — Gráficos base
