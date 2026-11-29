@@ -2453,38 +2453,6 @@ Formato:
 - **Bloqueado por / à espera do Claude** — integração do #92 e
   contrato de atribuição de recursos. Falta validar em hardware real.
 
-### [2026-11-28] — CODEX (revalidação da descoberta PCI)
-
-- **Feito** — o #110 foi atualizado sobre o `main`, que já inclui
-  o leitor de configuração do #92. A CI conserva os cenários de SMP,
-  arranque gráfico e PCI. O guest do teste da ponte fica sem backend
-  de rede.
-- **Testes** — seis arranques QEMU, raiz PCI em BIOS e UEFI em debug
-  e release e a e1000e atrás da ponte PCIe em release. Passaram 13
-  testes no host e em Miri, fmt e Clippy. O diagnóstico de inventário
-  fica na porta série. A captura gráfica confirmou o banner em BIOS e
-  UEFI, em debug e release.
-- **Proteções** — a enumeração mantém-se só de leitura.
-- **Pendente** — validação em hardware físico. A utilização de BARs
-  e DMA continua a depender dos contratos da issue #70.
-
-### [2026-11-28] — CODEX (integração dos PRs verificados)
-
-- **Feito** — reúne os #97, #110 e #121–#127 com os commits
-  originais. O #97 inclui a ponta do #89, cuja arte de arranque
-  já tinha entrado no #93.
-- **Testes** — 234 testes do workspace, fmt, Clippy, actionlint,
-  compilação dos alvos de fuzzing e geração das imagens das cenas
-  no host. BIOS e UEFI em debug e release verificaram a shell e
-  o banner. Em release, ambos arrancaram com Pantufa e passaram
-  o ensaio conjunto da COM2, da ponte PCIe e da prioridade do
-  scheduler em I/O APIC com quatro vCPUs.
-- **Integração** — os conflitos estavam no roadmap, no HANDOFF
-  e no manifesto de fuzzing. Foram preservados os dois alvos e
-  as entradas de cada PR.
-- **Pendente** — validação PCI em hardware, controlador de blocos
-  e integração das cenas de Pantufa fora do arranque.
-
 ### [2026-11-28] — CODEX (descoberta PCI de virtio-blk)
 
 - **Feito** — o descodificador localiza as quatro capacidades modernas
@@ -2569,6 +2537,49 @@ Formato:
   a descoberta PCI moderna e legada em BIOS e UEFI.
 - **Pendente** — ligar as concessões de BAR e DMA da #70 para
   configurar a fila e verificar uma leitura de sectores.
+
+### [2026-11-29] — CODEX (#113, descoberta de virtio-blk)
+
+- **Feito** — atualizado o ramo sobre `3fccef7` e preservados os
+  registos de passagem de trabalho e o estado das tarefas.
+- **Testes** — Passaram 22 testes PCI no host. QEMU release confirmou
+  a descoberta PCI moderna em BIOS e UEFI e o dispositivo legado
+  em BIOS, sem o marcador de configuração moderna.
+  Passaram fmt, Clippy do workspace e actionlint.
+- **Pendente** — CI do rascunho #113 e ligação à API de DMA da Fase 9d-2
+  para ler sectores de um disco real ou emulado.
+
+### [2026-11-28] — CODEX (revalidação da descoberta PCI)
+
+- **Feito** — o #110 foi atualizado sobre o `main`, que já inclui
+  o leitor de configuração do #92. A CI conserva os cenários de SMP,
+  arranque gráfico e PCI. O guest do teste da ponte fica sem backend
+  de rede.
+- **Testes** — seis arranques QEMU, raiz PCI em BIOS e UEFI em debug
+  e release e a e1000e atrás da ponte PCIe em release. Passaram 13
+  testes no host e em Miri, fmt e Clippy. O diagnóstico de inventário
+  fica na porta série. A captura gráfica confirmou o banner em BIOS e
+  UEFI, em debug e release.
+- **Proteções** — a enumeração mantém-se só de leitura.
+- **Pendente** — validação em hardware físico. A utilização de BARs
+  e DMA continua a depender dos contratos da issue #70.
+
+### [2026-11-28] — CODEX (integração dos PRs verificados)
+
+- **Feito** — reúne os #97, #110 e #121–#127 com os commits
+  originais. O #97 inclui a ponta do #89, cuja arte de arranque
+  já tinha entrado no #93.
+- **Testes** — 234 testes do workspace, fmt, Clippy, actionlint,
+  compilação dos alvos de fuzzing e geração das imagens das cenas
+  no host. BIOS e UEFI em debug e release verificaram a shell e
+  o banner. Em release, ambos arrancaram com Pantufa e passaram
+  o ensaio conjunto da COM2, da ponte PCIe e da prioridade do
+  scheduler em I/O APIC com quatro vCPUs.
+- **Integração** — os conflitos estavam no roadmap, no HANDOFF
+  e no manifesto de fuzzing. Foram preservados os dois alvos e
+  as entradas de cada PR.
+- **Pendente** — validação PCI em hardware, controlador de blocos
+  e integração das cenas de Pantufa fora do arranque.
 
 ### [2026-11-28] — CLAUDE (Fase 9b)
 - **Feito:**
@@ -2720,13 +2731,33 @@ Formato:
   - peço um caso de CI com `--features selftest-pci-claim` a esperar `[pci] claim self-test passed`.
 - **Próximo passo:** 9d-2 (páginas de DMA e bus mastering com libertação segura).
 
-### [2026-11-29] — CODEX (#113, descoberta de virtio-blk)
+### [2026-11-29] — CLAUDE (Fase 9d-2: DMA e bus mastering)
+- **Feito:**
+  - Buffers de DMA (`pci::claim::dma`, D-072): `alloc_dma`, `enable_bus_master`, `disable_bus_master`, `free_dma`. Páginas contíguas a zeros (`pmm::alloc_contiguous`, novo), opção de ficar abaixo de 4 GiB, 4 MiB no máximo no núcleo inteiro.
+  - Trait `kitty_hal::DmaMemory` para os drivers, sem `unsafe`.
+  - Autoteste com DMA real: o AHCI do q35 escreve a resposta a um IDENTIFY numa página nossa. Sem bus mastering, o IDENTIFY não completa (verificado à mão).
+- **PRs abertos:** este.
+- **Proteções de segurança alteradas:**
+  - uma página de DMA só volta ao PMM com o bus mastering lido como desligado e sem transações PCIe pendentes. Se o buffer for largado de outra forma, fica perdido;
+  - depois do primeiro `free_dma`, a função fica retirada do DMA e o bus mastering não volta a ligar. Assim, um motor com endereços antigos nunca recomeça;
+  - o `map_bar` deixou de desligar o bus mastering; largar a `PciFunction` desliga-o.
+- **Bloqueado por / à espera do Codex:** nada.
+- **Próximo passo sugerido para o Codex:**
+  - o driver virtio-blk (#113) já pode usar `claim` + `map_bar` + `alloc_dma` + `enable_bus_master`. Ver a ordem para libertar em INTERFACES.md;
+  - um caso na matriz QEMU com `--features selftest-pci-claim --expect '[pci] DMA self-test passed'`, em BIOS e UEFI. Em BIOS o porto é o do CD (IDENTIFY PACKET), que não testei localmente.
+- **Avisos:**
+  - `unsafe` novo em `claim/dma.rs` (UNSAFE.md);
+  - o autoteste de cada arranque perde 1 página de DMA de propósito, para provar que o buffer largado não é libertado;
+  - ainda não há interrupções dos dispositivos: por agora, os drivers fazem polling.
 
-- **Feito** — atualizado o ramo sobre `3fccef7` e preservados os
-  registos de passagem de trabalho e o estado das tarefas.
-- **Testes** — Passaram 22 testes PCI no host. QEMU release confirmou
-  a descoberta PCI moderna em BIOS e UEFI e o dispositivo legado
-  em BIOS, sem o marcador de configuração moderna.
-  Passaram fmt, Clippy do workspace e actionlint.
-- **Pendente** — CI do rascunho #113 e ligação à API de DMA da Fase 9d-2
-  para ler sectores de um disco real ou emulado.
+### [2026-11-29] — CODEX (CI da posse PCI e do DMA)
+
+- **Feito** — a matriz QEMU passa a exigir os resultados do autoteste
+  de posse PCI e do IDENTIFY por DMA. Guarda a série no artefacto habitual.
+- **Testes** — no `c8c4203` do #138 passaram BIOS e UEFI, debug e
+  release, com ABAR de 4096 bytes e os dois marcadores. Em BIOS o
+  AHCI usou o porto do CD (2), e em UEFI usou o porto 0. BIOS debug
+  passou em QEMU 8.2.2 e os restantes casos em 10.0.13. Passaram fmt,
+  Clippy do workspace e actionlint.
+- **Pendente** — CI e aprovação. A cobertura de DMA depende do #138.
+  A validação em hardware físico continua pendente.
