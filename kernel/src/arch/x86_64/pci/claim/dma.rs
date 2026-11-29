@@ -301,6 +301,10 @@ impl PciFunction {
         if self.dma_retired {
             return Err(DmaError::Retired);
         }
+        // Messages nobody chose could go out as soon as it is on.
+        if self.interrupts_stuck {
+            return Err(DmaError::Config);
+        }
         let current = command(self.address).ok_or(DmaError::Config)?;
         let after = set_command(self.address, current | CMD_BUS_MASTER).ok_or(DmaError::Config)?;
         if after & CMD_BUS_MASTER == 0 {

@@ -133,6 +133,10 @@ pub struct PciFunction {
     msi_cap: Option<u8>,
     /// Vector of the enabled MSI, if any (`msi::enable_msi`).
     msi_vector: Option<crate::arch::x86_64::irq::Vector>,
+    /// An MSI or MSI-X enable bit would not clear (at claim time, or after
+    /// a failed `enable_msi`): the device may send messages nobody chose,
+    /// so bus mastering and MSI are refused for good (`Config`).
+    interrupts_stuck: bool,
 }
 
 /// The capability list points into the header or loops.
@@ -192,11 +196,9 @@ pub fn claim(address: PciAddress) -> Result<PciFunction, ClaimError> {
         *slot = Some(address);
     }
 
-    let bars = with_mechanism(|m| {
-        msi::quiet(m, address, interrupts);
-        size_bars(m, address)
-    })
-    .map_err(ClaimError::Config)?;
+    let (quiet, bars) =
+        with_mechanism(|m| (msi::quiet(m, address, interrupts), size_bars(m, address)))
+            .map_err(ClaimError::Config)?;
     Ok(PciFunction {
         address,
         class,
@@ -205,6 +207,7 @@ pub fn claim(address: PciAddress) -> Result<PciFunction, ClaimError> {
         dma_retired: false,
         msi_cap: interrupts.msi,
         msi_vector: None,
+        interrupts_stuck: !quiet,
     })
 }
 

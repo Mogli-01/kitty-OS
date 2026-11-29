@@ -491,7 +491,8 @@ impl kitty_hal::DmaMemory for DmaBuffer { /* len, device_address, read8..64(&sel
   - Uma MSI é uma escrita do dispositivo na memória, por isso **só chega com o bus mastering ligado**.
   - O handler segue as regras de `irq` (curto, sem bloquear; o EOI é do núcleo). Tem de confirmar no estado do dispositivo se há trabalho: pode ser chamado uma vez sem nada para fazer, por uma mensagem atrasada de um dono anterior do vetor.
   - `disable_msi()` só liberta o vetor depois de ler o MSI como desligado. Largar a `PciFunction` desliga-o.
-  - `NoLocalApic` em máquinas em modo x2APIC ou em que o APIC ID do CPU de arranque não cabe numa mensagem (> 0xFE). Ainda não há MSI-X (o virtio-pci do QEMU só tem MSI-X: vem na 9d-3b) nem INTx.
+  - Se o MSI ou o MSI-X não desligarem (no `claim` ou depois de um `enable_msi` falhado), `enable_bus_master` e `enable_msi` devolvem `Config` para sempre.
+  - `NoLocalApic` em máquinas em modo x2APIC, em que o CPU de arranque não serve IPIs, ou em que o seu APIC ID não cabe numa mensagem (> 0xFE). Ainda não há MSI-X (o virtio-pci do QEMU só tem MSI-X: vem na 9d-3b) nem INTx.
 - **Decode:** o `claim` também desliga o decode de memória e de I/O. O de memória só volta com o primeiro `map_bar` bem-sucedido. Antes disso o dispositivo não responde nos seus BAR.
 - **BAR:** o tamanho é medido no `claim` (o driver lê-o com `bar(i)`). `map_bar` só aceita BAR de memória tal como o firmware os pôs; as recusas estão em D-072. Como o decode de memória liga todos os BAR da função, o `map_bar` recusa (`Protected`) se **qualquer** BAR de memória da função for inválido, mesmo que não seja o pedido. A `MmioRegion` está limitada ao tamanho do BAR: os acessos fora do intervalo ou desalinhados devolvem `None`.
 - **Endereços físicos:** `bar(i)` devolve bases físicas. Os drivers não as podem mostrar no ecrã (só na série).

@@ -95,16 +95,18 @@ pub(super) fn find(m: &Mechanism, address: PciAddress) -> Result<Capabilities, B
 }
 
 /// Turns MSI and MSI-X off (claim time). Only the enable bits change; the
-/// capability's low half (ID and next pointer) is read-only.
-pub(super) fn quiet(m: &Mechanism, address: PciAddress, caps: Capabilities) {
-    if let Some(cap) = caps.msi {
-        let header = m.read32(address, cap);
-        m.write32(address, cap, header & !MSI_ENABLE);
+/// capability's low half (ID and next pointer) is read-only. Returns
+/// whether both read back as off (security review of 9d-3a: never assume).
+pub(super) fn quiet(m: &Mechanism, address: PciAddress, caps: Capabilities) -> bool {
+    let mut off = true;
+    for (cap, enable) in [(caps.msi, MSI_ENABLE), (caps.msix, MSIX_ENABLE)] {
+        if let Some(cap) = cap {
+            let header = m.read32(address, cap);
+            m.write32(address, cap, header & !enable);
+            off &= m.read32(address, cap) & enable == 0;
+        }
     }
-    if let Some(cap) = caps.msix {
-        let header = m.read32(address, cap);
-        m.write32(address, cap, header & !MSIX_ENABLE);
-    }
+    off
 }
 
 /// The message for `vector` on the CPU with APIC ID `destination`:
@@ -130,7 +132,8 @@ fn program(m: &Mechanism, address: PciAddress, cap: u8, msg: Message) -> bool {
     let control = header & !(MSI_ENABLE | MSI_MULTIPLE);
     // Off while it is reprogrammed: never a half-written message.
     m.write32(address, cap, control);
-    let (data, mask) = if header & MSI_64BIT != 0 {
+    let wide = header & MSI_64BIT != 0;
+    let (data, mask) = if wide {
         m.write32(address, cap + 8, 0);
         (cap + 0xC, cap + 0x10)
     } else {
@@ -148,6 +151,8 @@ fn program(m: &Mechanism, address: PciAddress, cap: u8, msg: Message) -> bool {
     m.write32(address, cap, control | MSI_ENABLE);
     m.read32(address, cap) & (MSI_ENABLE | MSI_MULTIPLE) == MSI_ENABLE
         && m.read32(address, cap + 4) == msg.0
+        // A stale upper half would aim the message at RAM.
+        && (!wide || m.read32(address, cap + 8) == 0)
         && m.read32(address, data) & 0xFFFF == msg.1
 }
 
@@ -174,8 +179,14 @@ impl PciFunction {
         if self.msi_vector.is_some() {
             return Err(MsiError::AlreadyEnabled);
         }
+        if self.interrupts_stuck {
+            return Err(MsiError::Config);
+        }
         let cap = self.msi_cap.ok_or(MsiError::NoCapability)?;
-        if !ipi::available() {
+        // The boot CPU serves IPIs only if its local APIC answered with the
+        // ID the bootloader reported (`smp`): only then is `apic_id_of(0)`
+        // the APIC a message to it reaches, never an AP in another IDT.
+        if !ipi::available() || smp::ipi_targets() & 1 == 0 {
             return Err(MsiError::NoLocalApic);
         }
         let vector = irq::register_local(handler).map_err(|_| MsiError::NoVector)?;
@@ -186,8 +197,12 @@ impl PciFunction {
         let address = self.address;
         if !with_mechanism(|m| program(m, address, cap, msg)).unwrap_or(false) {
             // Leave it off; the vector is free again only if it is.
+            // Otherwise it stays reserved, and this function never gets
+            // another one (no vector leak per retry) nor bus mastering.
             if turn_off(address, cap) {
                 let _ = irq::unregister_local(vector);
+            } else {
+                self.interrupts_stuck = true;
             }
             return Err(MsiError::Config);
         }
