@@ -18,7 +18,9 @@
 //! - **Double free / refcount overflow** are detected and treated as fatal
 //!   kernel bugs instead of silently corrupting memory.
 //!
-//! Allocation and free are O(1).
+//! Allocation and free are O(1). [`alloc_contiguous`] (DMA buffers,
+//! D-072) is the exception: it scans the frame database, so it is meant
+//! for driver set-up, not hot paths.
 
 use core::fmt;
 use core::mem::{self, size_of};
@@ -113,6 +115,52 @@ impl fmt::Debug for PhysFrame {
     }
 }
 
+/// Most frames one [`alloc_contiguous`] call can take (256 KiB).
+pub const MAX_CONTIGUOUS: usize = 64;
+/// Frames below 1 MiB (legacy BIOS and video areas) are never handed out
+/// as a contiguous run.
+const LOW_FRAMES: usize = 256;
+
+/// `pages` physically contiguous frames, one reference each. Dropping it
+/// releases every frame (each is zeroed on release, like a [`PhysFrame`]).
+pub struct ContiguousFrames {
+    start: PhysAddr,
+    pages: usize,
+}
+
+impl ContiguousFrames {
+    /// Physical address of the first frame (4 KiB aligned).
+    pub fn start(&self) -> PhysAddr {
+        self.start
+    }
+
+    /// Number of frames.
+    pub fn pages(&self) -> usize {
+        self.pages
+    }
+}
+
+impl Drop for ContiguousFrames {
+    fn drop(&mut self) {
+        if let Some(pmm) = PMM.lock().as_mut() {
+            for i in 0..self.pages as u64 {
+                if let Some(addr) = PhysAddr::new(self.start.as_u64() + i * PAGE_SIZE) {
+                    pmm.release(addr);
+                }
+            }
+        }
+    }
+}
+
+impl fmt::Debug for ContiguousFrames {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ContiguousFrames")
+            .field("start", &self.start)
+            .field("pages", &self.pages)
+            .finish()
+    }
+}
+
 /// Errors from frame operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameError {
@@ -167,6 +215,76 @@ impl Pmm {
             zero_frame(addr);
         }
         Some(addr)
+    }
+
+    /// Takes `pages` free frames in a row, all ending at or below physical
+    /// `limit`, at or above 1 MiB. O(frames): scans the database for the
+    /// run, then the free list once to unlink it, interrupts off (about
+    /// 4M entries twice with 16 GiB: milliseconds). Driver set-up only; a
+    /// doubly linked free list is the fix if this is ever measured hot.
+    fn alloc_run(&mut self, pages: usize, limit: u64) -> Option<PhysAddr> {
+        if pages == 0 || pages > MAX_CONTIGUOUS || self.free < pages as u64 {
+            return None;
+        }
+        let end = usize::try_from(limit / PAGE_SIZE)
+            .unwrap_or(usize::MAX)
+            .min(self.frames.len());
+        // Lowest run of free frames (refcount 0 is exactly "on the free
+        // list": reserved frames hold RESERVED).
+        let mut run = 0;
+        let mut start = None;
+        for (idx, info) in self.frames.iter().enumerate().take(end).skip(LOW_FRAMES) {
+            if info.refcount == 0 {
+                run += 1;
+                if run == pages {
+                    start = Some(idx + 1 - pages);
+                    break;
+                }
+            } else {
+                run = 0;
+            }
+        }
+        let start = start?;
+        let run_range = start..start + pages;
+        // Every address of the run is representable: check before the free
+        // list changes, so nothing below can fail half way.
+        let first = PhysAddr::new(start as u64 * PAGE_SIZE)?;
+        PhysAddr::new((start + pages) as u64 * PAGE_SIZE - 1)?;
+
+        // Unlink the run from the free list in one pass.
+        let mut removed = 0;
+        let mut prev = NONE;
+        let mut cur = self.free_head;
+        while cur != NONE && removed < pages {
+            let next = self.frames[cur as usize].next_free;
+            if run_range.contains(&(cur as usize)) {
+                if prev == NONE {
+                    self.free_head = next;
+                } else {
+                    self.frames[prev as usize].next_free = next;
+                }
+                removed += 1;
+            } else {
+                prev = cur;
+            }
+            cur = next;
+        }
+        // Free frames missing from the list: a bug in this file that would
+        // otherwise hand the same frame out twice.
+        assert!(removed == pages, "pmm: free frame not on the free list");
+
+        for idx in run_range {
+            let info = &mut self.frames[idx];
+            info.refcount = 1;
+            info.next_free = NONE;
+            if mem::replace(&mut info.dirty, false)
+                && let Some(addr) = PhysAddr::new(idx as u64 * PAGE_SIZE)
+            {
+                zero_frame(addr);
+            }
+        }
+        self.free -= pages as u64;
+        Some(first)
     }
 
     fn add_ref(&mut self, addr: PhysAddr) -> Result<(), FrameError> {
@@ -315,6 +433,15 @@ pub fn alloc_frame() -> Option<PhysFrame> {
     Some(PhysFrame { addr })
 }
 
+/// Allocates `pages` (1..=[`MAX_CONTIGUOUS`]) physically contiguous, zeroed
+/// frames that all end at or below physical address `limit` (for devices
+/// that only reach the low 4 GiB). `None` if there is no such run. Scans
+/// the frame database with interrupts off: driver set-up only.
+pub fn alloc_contiguous(pages: usize, limit: u64) -> Option<ContiguousFrames> {
+    let start = PMM.lock().as_mut()?.alloc_run(pages, limit)?;
+    Some(ContiguousFrames { start, pages })
+}
+
 /// Current statistics.
 pub fn stats() -> PmmStats {
     PMM.lock().as_ref().map_or(
@@ -365,17 +492,59 @@ pub fn selftest() {
         read_first_word(&again) == 0,
         "pmm selftest: freed frame not zeroed"
     );
+    drop(again);
+
+    // Contiguous runs: bounds, alignment, zeroing, release.
+    assert!(
+        alloc_contiguous(0, u64::MAX).is_none()
+            && alloc_contiguous(MAX_CONTIGUOUS + 1, u64::MAX).is_none(),
+        "pmm selftest: bad contiguous size accepted"
+    );
+    assert!(
+        alloc_contiguous(1, 0x10_0000).is_none(),
+        "pmm selftest: contiguous run below 1 MiB"
+    );
+    let before = stats().free_frames;
+    let Some(run) = alloc_contiguous(4, 1 << 32) else {
+        panic!("pmm selftest: contiguous allocation failed");
+    };
+    let start = run.start().as_u64();
+    assert!(
+        start >= 0x10_0000 && start + 4 * PAGE_SIZE <= 1 << 32,
+        "pmm selftest: contiguous run out of range"
+    );
+    assert!(stats().free_frames == before - 4, "pmm selftest: run count");
+    for i in 0..4 {
+        let Some(addr) = PhysAddr::new(start + i * PAGE_SIZE) else {
+            panic!("pmm selftest: bad run address");
+        };
+        // `run` owns the frame.
+        let word = read_word(addr);
+        write_word(addr, 0x5A5A);
+        assert!(word == 0, "pmm selftest: contiguous frame not zeroed");
+    }
+    drop(run);
+    assert!(stats().free_frames == before, "pmm selftest: run leaked");
 }
 
 fn read_first_word(frame: &PhysFrame) -> u64 {
-    let ptr = hhdm::phys_to_virt(frame.addr()).as_u64() as *const u64;
+    read_word(frame.addr())
+}
+
+fn write_first_word(frame: &PhysFrame, value: u64) {
+    write_word(frame.addr(), value)
+}
+
+/// First word of a frame the self-test owns (a `PhysFrame` or a run).
+fn read_word(addr: PhysAddr) -> u64 {
+    let ptr = hhdm::phys_to_virt(addr).as_u64() as *const u64;
     // SAFETY: we own a reference to the frame; it is mapped in the HHDM and
     // aligned. Volatile so the test really reads memory.
     unsafe { ptr.read_volatile() }
 }
 
-fn write_first_word(frame: &PhysFrame, value: u64) {
-    let ptr = hhdm::phys_to_virt(frame.addr()).as_u64() as *mut u64;
+fn write_word(addr: PhysAddr, value: u64) {
+    let ptr = hhdm::phys_to_virt(addr).as_u64() as *mut u64;
     // SAFETY: as in `read_first_word`; the frame is not mapped anywhere else
     // (it was just allocated by this test).
     unsafe { ptr.write_volatile(value) }

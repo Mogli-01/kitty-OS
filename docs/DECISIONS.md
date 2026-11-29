@@ -1605,10 +1605,24 @@ Pedido na issue #70: para ligar o virtio-blk, um driver precisa dos registos do 
 - O autoteste de cada arranque só **lê** (`classify`): nunca reclama nada numa máquina real.
 - Os drivers nunca recebem as portas de configuração nem escritas genéricas.
 
-**Próximo (9d-2):** páginas de DMA que pertencem à `PciFunction`, a zeros, vindas do PMM, com endereço de dispositivo e acesso com limites. `enable_bus_master` e `disable_bus_master` passam a existir. Uma página de DMA só se liberta com o bus mastering desligado (lido de volta), e só depois volta ao PMM. Interrupções (INTx/MSI) numa fase seguinte.
+**Decidido (9d-2):**
+- `PciFunction::alloc_dma(len, reach) -> DmaBuffer`: páginas **contíguas**, a zeros, vindas do PMM (`pmm::alloc_contiguous`, nunca abaixo de 1 MiB). Com `DmaReach::Below4G`, todas abaixo de 4 GiB, para dispositivos de 32 bits. No máximo 256 KiB por buffer e 4 MiB de DMA vivos no núcleo inteiro: um driver com um bug não fica com a memória toda.
+- O driver só mexe no buffer através de `kitty_hal::DmaMemory`: acessos voláteis, alinhados e dentro dos limites. As escritas pedem `&mut`, por isso dois CPUs não escrevem ao mesmo tempo. `device_address(offset)` dá o endereço físico para os descritores.
+- `enable_bus_master` e `disable_bus_master` confirmam lendo o registo de volta. O `disable` espera também que o bit "Transactions Pending" do PCI Express desça, com um limite de tentativas. Se não descer, devolve `Busy`.
+- `free_dma(buffer)` só devolve as páginas ao PMM se o buffer for desta função, o bus mastering estiver desligado (lido do dispositivo) e não houver transações pendentes. Se não, devolve o buffer ao driver com o motivo. Como o `free_dma` pede `&mut PciFunction` e só o dono liga o bus mastering, nada o volta a ligar entre a verificação e a libertação.
+- Um `DmaBuffer` largado sem `free_dma` **fica perdido** e nunca volta ao PMM: o dispositivo ainda lá podia escrever. Perder umas páginas é melhor do que o dispositivo escrever numa página que já é de outro (use-after-free por DMA).
+- Desligar o bus mastering **não apaga** os endereços que o dispositivo já tem (anéis de descritores, listas de comandos). Se voltasse a ser ligado, um motor que o driver se esqueceu de parar escreveria na página libertada. Por isso, depois do primeiro `free_dma` bem-sucedido, a função fica **retirada do DMA**: o `enable_bus_master` passa a devolver `Retired` para sempre (revisão de segurança da 9d-2). Liberta-se memória de DMA só no fim; enquanto o dispositivo trabalha, os buffers reutilizam-se.
+- Antes do `enable_bus_master`, o driver tem de parar **todos** os motores que o firmware possa ter deixado ligados (por exemplo, todos os portos AHCI). O bus mastering é um só bit para a função inteira e reacenderia endereços em memória que já é nossa.
+- O `map_bar` já não desliga o bus mastering. Largar a `PciFunction` desliga-o (a posse não se devolve).
+- Uma lista de capacidades PCI malformada dá `Config`, nunca "sem PCI Express": a verificação das transações pendentes não pode falhar para o lado permissivo.
+- Autotestes:
+  - em cada arranque, as regras dos buffers (tamanhos, limites, alinhamento, zeros, contas). O caso "largado sem `free_dma`" perde 1 página de propósito;
+  - com `selftest-pci-claim` (q35), o AHCI escreve por DMA a resposta a um IDENTIFY numa página nossa. A página não se liberta com o bus mastering ligado e liberta-se depois de desligado. Experiência feita à mão: sem `enable_bus_master`, o IDENTIFY não completa (o QEMU respeita o bit).
+
+**A seguir:** interrupções dos dispositivos (INTx/MSI), BAR de I/O se algum driver precisar, IOMMU (VT-d) numa fase de segurança.
 
 **Limites conhecidos:**
-- Sem IOMMU (VT-d fica para uma fase de segurança posterior), um driver pode pôr qualquer endereço físico num descritor. Os drivers são código do núcleo, em Rust seguro e revisto, nunca user space.
+- Sem IOMMU (VT-d fica para uma fase de segurança posterior), um driver pode pôr qualquer endereço físico num descritor. Com o bus mastering ligado, o dispositivo lê e escreve onde o descritor mandar. Os drivers são código do núcleo, em Rust seguro e revisto, nunca user space. `free_dma` protege as páginas que o núcleo **dá**, não a memória que um driver com bugs aponte por engano.
 - Um dispositivo que espelhe o seu espaço de configuração num BAR poderia voltar a ligar o bus mastering.
 - Funções que ninguém reclama ficam como o firmware as deixou (o bus mastering pode estar ligado).
 - Estas verificações protegem contra **firmware mal configurado**, não contra hardware hostil: um dispositivo hostil pode responder em qualquer endereço, digam o que disserem os seus BAR.

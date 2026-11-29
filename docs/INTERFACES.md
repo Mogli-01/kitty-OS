@@ -416,19 +416,38 @@ impl PciFunction {
     pub fn class(&self) -> (u8, u8, u8);          // classe, subclasse, prog-if
     pub fn bar(&self, index: usize) -> Bar;       // Bar::None | Io { base, len } | Memory { base, len, prefetchable }
     pub fn map_bar(&mut self, index: usize) -> Result<MmioRegion, BarError>; // uma vez por BAR; liga o decode de memória
+    // 9d-2 (claim::dma)
+    pub fn alloc_dma(&mut self, len: u64, reach: DmaReach) -> Result<DmaBuffer, DmaError>;
+    pub fn enable_bus_master(&mut self) -> Result<(), DmaError>;
+    pub fn disable_bus_master(&mut self) -> Result<(), DmaError>;   // lido de volta + PCIe sem transações pendentes
+    pub fn bus_master_enabled(&self) -> Result<bool, DmaError>;
+    pub fn free_dma(&mut self, buffer: DmaBuffer) -> Result<(), (DmaBuffer, DmaError)>;
 }
+impl kitty_hal::DmaMemory for DmaBuffer { /* len, device_address, read8..64(&self), write8..64(&mut self) */ }
 // ClaimError: Config(ConfigError) | NotClaimable | AlreadyClaimed | TooMany
 // BarError:   NoSuchBar | NotMemory | Invalid | Protected | AlreadyMapped | NoRoom
+// DmaReach:   Below4G | Anywhere
+// DmaError:   BadLength | NoMemory | Quota | BusMasterOn | Busy | WrongOwner | Config
 ```
 - **Posse:** uma função tem um só dono até ao fim do arranque. Não se reclamam pontes, controladores de ecrã nem periféricos de sistema (classes 03, 06 e 08).
-- **Bus mastering:** fica **desligado** desde o `claim`; o dispositivo não consegue fazer DMA. A concessão de DMA vem na 9d-2 (D-072).
+- **Bus mastering:** fica **desligado** desde o `claim`. Só o dono o liga, com `enable_bus_master`. O `map_bar` não lhe mexe. Largar a `PciFunction` desliga-o.
+- **DMA (9d-2):**
+  - `alloc_dma` dá páginas contíguas a zeros, arredondadas a 4 KiB: no máximo 256 KiB por buffer e 4 MiB vivos no núcleo inteiro. `Below4G` para dispositivos de 32 bits.
+  - O driver só usa o trait `kitty_hal::DmaMemory`: acessos voláteis, alinhados e com limites; `None` se estiverem fora. `device_address(offset)` dá o endereço para os descritores: é **físico**, só pode aparecer na série.
+  - **Antes de ligar:** parar todos os motores que o firmware possa ter deixado ligados. O bus mastering vale para a função inteira.
+  - **Ordem para libertar:** parar o dispositivo, `disable_bus_master()`, depois `free_dma(buffer)`. Com o bus mastering ligado, o `free_dma` devolve `Err((buffer, BusMasterOn))`.
+  - **Só no fim:** depois do primeiro `free_dma` bem-sucedido, o `enable_bus_master` devolve `Retired` para sempre. Enquanto o dispositivo trabalha, os buffers reutilizam-se, não se libertam.
+  - Um `DmaBuffer` largado sem `free_dma` fica perdido de propósito: nunca volta ao PMM.
+  - Ordem com o dispositivo: as escritas no buffer são voláteis e o x86 não as reordena com a escrita seguinte num registo (UC), como a campainha de uma fila. Não é preciso `fence` no x86. Ainda assim, um driver portável usa `core::sync::atomic::fence(Release)` antes da campainha.
 - **Decode:** o `claim` também desliga o decode de memória e de I/O. O de memória só volta com o primeiro `map_bar` bem-sucedido. Antes disso o dispositivo não responde nos seus BAR.
 - **BAR:** o tamanho é medido no `claim` (o driver lê-o com `bar(i)`). `map_bar` só aceita BAR de memória tal como o firmware os pôs; as recusas estão em D-072. Como o decode de memória liga todos os BAR da função, o `map_bar` recusa (`Protected`) se **qualquer** BAR de memória da função for inválido, mesmo que não seja o pedido. A `MmioRegion` está limitada ao tamanho do BAR: os acessos fora do intervalo ou desalinhados devolvem `None`.
 - **Endereços físicos:** `bar(i)` devolve bases físicas. Os drivers não as podem mostrar no ecrã (só na série).
-- **Ainda não há:** BAR de I/O, interrupções (INTx/MSI), DMA nem escritas de configuração para drivers.
+- **Ainda não há:** BAR de I/O, interrupções (INTx/MSI) nem escritas de configuração para drivers.
 - **Marcadores:**
   - a validação das regras dos BAR (sem hardware) e a recusa do host bridge correm em cada arranque, dentro do autoteste de validação PCI;
-  - a feature `selftest-pci-claim` (só QEMU q35) reclama o AHCI em 00:1f.2, recusa um segundo `claim`, recusa o BAR de I/O, mapeia o ABAR uma vez e lê o registo de versão. Escreve na série `[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR N bytes mapped once, version 0x...`.
+  - a feature `selftest-pci-claim` (só QEMU q35) reclama o AHCI em 00:1f.2, recusa um segundo `claim`, recusa o BAR de I/O, mapeia o ABAR uma vez e lê o registo de versão. Escreve na série `[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR N bytes mapped once, version 0x...`;
+  - a mesma feature envia depois um IDENTIFY por DMA ao primeiro porto AHCI com um dispositivo e escreve `[pci] DMA self-test passed: IDENTIFY written by the device on AHCI port N, page not freeable with bus mastering on, freed once off, then retired`;
+  - as regras dos buffers de DMA correm em cada arranque, dentro do autoteste de validação PCI.
 
 ### UART para drivers: COM2 (`LegacyDevice::Com2`) — INSTÁVEL
 Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).
