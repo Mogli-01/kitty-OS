@@ -36,6 +36,9 @@ const LVT_THERMAL: u64 = 0x330;
 const LVT_PERF: u64 = 0x340;
 const TPR: u64 = 0x080;
 const EOI: u64 = 0x0B0;
+/// In-service register: eight 32-bit registers, 16 bytes apart.
+#[cfg(feature = "selftest-pci-claim")]
+const ISR: u64 = 0x100;
 const SVR: u64 = 0x0F0;
 const ICR_LOW: u64 = 0x300;
 const ICR_HIGH: u64 = 0x310;
@@ -167,6 +170,14 @@ pub fn current_apic_id() -> u32 {
 /// Acknowledges the IPI being handled (Fixed IPIs set the in-service bit).
 pub(crate) fn eoi() {
     write(EOI, 0);
+}
+
+/// Whether `vector` is in service at this CPU's local APIC (its ISR bit:
+/// set on delivery, cleared by the EOI). For self-tests.
+#[cfg(feature = "selftest-pci-claim")]
+pub(crate) fn in_service(vector: u8) -> bool {
+    let register = ISR + 0x10 * u64::from(vector / 32);
+    read(register) & (1 << (vector % 32)) != 0
 }
 
 /// Sends a Fixed IPI with `vector` to CPU `index`. Only to CPUs that

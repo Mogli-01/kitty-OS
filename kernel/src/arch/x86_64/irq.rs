@@ -28,6 +28,12 @@
 //! line is unregistered while its interrupt is in flight (on SMP), blocking
 //! that line and every lower-priority one. Kernel-internal vectors
 //! (0xF0–0xFE) get no controller EOI.
+//!
+//! Which controller acknowledges: the active one, except that with the
+//! 8259 PIC active a vector in 0x30–0xEF can only have come from the
+//! local APIC (a local source or an MSI, Phase 9d-3a; the PIC only uses
+//! 0x20–0x2F), so it is acknowledged at the local APIC, never with a PIC
+//! EOI that would end some unrelated PIC interrupt.
 
 use super::pic::Pic8259;
 use crate::console;
@@ -37,6 +43,8 @@ use crate::sync::IrqSpinLock;
 pub const FIRST_INTERRUPT_VECTOR: u8 = 0x20;
 const FIRST_DYNAMIC: u8 = 0x30;
 const LAST_DYNAMIC: u8 = 0xEF;
+/// Device vectors handed out by [`register_isa`] and [`register_local`].
+pub const DEVICE_VECTORS: core::ops::RangeInclusive<u8> = FIRST_DYNAMIC..=LAST_DYNAMIC;
 /// Vector used by the boot self-test (`int 0xF0`).
 pub const SELFTEST_VECTOR: u8 = 0xF0;
 /// Local APIC spurious-interrupt vector (no EOI must be sent for it).
@@ -182,14 +190,16 @@ pub fn unregister_isa(line: u8) -> Result<(), IrqError> {
 }
 
 /// Reserves a free **device vector** (0x30–0xEF) for an interrupt source
-/// that is not an ISA line — the local APIC timer, error or thermal LVT
-/// entries (issue #36) — and installs `handler` on it. No controller
-/// routing is done: the driver programs the source itself with the
-/// returned vector, **masked**, and unmasks it only after this returns.
+/// that is not an ISA line and reaches the boot CPU's local APIC directly
+/// — the local APIC timer, error or thermal LVT entries (issue #36), or a
+/// PCI function's MSI (`pci::claim::msi`, which calls this itself) — and
+/// installs `handler` on it. No controller routing is done: the source is
+/// programmed with the returned vector, **masked**, and unmasked only
+/// after this returns.
 ///
-/// EOI is sent by the core after the handler, like for every device vector
-/// (with the APIC controller that is a write to the local APIC EOI
-/// register). Usable before or after `sti`; boot CPU only (single CPU).
+/// EOI is sent by the core after the handler, like for every device vector:
+/// a write to the local APIC EOI register, with either controller (see
+/// the module docs). Usable before or after `sti`; boot CPU only.
 pub fn register_local(handler: IrqHandler) -> Result<Vector, IrqError> {
     let mut t = TABLE.lock();
     let vector = (FIRST_DYNAMIC..=LAST_DYNAMIC)
@@ -271,7 +281,13 @@ pub(super) fn dispatch(vector: u8) {
     }
 
     if device_vector && let Some(c) = controller {
-        c.eoi(v);
+        // With the PIC active, 0x30–0xEF came from the local APIC.
+        let pic = core::ptr::addr_eq(c, &PIC);
+        if pic && vector >= FIRST_DYNAMIC {
+            super::ipi::eoi();
+        } else {
+            c.eoi(v);
+        }
     }
 
     // Only now (handler done, EOI sent, no IRQ-table lock held) may the

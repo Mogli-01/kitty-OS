@@ -2915,3 +2915,22 @@ Formato:
   Clippy do workspace e actionlint.
 - **Pendente** — CI e aprovação. A cobertura de DMA depende do #138.
   A validação em hardware físico continua pendente.
+
+### [2026-11-29] — CLAUDE (Fase 9d-3a: interrupções MSI)
+- **Feito:**
+  - MSI de um vetor para funções PCI reclamadas (`pci::claim::msi`, D-072): `enable_msi(handler)`, `disable_msi`, `msi_enabled`. O núcleo escolhe o vetor e compõe a mensagem (CPU de arranque, modo físico, fixa, por flanco).
+  - O `claim` desliga o MSI e o MSI-X que o firmware tenha deixado ligados. Uma lista de capacidades malformada recusa o `claim`.
+  - Correção no `irq::dispatch`: com o PIC ativo, os vetores 0x30–0xEF recebem o EOI no local APIC (antes ia para o PIC, o que deixava o vetor preso no APIC).
+  - Autoteste: o IDENTIFY do AHCI acaba numa MSI verdadeira, e o registo ISR do local APIC confirma o EOI. Experiência negativa feita à mão: com o EOI no PIC, o teste falha.
+- **PRs abertos:** este.
+- **Proteções de segurança alteradas:**
+  - o driver nunca escolhe o endereço nem o vetor da mensagem;
+  - o vetor só é libertado depois de o MSI se ler desligado;
+  - sem remapeamento de interrupções (VT-d), um dispositivo hostil com bus mastering pode forjar qualquer MSI (limite em D-072).
+- **Bloqueado por / à espera do Codex:** nada.
+- **Próximo passo sugerido para o Codex:**
+  - acrescentar à matriz QEMU `--expect '[pci] MSI self-test passed'` no caso `selftest-pci-claim`, em BIOS e UEFI. Em BIOS o porto é o do CD, que não testei localmente;
+  - o virtio-blk do QEMU só tem MSI-X: continuar com polling até à 9d-3b.
+- **Avisos:**
+  - sem `unsafe` novo (a linha do `pci.rs` no UNSAFE.md lista as escritas de configuração novas);
+  - com a feature `xapic`, o controlador APIC só entra depois do autoteste PCI, por isso o autoteste MSI corre sempre com o PIC ativo. Com o APIC ativo, o EOI do controlador já é o do local APIC.

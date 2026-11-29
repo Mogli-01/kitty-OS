@@ -32,7 +32,7 @@ use crate::mm::pmm::{self, ContiguousFrames};
 use crate::mm::vmm::MmioValue;
 
 use super::super::{PciAddress, with_mechanism};
-use super::{CMD_BUS_MASTER, COMMAND, PciFunction};
+use super::{CMD_BUS_MASTER, COMMAND, PciFunction, find_capability};
 
 /// Largest single DMA buffer (256 KiB, [`pmm::MAX_CONTIGUOUS`] pages).
 pub const MAX_DMA_LEN: u64 = pmm::MAX_CONTIGUOUS as u64 * PAGE_SIZE;
@@ -43,9 +43,7 @@ const MAX_DMA_PAGES: u64 = 1024;
 /// mastering is turned off.
 const PENDING_POLLS: u32 = 100_000;
 /// PCI Express capability ID.
-const CAP_PCIE: u32 = 0x10;
-/// Status register bit: the capability list is valid.
-const STATUS_CAP_LIST: u32 = 1 << 20;
+const CAP_PCIE: u8 = 0x10;
 /// Device Status bit 5 (in the upper half of the dword at cap + 8).
 const TRANSACTIONS_PENDING: u32 = 1 << 21;
 
@@ -268,27 +266,9 @@ fn set_command(address: PciAddress, value: u32) -> Option<u32> {
 /// is `Config`, never "no PCI Express": the pending check must not fail
 /// open. The walk is bounded.
 fn pcie_capability(address: PciAddress) -> Result<Option<u8>, DmaError> {
-    with_mechanism(|m| {
-        if m.read32(address, COMMAND) & STATUS_CAP_LIST == 0 {
-            return Ok(None);
-        }
-        let mut pointer = (m.read32(address, 0x34) & 0xFC) as u8;
-        for _ in 0..48 {
-            if pointer == 0 {
-                return Ok(None);
-            }
-            if pointer < 0x40 {
-                return Err(DmaError::Config);
-            }
-            let header = m.read32(address, pointer);
-            if header & 0xFF == CAP_PCIE {
-                return Ok(Some(pointer));
-            }
-            pointer = ((header >> 8) & 0xFC) as u8;
-        }
-        Err(DmaError::Config)
-    })
-    .map_err(|_| DmaError::Config)?
+    with_mechanism(|m| find_capability(m, address, CAP_PCIE))
+        .map_err(|_| DmaError::Config)?
+        .map_err(|_| DmaError::Config)
 }
 
 /// Whether the device reports PCI Express transactions still pending.
@@ -450,15 +430,36 @@ fn wait_until(polls: u32, mut done: impl FnMut() -> bool) -> bool {
 /// command list, command table and data area in one DMA page, and checks
 /// that the device wrote the "QEMU" model string there. Also checks that
 /// the buffer cannot be freed while bus mastering is on, and is freed
-/// once it is off. Returns the port used.
+/// once it is off.
+///
+/// MSI (9d-3a): the command completes with a real message signalled
+/// interrupt, delivered to the boot CPU on the vector the kernel chose.
+/// Then MSI goes off and its vector is released. Returns the port and
+/// the MSI vector used.
 #[cfg(feature = "selftest-pci-claim")]
 pub fn qemu_selftest(
     function: &mut PciFunction,
     abar: &crate::mm::vmm::MmioRegion,
-) -> Result<u8, &'static str> {
+) -> Result<(u8, u8), &'static str> {
+    use super::msi::MsiError;
+    use crate::arch::x86_64::{cpu, irq::Vector};
+    use core::sync::atomic::AtomicU32;
+
+    static MSI_HITS: AtomicU32 = AtomicU32::new(0);
+    static MSI_VECTOR: AtomicU32 = AtomicU32::new(0);
+    fn on_msi(vector: Vector) {
+        MSI_VECTOR.store(u32::from(vector.0), Ordering::Relaxed);
+        MSI_HITS.fetch_add(1, Ordering::Relaxed);
+    }
+
     const GHC: u64 = 0x04;
+    const IS: u64 = 0x08;
     const PI: u64 = 0x0C;
     const GHC_AE: u32 = 1 << 31;
+    const GHC_IE: u32 = 1 << 1;
+    const P_IE: u64 = 0x14;
+    // D2H Register FIS and PIO Setup FIS interrupts (IDENTIFY is PIO-in).
+    const IE_DONE: u32 = 0b11;
     const P_CLB: u64 = 0x00;
     const P_FB: u64 = 0x08;
     const P_IS: u64 = 0x10;
@@ -520,6 +521,20 @@ pub fn qemu_selftest(
         stop_port(base_of(p))?;
     }
 
+    // A claim turned whatever MSI the firmware left off.
+    if function.msi_enabled() != Ok(false) {
+        return Err("MSI was on after the claim");
+    }
+    if function.disable_msi() != Err(MsiError::NotEnabled) {
+        return Err("MSI turned off while never on");
+    }
+    let vector = function.enable_msi(on_msi).map_err(|_| "MSI not enabled")?;
+    if function.enable_msi(on_msi) != Err(MsiError::AlreadyEnabled)
+        || function.msi_enabled() != Ok(true)
+    {
+        return Err("MSI state wrong after enabling");
+    }
+
     let mut buffer = function
         .alloc_dma(PAGE_SIZE, DmaReach::Below4G)
         .map_err(|_| "no DMA page")?;
@@ -556,6 +571,9 @@ pub fn qemu_selftest(
     set(base + P_FB + 4, (fis >> 32) as u32)?;
     set(base + P_SERR, u32::MAX)?;
     set(base + P_IS, u32::MAX)?;
+    set(IS, u32::MAX)?;
+    set(base + P_IE, IE_DONE)?;
+    set(GHC, reg(GHC)? | GHC_IE)?;
 
     function
         .enable_bus_master()
@@ -568,6 +586,33 @@ pub fn qemu_selftest(
     });
     let failed = reg(base + P_IS)? & IS_TFES != 0 || reg(base + P_TFD)? & 1 != 0;
     let transferred = buffer.read::<u32>(LIST + 4);
+
+    // Interrupts were off while polling: the message waits in the local
+    // APIC until they are on. No other source is unmasked yet at this
+    // point of the boot (the PIC is fully masked).
+    let was_on = cpu::interrupts_enabled();
+    cpu::enable_interrupts();
+    let delivered = wait_until(POLLS, || MSI_HITS.load(Ordering::Relaxed) > 0);
+    if !was_on {
+        cpu::disable_interrupts();
+    }
+    // Quiet the HBA's interrupt sources (write-1-to-clear status).
+    set(GHC, reg(GHC)? & !GHC_IE)?;
+    set(base + P_IE, 0)?;
+    set(base + P_IS, u32::MAX)?;
+    set(IS, u32::MAX)?;
+    function.disable_msi().map_err(|_| "MSI did not turn off")?;
+    if function.msi_enabled() != Ok(false) || function.disable_msi() != Err(MsiError::NotEnabled) {
+        return Err("MSI state wrong after disabling");
+    }
+    if !delivered || MSI_VECTOR.load(Ordering::Relaxed) != u32::from(vector.0) {
+        return Err("the completion MSI did not arrive on its vector");
+    }
+    // Acknowledged at the local APIC (with the PIC active too), or the
+    // in-service bit would hold back this vector and every lower one.
+    if crate::arch::x86_64::ipi::in_service(vector.0) {
+        return Err("the MSI was not acknowledged at the local APIC");
+    }
 
     // While bus mastering is on, the page must not be freeable.
     let buffer = match function.free_dma(buffer) {
@@ -605,5 +650,5 @@ pub fn qemu_selftest(
     {
         return Err("bus mastering came back after a DMA page was freed");
     }
-    Ok(port)
+    Ok((port, vector.0))
 }
