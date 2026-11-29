@@ -278,14 +278,12 @@ pub fn is_mapped(virt: VirtAddr) -> bool {
     with_kernel_space(|s| s.translate(virt).is_some()).unwrap_or(false)
 }
 
-/// Checks the live HHDM pages covered by the leased framebuffer.
-#[cfg(feature = "selftest-fb-lease")]
-pub(crate) fn framebuffer_mapping_selftest(pixels: &[u8]) -> bool {
-    let Some(last_offset) = pixels.len().checked_sub(1) else {
+/// Checks the live HHDM pages covered by a framebuffer interval.
+pub(crate) fn framebuffer_mapping_matches(start: u64, len: u64) -> bool {
+    let Some(last_offset) = len.checked_sub(1) else {
         return false;
     };
-    let start = pixels.as_ptr().addr() as u64;
-    let Some(last) = start.checked_add(last_offset as u64) else {
+    let Some(last) = start.checked_add(last_offset) else {
         return false;
     };
     let Some(root) = paging::active_root() else {

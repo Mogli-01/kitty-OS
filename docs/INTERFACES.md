@@ -574,7 +574,7 @@ pub fn console::lend_framebuffer() -> Option<FramebufferLease>;
 impl FramebufferLease {
     pub fn width(&self) -> usize; pub fn height(&self) -> usize; pub fn pitch(&self) -> usize;
     pub fn format(&self) -> PixelFormat;           // Bgra8888 | Other (ver channels())
-    pub fn pixels_mut(&mut self) -> &mut [u8];     // exatamente pitch * height bytes
+    pub fn with_pixels_mut<R>(&mut self, f: impl FnOnce(&mut [u8]) -> R) -> R;
     pub fn color(&self, r: u8, g: u8, b: u8) -> u32;
     pub fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, pixel: u32);
 }                                                  // Drop = devolve o ecrã à consola
@@ -584,7 +584,7 @@ pub fn time::monotonic_ms() -> Option<u64>;        // None sem timer
 pub fn time::sleep_ms(ms: u64) -> bool;            // false de imediato sem timer
 ```
 - **Quando corre:** o `register_splash` guarda a função. O `kmain` cria a thread `boot-splash` depois de ligar as interrupções e de executar os autotestes do scheduler. A animação corre **em paralelo** com o resto do arranque e nunca o atrasa.
-- **Em `Target`:** passar `width()`, `height()` e `pitch()` de um `FramebufferLease`, e o slice de `pixels_mut()`, que já foi validado contra o mapeamento real.
+- **Em `Target`:** usar `width()`, `height()` e `pitch()` da lease. Desenhar com o slice de `with_pixels_mut`, de exatamente `pitch * height` bytes. A função de desenho corre sem migração e termina antes de dormir ou ceder o CPU.
 - **Formato:** se `format()` não for `Bgra8888`, converter com `channels()` ou não animar.
 - **Regras da lease:**
   - pedi-la só em contexto de thread (aloca), nunca dentro do `write_str` de uma consola registada (o lock não é reentrante);
@@ -611,34 +611,47 @@ pub fn time::sleep_ms(ms: u64) -> bool;            // false de imediato sem time
   - hoje o núcleo marca `Memory`, `Drivers`, `Files` (initrd validado) e `Interrupts`, e `ready` no fim do arranque;
   - `Network`, `Firewall`, `Interface` e `Login` chegam nas fases respetivas.
 
-### Fase 10: objeto DISPLAY para o compositor (#74) — DESENHO
-Fornece: CLAUDE (implementação depois da 6c, que traz os handles). Usa: CODEX (compositor).
-- **Quem recebe:** existe **um** objeto `DISPLAY`, criado no arranque se houver framebuffer. O seu único handle tem os direitos `MAP | TRANSFER` e **não** tem `DUP` (D-058). O kernel dá-o ao `init` (índice 3), que o passa ao compositor com `process_spawn(..., SPAWN_MOVE)`. Nenhum outro processo pode ter o ecrã.
-  - **Regras do spawn** (#79; entram na D-058 e no FASE6 com a 6c): `SPAWN_COPY` exige `DUP` e `SPAWN_MOVE` exige `TRANSFER`; tudo ou nada; o pai mantém a autoridade se o spawn falhar.
-  - **Mover um DISPLAY mapeado:** o `SPAWN_MOVE` devolve `E_BUSY`. Quem mapeou tem de fechar o mapeamento primeiro. Assim nunca há dois processos com o ecrã mapeado.
-- **Entrega:** `display_map(h) -> Result<(), E>` mapeia o framebuffer no espaço do processo, a partir de um endereço de user escolhido pelo núcleo. É memória de user, escrevível, **NX** e **write-combining**. Não é `OWNED` (D-060, no #91): o núcleo nunca a liberta como RAM.
-  - **Intervalo de páginas:** tem de caber **inteiro** na entrada `FRAMEBUFFER` do mapa de memória do Limine (ou num BAR conhecido); se não couber, o mapeamento é recusado. O `DisplayInfo.base` inclui o offset dentro da primeira página.
-  - **Mapeamento imutável:** as PTEs ficam registadas no objeto DISPLAY. Não se pode mudar a proteção (W^X), partilhar, copiar nem remapear. O desmapeamento usa essas PTEs, nunca um endereço virtual às cegas.
-  - **Ecrã limpo:** o framebuffer é limpo **antes de cada** mapeamento, incluindo o primeiro. O compositor nunca lê o texto da consola do kernel nem os píxeis de um compositor anterior.
-  - A geometria é escrita numa estrutura do processo (via `copy_to_user`):
-    ```rust
-    #[repr(C)] pub struct DisplayInfo {
-        pub base: u64,    // endereço de user do 1.º píxel
-        pub len: u64,     // bytes mapeados = pitch * height (arredondado à página)
-        pub width: u32, pub height: u32, pub pitch: u32,
-        pub format: u32,  // 1 = BGRA8888; 0 = outro (ver as máscaras)
-        pub red: u16, pub green: u16, pub blue: u16, // (shift << 8) | size
-        pub _reserved: u16,
-    }
-    ```
-  - Os erros seguem a D-049: `E_PERM` sem `MAP`, `E_BUSY` se já estiver mapeado, `E_NOENT` sem framebuffer.
-- **A consola larga o ecrã:** no `display_map` bem-sucedido, a consola gráfica do kernel deixa de desenhar (usa o mesmo mecanismo da lease) e o diagnóstico continua na série.
-- **Fim da concessão:** quando o handle é fechado ou o compositor morre, o kernel **desmapeia** o framebuffer desse processo, limpa a TLB e devolve o ecrã à consola, que o limpa e volta a escrever as mensagens. Um compositor novo só pode mapear depois disso, e recebe um ecrã limpo (sem píxeis do anterior).
-- **Garantias do intervalo:**
-  - só cobre `pitch * height` arredondado à página: nunca RAM do kernel nem MMIO vizinho (o `map_mmio` já recusa RAM, D-033);
-  - sem execução;
-  - o tamanho vem do núcleo, nunca do compositor.
-- **Primeiro ensaio do Codex** (depois da 6c): desenhar dois quadros num processo com o handle e verificar no QEMU; um processo sem handle recebe `E_BADHANDLE`.
+### Fase 10: objeto DISPLAY para o compositor (#74) — INSTÁVEL
+
+- **Autoridade:** /sbin/init recebe o handle 3 quando o framebuffer do
+  Limine cabe num intervalo de páginas validado. Os direitos iniciais são
+  `MAP | TRANSFER` (tipo 6 em `handle_info`). O init pode entregá-lo a
+  um compositor com `process_spawn(..., SPAWN_MOVE)`. O MOVE de um
+  DISPLAY já mapeado devolve `E_BUSY`. O fecho consome o handle.
+- **Entrega:** a syscall 14, `display_map(h, out) -> 0`, exige `MAP`
+  num handle DISPLAY. O núcleo escolhe um intervalo livre, grava 40 bytes
+  em `out` e instala as páginas de user como RW, NX e write-combining.
+  As páginas continuam propriedade do framebuffer. A biblioteca
+  `kitty-syscall` expõe `display_map(h) -> Result<DisplayInfo, Error>`.
+
+  ```rust
+  #[repr(C)] pub struct DisplayInfo {
+      pub base: u64,    // endereço do primeiro píxel
+      pub len: u64,     // bytes utilizáveis = pitch * height
+      pub width: u32, pub height: u32, pub pitch: u32,
+      pub format: u32,  // 1 = BGRA8888; 0 = usar as máscaras
+      pub red: u16, pub green: u16, pub blue: u16, // (shift << 8) | size
+      pub reserved: u16, // zero
+  }
+  ```
+
+- **Páginas:** o núcleo guarda o intervalo alinhado que cobre o primeiro
+  píxel e todos os bytes da imagem. O intervalo cabe inteiro numa entrada
+  `FRAMEBUFFER` do Limine e tem no máximo 256 MiB. O núcleo verifica o
+  mapeamento WC no HHDM e limpa todo o intervalo, incluindo o alinhamento
+  das páginas, antes da entrega.
+- **Erros:** `E_BADHANDLE` para um handle inválido ou de outro tipo,
+  `E_PERM` sem `MAP`, `E_BUSY` se a concessão estiver ocupada,
+  `E_FAULT` para um destino inacessível, `E_NOMEM` quando faltam páginas
+  ou espaço e `E_NOENT` se o framebuffer deixou de estar disponível para
+  mapear. A descrição em `out` é válida após sucesso. Um erro liberta a
+  lease e revoga quaisquer páginas que já tenham sido instaladas.
+- **Revogação:** ao fechar o handle ou terminar o processo, o núcleo
+  remove as páginas registadas e invalida a TLB antes de devolver a lease.
+  A consola retoma o desenho e reproduz as mensagens do empréstimo.
+- **Ensaio:** `cargo xtask test-display` arranca uma imagem de teste em
+  Ring 3, confirma um MOVE autorizado, captura dois quadros no QEMU e
+  verifica a devolução do ecrã pelo fecho e pela saída do processo.
 
 ### Arte e ecrã de arranque (`kitty-pantufa`) — INSTÁVEL
 
@@ -845,7 +858,7 @@ Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine)
 | `struct InputEvent` unificado (teclado + rato: tipo, código, valor, timestamp) e `input::push(InputEvent)` chamada pelos drivers | CODEX (formato) + CLAUDE (entrega) | ambos | 11 |
 | Syscalls de memória partilhada: `shm_create(size) -> Handle`, `shm_map(h, CacheType) -> UserPtr`, `shm_unmap` | CLAUDE | CODEX | 12 |
 | Syscalls de canais: `channel_create() -> (Handle, Handle)`, `channel_send(h, bytes, handles)`, `channel_recv(h, …)` (bloqueante e não bloqueante), tamanho máximo fixo por mensagem | CLAUDE | CODEX | 12 |
-| Objetos `DISPLAY` (`display_map(h) -> framebuffer WC + geometria`, exige `MAP`) e `INPUT` (`input_read(h, …)`); os handles são dados pelo kernel ao `init`, sem syscall de "abrir" (D-058) | CLAUDE | CODEX (compositor) | 10–11 |
+| Objetos `DISPLAY` (`display_map(h, out) -> framebuffer WC + geometria`, exige `MAP`) e `INPUT` (`input_read(h, …)`); os handles são dados pelo kernel ao `init`, sem syscall de "abrir" (D-058) | CLAUDE | CODEX (compositor) | 10–11 |
 | Protocolo compositor ↔ aplicações (criar janela, anexar buffer, damage, eventos, foco) | CLAUDE (spec) | CODEX (implementação) | 13 |
 
 ## Esboços das Fases 15–17 (só desenho, vão mudar)

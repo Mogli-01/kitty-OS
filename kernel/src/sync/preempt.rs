@@ -22,6 +22,21 @@ pub(super) fn release() {
     HELD.fetch_sub(1, Ordering::Release);
 }
 
+/// Completes CPU-local work without migrating. The closure must not block
+/// or explicitly yield. Interrupts can still run.
+pub(crate) fn without<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            release();
+        }
+    }
+
+    acquire();
+    let _restore = Restore;
+    f()
+}
+
 /// Whether the current context may be preempted (no plain spinlock held).
 pub fn enabled() -> bool {
     HELD.load(Ordering::Acquire) == 0

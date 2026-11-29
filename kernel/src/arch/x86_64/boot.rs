@@ -136,11 +136,12 @@ extern "C" fn kernel_entry() -> ! {
         cpu::halt_forever();
     }
 
+    let memory_map = MemoryMap {
+        entries: memmap.entries(),
+    };
     let info = BootInfo {
         hhdm_offset: hhdm.offset,
-        memory_map: MemoryMap {
-            entries: memmap.entries(),
-        },
+        memory_map,
         kernel_image: KernelImage {
             phys_base: image.physical_base,
             virt_base: image.virtual_base,
@@ -153,7 +154,7 @@ extern "C" fn kernel_entry() -> ! {
             .map(|r| r.address.addr() as u64)
             .filter(|&a| a != 0),
         initrd: find_initrd(),
-        framebuffer: take_framebuffer(),
+        framebuffer: take_framebuffer(memory_map, hhdm.offset),
         bootloader: BOOTLOADER_INFO_REQUEST.response().map(|r| BootloaderInfo {
             name: r.name(),
             version: r.version(),
@@ -165,9 +166,8 @@ extern "C" fn kernel_entry() -> ! {
 /// Builds the safe [`FrameBuffer`] from the first Limine framebuffer.
 ///
 /// Returns `None` if there is none, if it is not 32 bpp RGB, or if its
-/// geometry is inconsistent. Can only succeed once (it hands out a
-/// `&'static mut`).
-fn take_framebuffer() -> Option<FrameBuffer> {
+/// geometry is inconsistent. Only one owner can be created.
+fn take_framebuffer(memory_map: MemoryMap, hhdm: u64) -> Option<FrameBuffer> {
     static TAKEN: AtomicBool = AtomicBool::new(false);
     if TAKEN.swap(true, Ordering::AcqRel) {
         return None;
@@ -188,20 +188,15 @@ fn take_framebuffer() -> Option<FrameBuffer> {
         return None;
     }
 
-    // SAFETY:
-    // - Limine guarantees the framebuffer is mapped (through the HHDM),
-    //   writable and `pitch * height` bytes long, and that the memory is not
-    //   used by anything else once the kernel runs.
-    // - `base` is non-null and `len` fits in `isize` (checked above).
-    // - `TAKEN` guarantees this `&'static mut` is created only once, so it
-    //   cannot alias another reference.
-    // - The memory is plain pixel RAM: normal (non-volatile) writes are fine;
-    //   the device only reads it.
-    let pixels = unsafe { core::slice::from_raw_parts_mut(base, len) };
-
+    let address = base.expose_provenance();
+    let memory = FramebufferMemory {
+        address,
+        len,
+        region: framebuffer_region(address as u64, len as u64, hhdm, memory_map),
+    };
     let mask = |shift: u8, size: u8| ChannelMask { shift, size };
     FrameBuffer::new(
-        pixels,
+        memory,
         width,
         height,
         pitch,
@@ -209,6 +204,107 @@ fn take_framebuffer() -> Option<FrameBuffer> {
         mask(fb.green_mask_shift, fb.green_mask_size),
         mask(fb.blue_mask_shift, fb.blue_mask_size),
     )
+}
+
+/// A validated, page-rounded interval inside one FRAMEBUFFER entry.
+#[derive(Clone, Copy)]
+pub(crate) struct FramebufferRegion {
+    physical: u64,
+    mapped_len: u64,
+    offset: u64,
+}
+
+impl FramebufferRegion {
+    pub(crate) fn layout(self) -> (u64, u64, u64) {
+        (self.physical, self.mapped_len, self.offset)
+    }
+}
+
+fn framebuffer_region(
+    address: u64,
+    len: u64,
+    hhdm: u64,
+    memory_map: MemoryMap,
+) -> Option<FramebufferRegion> {
+    use crate::mm::addr::{PAGE_SIZE, PhysAddr, VirtAddr};
+
+    const MAX_MAPPED_LEN: u64 = 256 * 1024 * 1024;
+    if len == 0 {
+        return None;
+    }
+    let start = address.checked_sub(hhdm)?;
+    let end = start.checked_add(len)?.checked_add(PAGE_SIZE - 1)? & !(PAGE_SIZE - 1);
+    let physical = start & !(PAGE_SIZE - 1);
+    let mapped_len = end.checked_sub(physical)?;
+    if mapped_len > MAX_MAPPED_LEN
+        || PhysAddr::new(end.checked_sub(1)?).is_none()
+        || VirtAddr::new(physical.checked_add(hhdm)?).is_none()
+        || VirtAddr::new(end.checked_sub(1)?.checked_add(hhdm)?).is_none()
+    {
+        return None;
+    }
+    memory_map
+        .iter()
+        .any(|entry| {
+            entry.kind == MemoryKind::Framebuffer
+                && entry.base <= physical
+                && entry
+                    .base
+                    .checked_add(entry.len)
+                    .is_some_and(|limit| end <= limit)
+        })
+        .then_some(FramebufferRegion {
+            physical,
+            mapped_len,
+            offset: start - physical,
+        })
+}
+
+/// Unique ownership of the framebuffer with no live reference while Ring 3
+/// holds the loan. The kernel only borrows pixels from an exclusive owner.
+pub(crate) struct FramebufferMemory {
+    address: usize,
+    len: usize,
+    region: Option<FramebufferRegion>,
+}
+
+impl FramebufferMemory {
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    pub(crate) fn region(&self) -> Option<FramebufferRegion> {
+        self.region
+    }
+
+    pub(crate) fn pixels_mut(&mut self) -> &mut [u8] {
+        let base = core::ptr::with_exposed_provenance_mut(self.address);
+        // SAFETY: Limine hands over a writable pixel surface of this length,
+        // maintained by the direct map. take_framebuffer creates one owner.
+        // A user mapping owns the entire lease privately and cannot borrow
+        // these pixels. This borrow ends before the lease can be moved.
+        unsafe { core::slice::from_raw_parts_mut(base, self.len) }
+    }
+
+    pub(crate) fn scrub_for_display(&mut self) -> bool {
+        let Some(region) = self.region else {
+            return false;
+        };
+        let base = self.address - region.offset as usize;
+        if !crate::mm::vmm::framebuffer_mapping_matches(base as u64, region.mapped_len) {
+            return false;
+        }
+        // SAFETY: the rounded interval lies wholly inside the validated
+        // framebuffer entry. The HHDM mapping was checked before this
+        // call. The exclusive lease is still held by the kernel, with no
+        // live copy of a user mapping. This also clears the page padding.
+        unsafe {
+            core::ptr::with_exposed_provenance_mut::<u8>(base)
+                .write_bytes(0, region.mapped_len as usize);
+        }
+        cpu::finish_wc_writes();
+        true
+    }
 }
 
 /// The bootloader memory map. Lives in bootloader-reclaimable memory, which

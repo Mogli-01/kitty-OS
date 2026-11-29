@@ -121,9 +121,15 @@ pub fn selftest_time() -> bool {
 pub fn selftest_lease() -> bool {
     let lease_ok = match crate::console::lend_framebuffer() {
         Some(mut lease) => {
+            let len = lease.pitch() * lease.height();
             let geometry = lease.pitch() >= lease.width() * 4
-                && lease.pixels_mut().len() == lease.pitch() * lease.height();
-            let mapping = crate::mm::vmm::framebuffer_mapping_selftest(lease.pixels_mut());
+                && lease.with_pixels_mut(|pixels| pixels.len() == len);
+            let mapping = lease.with_pixels_mut(|pixels| {
+                crate::mm::vmm::framebuffer_mapping_matches(
+                    pixels.as_ptr().addr() as u64,
+                    pixels.len() as u64,
+                )
+            });
             if mapping {
                 crate::console::debug_print(format_args!(
                     "[mm] framebuffer HHDM self-test passed: writable, NX, supervisor, write-combining\n"

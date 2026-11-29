@@ -328,6 +328,7 @@ jobs:
             --expect '[mm] framebuffer HHDM self-test passed: writable, NX, supervisor, write-combining' \
             --expect '[boot] framebuffer lease self-test passed'
           cargo xtask test-visual "${flags[@]}"
+          cargo xtask test-display "${flags[@]}"
           controller='[irq] interrupts enabled (controller: 8259 PIC)'
           cargo xtask test-keyboard "${flags[@]}" --expect "$controller"
           cargo xtask test-mouse "${flags[@]}" --expect "$controller"
@@ -348,6 +349,8 @@ jobs:
           path: |
             build/serial-logs/*.log
             build/visual/
+            build/display-tests/*/*/*.log
+            build/display-tests/*/*/*.ppm
             build/serial-keyboard.log
             build/shell-tests/*/serial.log
             build/serial-mouse.log
