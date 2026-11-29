@@ -9,7 +9,7 @@
 //! | 0x00–0x1F   | CPU exceptions (`exceptions.rs`)                       |
 //! | 0x20–0x2F   | legacy 8259 PIC lines 0–15 (remapped; see `pic.rs`)    |
 //! | 0x30–0xEF   | device interrupts allocated by [`register_isa`]        |
-//! | 0xF0–0xFE   | kernel-internal (self-test, future IPIs / scheduler)   |
+//! | 0xF0–0xFE   | kernel-internal: 0xF0 self-test, 0xF1–0xF3 IPIs (9b/c) |
 //! | 0xFF        | local APIC spurious vector                             |
 //!
 //! Handler context (what a handler may assume and must respect):
@@ -219,7 +219,13 @@ pub fn unregister_local(vector: Vector) -> Result<(), IrqError> {
 /// Registers a handler on a kernel-internal vector (0xF0–0xFE). No
 /// controller is involved and no EOI is sent.
 pub(crate) fn register_internal(vector: u8, handler: IrqHandler) -> Result<(), IrqError> {
-    if !(SELFTEST_VECTOR..APIC_SPURIOUS_VECTOR).contains(&vector) {
+    // The IPI vectors never reach the IRQ core (`trap.rs` routes them).
+    let ipi = [
+        super::ipi::VECTOR_CALL,
+        super::ipi::VECTOR_TLB,
+        super::ipi::VECTOR_RESCHED,
+    ];
+    if !(SELFTEST_VECTOR..APIC_SPURIOUS_VECTOR).contains(&vector) || ipi.contains(&vector) {
         return Err(IrqError::InvalidLine);
     }
     let mut t = TABLE.lock();

@@ -1510,6 +1510,54 @@ limita as pesquisas de glifos às células visíveis.
   - `set_kernel_stack`, o GS do user mode e a verificação de `swapgs` ainda usam o CPU 0;
   - um pânico num AP só para esse AP (falta um "stop all").
 
+### D-070 — Fase 9b: IPIs, TLB shootdown e paragem no pânico (2026-11-28, CLAUDE)
+- **Porquê antes do scheduler:**
+  - sem TLB shootdown, um AP podia guardar a tradução de uma página que o BSP desmapeou e libertou. Por exemplo, a pilha de uma thread morta;
+  - o AP continuaria a escrever numa frame que já é de outro, ou seja, um use-after-free feito pelo hardware;
+  - por isso os APs só correm threads depois disto (9c).
+- **Identidade do CPU:**
+  - o índice vai para `IA32_TSC_AUX` e lê-se com `rdtscp`. É independente do GS, ao contrário de ler o bloco por CPU, que numa NMI dentro da janela de entrada pode ainda ser o do user (D-063);
+  - um AP sem `rdtscp` é recusado;
+  - o user space também pode ler o índice (`rdtscp`/`rdpid`), mas um número de CPU não é segredo.
+- **LAPIC:**
+  - o kernel mapeia a página para si: o driver do Codex nunca pode escrever o ICR;
+  - só se mandam IPIs Fixed em 0xF1/0xF2 e NMIs, a um CPU concreto do `IPI_MASK`;
+  - nunca INIT/SIPI nem broadcasts, porque os APs não usados têm outra IDT e um interrupt podia reiniciar a máquina;
+  - se o LAPIC do BSP estiver desligado por software, em modo x2APIC ou desligado, não há IPIs e os APs ficam parados como na 9a. O kernel não mexe no encaminhamento do 8259 que o firmware deixou.
+- **APs:**
+  - LVTs mascaradas (as opcionais também, pelo registo de versão) e TPR = 0xE0;
+  - só os vetores 0xF0–0xFF chegam, por isso nunca corre um handler de dispositivo nem código do scheduler num AP;
+  - qualquer vetor do kernel que não seja um IPI conhecido leva EOI e é ignorado.
+- **TLB shootdown:**
+  - um pedido de cada vez;
+  - acks por CPU e numerados por geração (`fetch_max`). Com um bitmask partilhado, um `poll` aninhado podia confirmar o pedido seguinte sem o ter feito (revisão de segurança);
+  - o `poll` corre com interrupções desligadas;
+  - os spinlocks chamam `poll` enquanto esperam, para quebrar o deadlock clássico do iniciador que tem um `IrqSpinLock` e espera por um alvo que espera por esse lock com IF = 0;
+  - o pedido corre todo com IF = 0;
+  - timeout ⇒ pânico (continuar seria inseguro);
+  - um AP faz um flush completo logo depois de entrar no `IPI_MASK`, para cobrir o que foi desmapeado antes de ele estar na lista.
+- **Custo:** um IPI por página desmapeada. Não é problema hoje (só o autoteste os gera com 4 CPUs); juntar num pedido por intervalo fica para quando for medido.
+- **Pânico:** o primeiro CPU (`PANIC_OWNER`) pára os outros com NMI. Um segundo pânico pára esse CPU logo, para o relatório do primeiro ser o que aparece.
+- **Ainda não (9c):**
+  - os espaços de user só são carregados pelo BSP, por isso libertá-los ainda não precisa de shootdown. Na 9c vai ser preciso saber que CPUs os usaram;
+  - `set_kernel_stack` e o GS do user mode ainda são do CPU 0.
+
+### D-071 — Fase 9c: scheduler em todos os CPUs (2026-11-29, CLAUDE)
+- **Decisão:** uma run queue partilhada, protegida pelo lock do scheduler, e todos os CPUs online com IPIs correm threads (kernel e user). As threads migram livremente, exceto as fixadas (a thread de arranque fica no CPU 0).
+- **Porquê uma fila só:** é a forma mais simples de ficar correta. Filas por CPU com roubo de trabalho só quando houver medições a mostrar que o lock é um gargalo (prioridade 2: só otimizar o que for medido).
+- **Estado por CPU:** `current`, `idle`, `prev` (a thread que acabou de sair) e a pilha RSP0 de quem não tem modo user. TSS RSP0, bloco do GS e MSRs do `syscall` são de cada CPU.
+- **Troca de contexto entre CPUs:**
+  - a thread que sai fica em `Switching` até a troca acabar. Só o `finish_switch()`, que corre no CPU de destino logo depois da troca, a volta a pôr na fila. Assim nenhum outro CPU a pode retomar enquanto os registos dela ainda estão a ser guardados na pilha (seria correr com uma pilha a meio de ser escrita);
+  - um `wake` que chega a uma thread `Running`/`Switching` fica em `wake_pending` e não se perde.
+- **Tick:** só o BSP recebe o timer. Ele reencaminha-o aos outros CPUs que estão a correr threads (vetor `0xF3`). Os CPUs parados (`IDLE`) não recebem tick: são acordados com o mesmo vetor quando entra trabalho na fila.
+- **Espaços de user:** cada CPU regista que raiz (CR3) vai carregar (`LOADED_ROOT`) antes de a carregar. As tabelas de um processo só são libertadas quando nenhum CPU a tem carregada; sem PCID, carregar outra raiz deita fora as traduções da antiga, por isso não é preciso shootdown aqui.
+- **Regra aprendida na revisão de segurança:** com migração, `smp::this_cpu()` **só é válido com interrupções desligadas** (dentro do lock do scheduler, num handler ou numa secção com IF = 0). Lido com IF = 1, uma preempção pode mudar a thread de CPU entre a leitura e o uso, e o código usaria o estado de outro CPU, por exemplo os handles do processo de outra thread. Todos os usos foram revistos.
+- **Quantum por prioridade (#124 do Codex):** o `TICKS_LEFT` passa a ser por CPU. Um tick reencaminhado conta para o quantum do CPU que o recebe; um kick a um CPU parado pede sempre a troca.
+- **Contador de preempção:** passa a ser por CPU. Quem tem um spinlock não pode ser preemptado, por isso não muda de CPU enquanto o tem.
+- **Ainda não:**
+  - os APs mantêm TPR = 0xE0: IRQs de dispositivos só no BSP (o I/O APIC continua a mandar tudo para ele);
+  - sem afinidade nem balanceamento além da fila partilhada.
+
 ### D-154 — Ecrã de boas-vindas opcional no Limine (2026-11-27, CODEX)
 
 O xtask inclui a arte estática na ESP ou na ISO quando se seleciona

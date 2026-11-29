@@ -128,11 +128,12 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 ## Fase 9 — Escala
 | Tarefa | Dono | Estado |
 |---|---|---|
-| SMP (vários núcleos), locks por CPU | CLAUDE | EM CURSO: 9a feita (APs arrancados pelo Limine com GDT/TSS/pilhas próprios e as mesmas proteções, depois parados; D-069). Falta 9b: scheduler nos APs, IPIs, TLB shootdown, `set_kernel_stack` e GS por CPU |
+| SMP (vários núcleos), locks por CPU | CLAUDE | FEITO (9a–9c): APs arrancados com as mesmas proteções (D-069), IPIs e TLB shootdown (D-070), scheduler em todos os CPUs com run queue partilhada (D-071). Depois: IRQs de dispositivos nos APs (TPR/I/O APIC) e filas por CPU se for medido |
 | Cobertura de arranque SMP em QEMU | CODEX | Em revisão sobre o #118. A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
 | Descoberta de dispositivos PCI | CODEX | Enumeração só de leitura (#110, #92), incluindo o barramento principal e uma placa atrás de uma ponte no QEMU. Validação em hardware real pendente |
 | Sistema de ficheiros em disco | CODEX | Leitor FAT32 só de leitura no #84. Partições GPT com validação e vistas limitadas em revisão. Leitura GPT → FAT32 verificada no host. Ligação ao VFS e ao driver de blocos pendente |
 | Mais drivers (AHCI/NVMe, rede) | CODEX | TODO |
+| Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | Em revisão no #131, sobre o #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |
 | Descoberta x2APIC na MADT | CODEX | Em revisão. Parser de registos tipo 9 com IDs e UIDs de 32 bits. Interrupções e arranque em modo x2APIC pendentes. |
 
 ## Fase 10 — Gráficos base
