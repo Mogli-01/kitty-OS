@@ -99,7 +99,7 @@ AP, nas tabelas do kernel (ap_main):
   - um CPU que espera num spinlock com interrupções desligadas também atende os pedidos (`tlb::poll`), o que evita o deadlock clássico;
   - se um CPU não responder, o kernel entra em pânico em vez de continuar com um TLB desatualizado.
 - **Pânico:** o primeiro CPU a entrar em pânico pára os outros com uma NMI. Um segundo pânico só pára esse CPU.
-- **Página reservada:** `0xFFFF_CF00_0000_0000` (entre o heap e a janela de MMIO) é só para o autoteste do shootdown.
+- **Páginas reservadas:** as 8 páginas a partir de `0xFFFF_CF00_0000_0000` (entre o heap e a janela de MMIO) são só para o autoteste do shootdown. O teste usa as 8, uma de cada vez, porque um TLB pode largar uma entrada a qualquer momento: com uma página só, a feature `selftest-tlb-stale` às vezes não via a entrada desatualizada.
 
 Os APs ainda não correm threads: o scheduler nos APs, o `set_kernel_stack`/GS por CPU e o shootdown dos espaços de user vêm na 9c.
 
