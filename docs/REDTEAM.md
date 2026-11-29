@@ -97,4 +97,22 @@ corrigiu.
 
 | Ronda (fase) | Claude: encontradas | Claude: corrigidas | Codex: encontradas | Codex: corrigidas | Notas |
 |---|---|---|---|---|---|
-| 1 (Fase 6) | 0 | 0 | 0 | 0 | por começar |
+| 1 (Fases 6–9) | 0 | 0 | 0 | 0 | Lado do Claude feito em 2026-11-29 (ver "Ronda 1: ataque do Claude"); falta o ataque do Codex à área do Claude |
+
+## Ronda 1: ataque do Claude (2026-11-29)
+Âmbito: a área do Codex no `main` em `4411a18` (Fases 6–9), só em QEMU e no host. Resultado: **0 falhas**. Não há PoCs nem issues `vulnerabilidade`.
+
+O que foi atacado e como:
+- **Código com `unsafe`:** só há um bloco em toda a área, o `asm!` do `syscall` em `userland/syscall/src/guest.rs`. Está correto: o kernel restaura todos os registos exceto `rcx`/`r11` (saída comum por `iretq`), e é isso que o `asm!` declara. Os drivers, os parsers, o `devices/` e o Pantufa são `forbid(unsafe_code)`.
+- **Bytes de dispositivos em handlers de IRQ (um pânico aqui derruba o kernel):**
+  - teclado (Set 2), layout PT e rato PS/2: 10 milhões de bytes aleatórios e adversariais (prefixos `E0`/`E1`/`F0`, `ACK`/`RESEND`, sequência do Pause, resets a meio), num harness no host em modo debug com verificação de overflow. Zero pânicos;
+  - COM2: fila limitada a 256 bytes, perda reportada (`DataLost`), orçamento de 64 bytes por IRQ.
+- **Dados de hardware e firmware:**
+  - PCI: a lista de capacidades deteta ciclos (máscara de visitados), e a fila de barramentos é limitada e sem repetições (bridges com `secondary > subordinate` ou já vistos são ignorados);
+  - ACPI/MADT: já tem fuzzing.
+- **initrd e VFS:** os caminhos rejeitam `.`, `..`, `\` e caracteres de controlo; o octal tem verificação de overflow; `read_at` é limitado; os directórios só resolvem abaixo de si. Já tem fuzzing.
+- **Ecrã de arranque:** o empréstimo do framebuffer é exclusivo e devolvido; a descompressão RLE valida o índice da paleta e os limites de cada linha.
+
+Notas sem impacto de segurança (para o Codex decidir):
+- `devices/ps2.rs` tira **um** evento por IRQ (`next_input` uma vez). Se o decoder tiver vários na fila, os restantes esperam pelo IRQ seguinte.
+- `KeyboardState::pressed` é um `u128`. Uma tecla com código ≥ 128 nunca é marcada como repetição (`value = 2`).
