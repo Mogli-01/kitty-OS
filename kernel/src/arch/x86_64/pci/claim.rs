@@ -21,7 +21,10 @@
 //! to the BAR's length, never the configuration ports. BAR addresses are
 //! kept as firmware assigned them: the kernel never moves a BAR.
 //!
-//! Not here yet: I/O BARs, interrupts (INTx/MSI), DMA and bus mastering.
+//! DMA buffers and the bus mastering switch are in [`dma`] (9d-2).
+//! Not here yet: I/O BARs and interrupts (INTx/MSI).
+
+pub mod dma;
 
 use crate::arch::x86_64::cpu;
 use crate::mm::addr::PhysAddr;
@@ -332,11 +335,13 @@ impl PciFunction {
         // local APIC page and every memory map entry (RAM, firmware,
         // reserved such as the ECAM), covering no other function's BAR
         // base, not overlapping another BAR the kernel mapped. Uncached, as
-        // device registers need, and bounded to `len`. The function's bus
-        // mastering is off since `claim`, so no access through it can make
-        // the device write memory. Limit (D-072): a device that mirrors
-        // its configuration space in a BAR could turn bus mastering back
-        // on; drivers are reviewed kernel code.
+        // device registers need, and bounded to `len`. Bus mastering is
+        // off since `claim`; only the owner turns it on (`dma`), and then
+        // the registers can program DMA anywhere: there is no IOMMU, so
+        // that rests on drivers being reviewed kernel code, never user
+        // space (D-072 limit, `map_mmio` contract). Another limit: a
+        // device that mirrors its configuration space in a BAR could turn
+        // bus mastering on by itself.
         let region =
             unsafe { vmm::map_mmio(phys, len, CacheType::Uncached) }.map_err(|e| match e {
                 crate::mm::paging::MapError::AlreadyMapped => BarError::Protected,
@@ -346,13 +351,27 @@ impl PciFunction {
         drop(mapped);
         self.mapped |= bit;
         let address = self.address;
-        // Memory decoding on, so the BAR answers; bus mastering stays off.
-        // A failure here (no mechanism) cannot happen once claimed.
+        // Memory decoding on, so the BAR answers; bus mastering as the
+        // owner left it (`dma`). A failure here (no mechanism) cannot
+        // happen once claimed.
         let _ = with_mechanism(|m| {
             let command = m.read32(address, COMMAND) & 0xFFFF;
-            m.write32(address, COMMAND, (command | CMD_MEMORY) & !CMD_BUS_MASTER);
+            m.write32(address, COMMAND, command | CMD_MEMORY);
         });
         Ok(region)
+    }
+}
+
+impl Drop for PciFunction {
+    /// The claim is never given back, but the device stops DMA: bus
+    /// mastering off. Its DMA buffers can no longer be freed (they need the
+    /// function) and stay leaked, which is safe.
+    fn drop(&mut self) {
+        let address = self.address;
+        let _ = with_mechanism(|m| {
+            let command = m.read32(address, COMMAND) & 0xFFFF;
+            m.write32(address, COMMAND, command & !CMD_BUS_MASTER);
+        });
     }
 }
 
@@ -477,6 +496,7 @@ pub fn validation_selftest() -> Result<(), &'static str> {
             return Err("the neighbouring BAR check gave the wrong answer");
         }
     }
+    dma::validation_selftest()?;
     // Read-only: `classify`, never `claim` (which writes the command
     // register), so a machine with an unusual 00:00.0 is not touched.
     let host = PciAddress::new(0, 0, 0).map_err(|_| "00:00.0 refused")?;
@@ -489,9 +509,10 @@ pub fn validation_selftest() -> Result<(), &'static str> {
 /// QEMU matrix only (feature `selftest-pci-claim`): claims the q35 AHCI
 /// controller (00:1f.2), refuses a second claim, refuses its I/O BAR,
 /// maps its ABAR (BAR 5) and reads the AHCI version register. Returns the
-/// BAR length and the version.
+/// BAR length and the version. Then the DMA self-test (`dma`), which
+/// returns the AHCI port used.
 #[cfg(feature = "selftest-pci-claim")]
-pub fn qemu_selftest() -> Result<(u64, u32), &'static str> {
+pub fn qemu_selftest() -> Result<(u64, u32, u8), &'static str> {
     let ahci = PciAddress::new(0, 0x1F, 2).map_err(|_| "bad address")?;
     let mut function = claim(ahci).map_err(|_| "could not claim 00:1f.2")?;
     if function.class() != (0x01, 0x06, 0x01) {
@@ -517,5 +538,6 @@ pub fn qemu_selftest() -> Result<(u64, u32), &'static str> {
     if version >> 16 == 0 {
         return Err("implausible AHCI version");
     }
-    Ok((len, version))
+    let port = dma::qemu_selftest(&mut function, &abar)?;
+    Ok((len, version, port))
 }
