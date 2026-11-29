@@ -74,6 +74,8 @@ pub enum Object {
     Process(Arc<Process>),
     /// The right to read keyboard/mouse events (one at a time, D-065).
     Input(Arc<crate::input::InputGrant>),
+    /// Exclusive authority over the boot framebuffer (Phase 10).
+    Display(Arc<super::display::DisplayGrant>),
 }
 
 impl Object {
@@ -86,12 +88,13 @@ impl Object {
             (Object::File(a), Object::File(b)) => a == b,
             (Object::Process(a), Object::Process(b)) => Arc::ptr_eq(a, b),
             (Object::Input(a), Object::Input(b)) => Arc::ptr_eq(a, b),
+            (Object::Display(a), Object::Display(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
 
     /// Type code reported by `handle_info` (stable ABI, D-058):
-    /// 1 CONSOLE, 2 FILE, 3 DIR, 4 PROCESS, 5 INPUT.
+    /// 1 CONSOLE, 2 FILE, 3 DIR, 4 PROCESS, 5 INPUT, 6 DISPLAY.
     pub fn kind(&self) -> u32 {
         match self {
             Object::Console => 1,
@@ -99,6 +102,7 @@ impl Object {
             Object::Dir(_) => 3,
             Object::Process(_) => 4,
             Object::Input(_) => 5,
+            Object::Display(_) => 6,
         }
     }
 }

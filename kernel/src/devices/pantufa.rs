@@ -55,7 +55,8 @@ fn play(fb: &mut FramebufferLease) -> Option<(u64, u64)> {
         let (stages, ready) = bootstage::progress();
         let before = cpu::rdtsc();
         let frame = SPLASH.lock().draw(&mut canvas, elapsed, stages, ready);
-        present_bgra(&canvas, frame.brightness, fb.pixels_mut(), target).ok()?;
+        fb.with_pixels_mut(|pixels| present_bgra(&canvas, frame.brightness, pixels, target))
+            .ok()?;
         frames += 1;
         max_cycles = max_cycles.max(cpu::rdtsc().wrapping_sub(before));
         if frame.finished {

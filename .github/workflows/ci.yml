@@ -324,10 +324,11 @@ jobs:
           run_case pit-scheduler --features selftest-pit-driver \
             --expect '[pit] driver preempted a busy thread twice' \
             --expect '[sched] cooperative self-test passed'
+          cargo xtask test-visual "${flags[@]}"
           run_case framebuffer-cache --features selftest-fb-lease \
             --expect '[mm] framebuffer HHDM self-test passed: writable, NX, supervisor, write-combining' \
             --expect '[boot] framebuffer lease self-test passed'
-
+          cargo xtask test-display "${flags[@]}"
           grep -F -- '[smp] IPI self-test skipped (no AP serves IPIs)' build/serial-logs/boot.log
           grep -F -- '[smp] IPI self-test passed: 3 APs answered, TLB shootdown made a remap visible' \
             build/serial-logs/smp-four.log
@@ -336,7 +337,6 @@ jobs:
           run_case smp-ap-panic --cpus 4 --features selftest-smp-ap-panic --expect-panic \
             --expect '[smp] 4 of 4 CPUs online (0 refused, 0 skipped, 0 silent)' \
             --expect '    AP panic self-test'
-          cargo xtask test-visual "${flags[@]}"
           controller='[irq] interrupts enabled (controller: 8259 PIC)'
           cargo xtask test-keyboard "${flags[@]}" --expect "$controller"
           cargo xtask test-mouse "${flags[@]}" --expect "$controller"
@@ -357,6 +357,8 @@ jobs:
           path: |
             build/serial-logs/*.log
             build/visual/
+            build/display-tests/*/*/*.log
+            build/display-tests/*/*/*.ppm
             build/serial-keyboard.log
             build/shell-tests/*/serial.log
             build/serial-mouse.log

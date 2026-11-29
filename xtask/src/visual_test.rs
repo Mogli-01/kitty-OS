@@ -20,13 +20,7 @@ pub(crate) fn run(opts: &Opts) -> Result<()> {
     fs::create_dir_all(&output).map_err(|e| format!("creating {}: {e}", output.display()))?;
     let serial = output.join("serial.log");
     let screenshot = output.join("frame.ppm");
-    for path in [&serial, &screenshot] {
-        match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("cleaning {}: {e}", path.display())),
-        }
-    }
+    clean(&serial)?;
     let monitor = File::create(output.join("monitor.log"))
         .map_err(|e| format!("opening QEMU monitor log: {e}"))?;
     let mut guest = command
@@ -83,9 +77,20 @@ fn capture(guest: &mut Child, serial: &Path, screenshot: &Path) -> Result<Vec<u8
         std::thread::sleep(Duration::from_millis(25));
     }
 
-    monitor_write(guest, b"screendump build/visual/frame.ppm\n")?;
+    let bytes = capture_frame(guest, screenshot)?;
+    quit(guest)?;
+    Ok(bytes)
+}
+
+pub(super) fn capture_frame(guest: &mut Child, screenshot: &Path) -> Result<Vec<u8>> {
+    clean(screenshot)?;
+    let relative = screenshot
+        .strip_prefix(crate::root())
+        .map_err(|e| format!("making the screenshot path relative: {e}"))?;
+    let command = format!("screendump {}\n", relative.display());
+    monitor_write(guest, command.as_bytes())?;
     let start = Instant::now();
-    let bytes = loop {
+    loop {
         if let Some(status) = guest
             .try_wait()
             .map_err(|e| format!("waiting for QEMU: {e}"))?
@@ -95,7 +100,7 @@ fn capture(guest: &mut Child, serial: &Path, screenshot: &Path) -> Result<Vec<u8
             ));
         }
         match read_bounded(screenshot, MAX_SCREENSHOT) {
-            Ok(bytes) if Ppm::parse(&bytes).is_ok() => break bytes,
+            Ok(bytes) if Ppm::parse(&bytes).is_ok() => return Ok(bytes),
             Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("reading {}: {e}", screenshot.display())),
@@ -107,7 +112,10 @@ fn capture(guest: &mut Child, serial: &Path, screenshot: &Path) -> Result<Vec<u8
             ));
         }
         std::thread::sleep(Duration::from_millis(25));
-    };
+    }
+}
+
+pub(super) fn quit(guest: &mut Child) -> Result<()> {
     monitor_write(guest, b"quit\n")?;
     let start = Instant::now();
     while start.elapsed() < TEST_TIMEOUT {
@@ -116,7 +124,7 @@ fn capture(guest: &mut Child, serial: &Path, screenshot: &Path) -> Result<Vec<u8
             .map_err(|e| format!("waiting for QEMU: {e}"))?
         {
             return if status.success() {
-                Ok(bytes)
+                Ok(())
             } else {
                 Err(format!("QEMU capture failed ({status})"))
             };
@@ -126,7 +134,7 @@ fn capture(guest: &mut Child, serial: &Path, screenshot: &Path) -> Result<Vec<u8
     Err("timed out waiting for QEMU to exit after the screen capture".into())
 }
 
-fn monitor_write(guest: &mut Child, command: &[u8]) -> Result<()> {
+pub(super) fn monitor_write(guest: &mut Child, command: &[u8]) -> Result<()> {
     let input = guest
         .stdin
         .as_mut()
@@ -135,6 +143,35 @@ fn monitor_write(guest: &mut Child, command: &[u8]) -> Result<()> {
         .write_all(command)
         .and_then(|()| input.flush())
         .map_err(|e| format!("writing to the QEMU monitor: {e}"))
+}
+
+fn clean(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("cleaning {}: {e}", path.display())),
+    }
+}
+
+pub(super) fn check_frame(bytes: &[u8], expected: [u8; 3], full: bool) -> Result<()> {
+    let actual = Ppm::parse(bytes)?;
+    let matches = if full {
+        actual
+            .pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .all(|&pixel| pixel == expected)
+    } else {
+        actual.pixels.ends_with(&expected)
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(format!(
+            "framebuffer does not contain the expected RGB {expected:?}"
+        ))
+    }
 }
 
 fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {

@@ -619,7 +619,6 @@ fn leaf_mapping(root: PhysAddr, virt: VirtAddr) -> Option<(PhysAddr, u64, u64)> 
 }
 
 /// Checks the supervisor framebuffer mapping and D-020's PAT index 1.
-#[cfg(feature = "selftest-fb-lease")]
 pub(super) fn framebuffer_page_matches(root: PhysAddr, virt: VirtAddr, expected: u64) -> bool {
     let Some((phys, entry, page_size)) = leaf_mapping(root, virt) else {
         return false;

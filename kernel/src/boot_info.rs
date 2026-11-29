@@ -110,10 +110,10 @@ pub struct ChannelMask {
 
 /// A validated 32-bit-per-pixel linear framebuffer.
 ///
-/// Holding a `FrameBuffer` means exclusive access to the pixel memory: the
-/// type owns a `&'static mut [u8]`, so the borrow checker prevents aliasing.
+/// Holding a `FrameBuffer` owns the pixel storage. Rust borrows are
+/// limited to kernel drawing while the console or boot animation owns it.
 pub struct FrameBuffer {
-    pixels: &'static mut [u8],
+    pixels: crate::arch::x86_64::boot::FramebufferMemory,
     width: usize,
     height: usize,
     pitch: usize,
@@ -131,8 +131,8 @@ impl FrameBuffer {
     /// Returns `None` if the geometry does not fit in `pixels` or a channel
     /// mask cannot be represented in 32 bits. After this check every pixel
     /// coordinate `(x < width, y < height)` is guaranteed to be in bounds.
-    pub fn new(
-        pixels: &'static mut [u8],
+    pub(crate) fn new(
+        pixels: crate::arch::x86_64::boot::FramebufferMemory,
         width: usize,
         height: usize,
         pitch: usize,
@@ -189,7 +189,15 @@ impl FrameBuffer {
     pub fn pixels_mut(&mut self) -> &mut [u8] {
         let visible = self.pitch * self.height;
         let len = visible.min(self.pixels.len());
-        &mut self.pixels[..len]
+        &mut self.pixels.pixels_mut()[..len]
+    }
+
+    pub(crate) fn display_region(&self) -> Option<crate::arch::x86_64::boot::FramebufferRegion> {
+        self.pixels.region()
+    }
+
+    pub(crate) fn scrub_for_display(&mut self) -> bool {
+        self.pixels.scrub_for_display()
     }
 
     /// Converts an 8-bit-per-channel RGB colour into the native pixel value.
@@ -211,7 +219,7 @@ impl FrameBuffer {
             return;
         }
         let off = y * self.pitch + x * BYTES_PER_PIXEL;
-        if let Some(px) = self.pixels.get_mut(off..off + BYTES_PER_PIXEL) {
+        if let Some(px) = self.pixels.pixels_mut().get_mut(off..off + BYTES_PER_PIXEL) {
             px.copy_from_slice(&value.to_le_bytes());
         }
     }
@@ -224,7 +232,7 @@ impl FrameBuffer {
         for row in y..y_end {
             let start = row * self.pitch + x * BYTES_PER_PIXEL;
             let end = row * self.pitch + x_end * BYTES_PER_PIXEL;
-            if let Some(line) = self.pixels.get_mut(start..end) {
+            if let Some(line) = self.pixels.pixels_mut().get_mut(start..end) {
                 for px in line.as_chunks_mut::<BYTES_PER_PIXEL>().0 {
                     *px = bytes;
                 }
@@ -238,7 +246,7 @@ impl FrameBuffer {
         let rows = rows.min(self.height);
         let visible = self.pitch * self.height;
         let shift = self.pitch * rows;
-        self.pixels.copy_within(shift..visible, 0);
+        self.pixels.pixels_mut().copy_within(shift..visible, 0);
         let width = self.width;
         let height = self.height;
         self.fill_rect(0, height - rows, width, rows, fill);

@@ -2599,3 +2599,27 @@ Formato:
 - **Pendente** — revisão e CI do PR. O mapeamento em Ring 3 aguarda
   o objeto `DISPLAY` (#74). O ensaio não mede o tipo efetivo em
   hardware físico nem a largura de banda do dispositivo.
+
+### [2026-11-29] — CODEX (Fase 10, DISPLAY)
+
+- **Feito** — handle 3 facultativo no init, syscall 14
+  `display_map(h, out)` e descrição de 40 bytes em `kitty-syscall`.
+  A concessão é exclusiva. O núcleo limpa toda a área mapeada,
+  valida o PAT e revoga as páginas antes de devolver o ecrã.
+- **Testes locais** — dois quadros em Ring 3 e devolução à consola
+  por fecho e por saída em BIOS e UEFI, debug e release. BIOS debug
+  passou também em QEMU 8.2.2. Foram verificados MOVE, recusa de
+  cópia, acesso sem handle e erro no destino antes de repetir a
+  chamada. Passaram o banner e a shell nos dois firmwares em release,
+  Pantufa em UEFI release, o autoteste da lease com quatro vCPUs,
+  55 testes de host, Clippy, fmt e actionlint. A shell passou também
+  em BIOS debug sem VGA.
+- **Integração local** — a combinação com o #134 passou em UEFI
+  release com quatro vCPUs. A série confirmou o arranque do scheduler
+  SMP antes do fecho e da saída do dono do ecrã.
+- **Proteções** — o núcleo empresta os píxeis só ao desenhar. A
+  lease permanece com o espaço de endereçamento durante a concessão.
+  As escritas WC são ordenadas antes de mudar de dono.
+- **Pendente** — CI e revisão no PR empilhado sobre o #135. A
+  ligação a um compositor de produção segue na #74. A validação
+  desta ronda usou QEMU.
