@@ -2,7 +2,7 @@
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use super::{Priority, TICKS_LEFT, current, preempt_if_requested, spawn, spawn_with_priority};
+use super::{Priority, current, preempt_if_requested, spawn, spawn_with_priority, ticks_left_here};
 use super::{switches, thread_count, tick, yield_now};
 use crate::arch::x86_64::cpu;
 
@@ -22,7 +22,7 @@ fn high() {
     // controlled steps. If a timer tick already arrived, take another turn.
     for _ in 0..32 {
         cpu::disable_interrupts();
-        if TICKS_LEFT.load(Ordering::Relaxed) == Priority::High.ticks() {
+        if ticks_left_here() == Priority::High.ticks() {
             let id = current();
             let before = switches();
             HIGH_READY.store(true, Ordering::Relaxed);
