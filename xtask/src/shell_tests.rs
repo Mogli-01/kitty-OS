@@ -91,11 +91,12 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
         let mut after = super::input_tests::wait_for(
             &mut qemu,
             &serial,
-            "boot completion and Ring 3 shell prompt",
+            "boot completion, splash completion and Ring 3 shell prompt",
             |log| {
                 log.contains(BOOT_COMPLETE)
                     && log.contains("[init] /sbin/init started (pid ")
                     && log.contains(PROMPT)
+                    && (!opts.pantufa || log.contains("[pantufa] animation complete"))
             },
         )?;
         let steps: &[(&[&str], &str)] = &[

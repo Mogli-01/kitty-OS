@@ -1069,3 +1069,12 @@ fw_events(h_fw, buf, max) -> n         // metadados para o IDS, fila limitada
 ```
 Regras: os hooks são chamados em contexto de IRQ ou de thread, nunca
 alocam e nunca bloqueiam. Sem regra que aceite, a entrada é `Drop`.
+
+
+### Verificação da entrega do Pantufa à shell
+
+`cargo xtask test-shell --release --pantufa --cpus 4` testa a animação
+e a shell no mesmo arranque. O runner espera o fim do arranque, o
+marcador `[pantufa] animation complete` e o prompt antes de enviar
+teclas. Depois verifica ajuda, edição, cancelamento e leitura do initrd.
+A matriz release repete esta combinação em BIOS e UEFI.
