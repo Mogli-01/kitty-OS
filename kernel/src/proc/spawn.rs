@@ -74,6 +74,8 @@ pub enum SpawnFailure {
     /// Unknown flags or rights bits, too many grants, a moved handle
     /// listed twice.
     Invalid,
+    /// A DISPLAY grant is still mapped in the parent.
+    Busy,
     /// The image was refused.
     Elf(ElfError),
     /// Out of memory, or the parent's table is full.
@@ -166,6 +168,7 @@ pub fn spawn(
         .try_reserve(grants.len())
         .map_err(|_| SpawnFailure::NoMemory)?;
     {
+        let space = parent.space.lock();
         let table = parent.handles().lock();
         for (i, g) in grants.iter().enumerate() {
             let want = Rights::from_bits(g.rights).ok_or(SpawnFailure::Invalid)?;
@@ -183,6 +186,11 @@ pub fn spawn(
             let (object, have) = table.get(g.handle).map_err(handle_failure)?;
             if !have.contains(needed) || !have.contains(want) {
                 return Err(SpawnFailure::Perm);
+            }
+            if matches!(object, Object::Display(_))
+                && space.as_ref().is_some_and(UserSpace::display_is_mapped)
+            {
+                return Err(SpawnFailure::Busy);
             }
             objects.push((object, want));
         }
@@ -203,18 +211,26 @@ pub fn spawn(
     // 3. Commit under the parent's lock: re-check the moved handles, give
     //    the parent its PROCESS handle, take the moved handles.
     let committed = {
+        let space = parent.space.lock();
         let mut table = parent.handles().lock();
-        let still_valid = grants
+        let moved_handles = grants
             .iter()
             .zip(expected.iter())
             .filter(|(g, _)| g.flags == SPAWN_MOVE)
-            .all(|(g, was)| {
-                table
-                    .get(g.handle)
-                    .is_ok_and(|(now, r)| r.contains(Rights::TRANSFER) && now.same(was))
+            .try_for_each(|(g, was)| {
+                let (now, rights) = table.get(g.handle).map_err(handle_failure)?;
+                if !rights.contains(Rights::TRANSFER) || !now.same(was) {
+                    return Err(SpawnFailure::BadHandle);
+                }
+                if matches!(now, Object::Display(_))
+                    && space.as_ref().is_some_and(UserSpace::display_is_mapped)
+                {
+                    return Err(SpawnFailure::Busy);
+                }
+                Ok(())
             });
-        if !still_valid {
-            Err(SpawnFailure::BadHandle)
+        if let Err(error) = moved_handles {
+            Err(error)
         } else if !table.has_room() {
             Err(SpawnFailure::NoMemory)
         } else {

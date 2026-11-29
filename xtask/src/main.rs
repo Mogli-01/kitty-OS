@@ -9,6 +9,7 @@
 //!   test-kernel-elf [--release] [--expect-pie]   check the kernel ELF layout
 //!   test-memory [--release] [--bios]   check the Phase 3 memory protections in QEMU
 //!   test-visual [--release] [--bios]   check the framebuffer banner against a reference
+//!   test-display [--release] [--bios]  exercise DISPLAY through a Ring 3 program
 //!   bench-boot [--release] [--bios]    sample time to the boot-complete serial line
 //!   test-keyboard [--release] [--bios] check PS/2 key events through IRQ1 in QEMU
 //!   test-mouse [--release] [--bios]    check PS/2 mouse reports through IRQ12 in QEMU
@@ -39,6 +40,7 @@ use std::time::Duration;
 
 mod boot_bench;
 mod boot_trace;
+mod display_tests;
 mod elf_layout;
 mod guest_bench;
 mod initrd;
@@ -167,6 +169,7 @@ fn main() -> ExitCode {
         "test-kernel-elf" => elf_layout::run(&opts, expect_pie),
         "test-memory" => memory_tests::run(&opts),
         "test-visual" => visual_test::run(&opts),
+        "test-display" => display_tests::run(&opts),
         "bench-boot" => boot_bench::run(&opts),
         "test-keyboard" => input_tests::run(&opts, input_tests::KEYBOARD),
         "test-mouse" => input_tests::run(&opts, input_tests::MOUSE),
@@ -185,6 +188,7 @@ fn main() -> ExitCode {
             eprintln!("       cargo xtask test-kernel-elf [--release] [--expect-pie]");
             eprintln!("       cargo xtask test-memory [--release] [--bios]");
             eprintln!("       cargo xtask test-visual [--release] [--bios]");
+            eprintln!("       cargo xtask test-display [--release] [--bios]");
             eprintln!("       cargo xtask bench-boot [--release] [--bios]");
             eprintln!(
                 "       cargo xtask <test-keyboard|test-mouse> [--release] [--bios] [--features a,b] [--expect text]"
