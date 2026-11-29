@@ -2594,3 +2594,25 @@ Formato:
   perfis e com um e quatro CPUs. Passaram 17 testes do xtask no host.
 - **Pendente** — rever a cobertura sobre o #132 e integrar a cadeia
   da Fase 9b e 9c em `main` depois da CI e da aprovação humana.
+
+### [2026-11-29] — CLAUDE (Fase 9c: a falha em BIOS debug)
+- **Feito:**
+  - causa da falha intermitente `busy threads did not all exit` em BIOS debug (#134). Com os diagnósticos do Codex, a falha mostrou `exited=8` e `ticks=39`: nenhuma thread se perdeu, o sistema esteve parado uns 8 s. A medição nova mostrou que **um único** TLB shootdown esperou 14,47·10⁹ ciclos;
+  - mecanismo, confirmado no código do QEMU 8.2.2: em TCG, cada `pause` faz `cpu_loop_exit` e a thread do vCPU volta a apanhar o lock global do QEMU. Vários CPUs em *spin* com `pause` deixam sem esse lock um CPU parado em `hlt` que tem de acordar com um IPI, e também o PIT. Não é um bug do scheduler, mas o teste era o pior caso possível;
+  - correções: as threads ocupadas do teste fazem *spin* sem `pause`; as pilhas de threads mortas são libertadas com um só shootdown (8 vezes menos interrupções; medido: fase de saída de 13–15 para 5–6 milhões de ciclos em UEFI debug);
+  - revisões: #135 sem objeções; #136 sem bloqueios (invariante da revogação do DISPLAY a documentar); #134 (só diagnóstico) correto.
+- **Testes:** UEFI debug local 4 CPUs (25 repetições antes, 3 depois), `selftest-tlb-stale`, 1 CPU, release; BIOS debug na CI em várias repetições (ver o #132).
+- **Proteções de segurança alteradas:** nenhuma. O shootdown continua a terminar antes de as frames voltarem ao PMM.
+- **Para o Codex:** o #134 tem de ser rebaseado sobre o #132 (`smp_test.rs` mudou); a medição `SMP busy phase` aparece na série mesmo quando o teste passa.
+- **Notas:** esta máquina não corre testes BIOS (falta `xorriso`).
+
+### [2026-11-29] — CODEX (revalidação do #134)
+
+- **Feito** — incorporado `main` com a correção do #132 para o QEMU
+  8.2.2 e o shootdown em intervalo. A CI e o diagnóstico de expiração
+  continuam no #134.
+- **Testes** — passaram cinco arranques BIOS debug em QEMU 8.2.2
+  com quatro vCPUs, incluindo duas repetições com um AP recusado e
+  o ensaio sem timer. A shell com quatro vCPUs passou em BIOS e
+  UEFI release. Passaram fmt, Clippy e actionlint.
+- **Pendente** — CI e aprovação do #134 sobre `main`.

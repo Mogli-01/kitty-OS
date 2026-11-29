@@ -42,9 +42,13 @@ fn note_cpu() {
 
 fn busy() {
     STARTED.fetch_add(1, Ordering::AcqRel);
+    // No `spin_loop()` (PAUSE) here: under QEMU 8.2's TCG every PAUSE
+    // leaves the CPU loop and retakes QEMU's global lock, so several CPUs
+    // spinning on it starve a halted CPU (and the timer) of that lock for
+    // seconds; a TLB shootdown then waited over 14e9 cycles in CI. These
+    // threads only exist to hold a CPU; plain loads do that.
     while !STOP.load(Ordering::Acquire) {
         note_cpu();
-        core::hint::spin_loop();
     }
     EXITED.fetch_add(1, Ordering::AcqRel);
 }
@@ -146,15 +150,29 @@ pub fn run(cpus: u32, timer: bool) -> Result<SmpSchedReport, &'static str> {
     for _ in 0..busy_threads {
         spawn("smp-busy", busy).map_err(|_| "could not spawn a busy thread")?;
     }
+    let t0 = cpu::rdtsc();
     let all_started = wait_for(|| STARTED.load(Ordering::Acquire) >= busy_threads);
+    let t1 = cpu::rdtsc();
     STOP.store(true, Ordering::Release);
+    let all_exited = all_started && wait_for(|| EXITED.load(Ordering::Acquire) >= busy_threads);
+    let t2 = cpu::rdtsc();
+    // Measurement (serial only): how far each phase is from the timeout.
+    let (shootdowns, waited, longest) = tlb::wait_stats();
+    debug_print(format_args!(
+        "[sched] SMP busy phase: start {} cycles, exit {} cycles; TLB: {} shootdowns, initiators waited {} cycles, longest {}\n",
+        t1.wrapping_sub(t0),
+        t2.wrapping_sub(t1),
+        shootdowns,
+        waited,
+        longest
+    ));
     if !all_started {
         return Err(timeout(
             "busy threads did not all start (a CPU was not preempted)",
             busy_threads,
         ));
     }
-    if !wait_for(|| EXITED.load(Ordering::Acquire) >= busy_threads) {
+    if !all_exited {
         return Err(timeout("busy threads did not all exit", busy_threads));
     }
 
