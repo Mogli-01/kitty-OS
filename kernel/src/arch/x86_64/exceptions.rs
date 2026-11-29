@@ -116,6 +116,10 @@ pub(super) fn handle(frame: &mut TrapFrame) {
             ));
         }
         VEC_NMI => {
+            if super::smp::stopping() {
+                // Another CPU panicked and stopped the rest (Phase 9b).
+                super::cpu::halt_forever();
+            }
             console::debug_print(format_args!("[cpu] NMI received, resuming\n"));
         }
         _ => fatal(frame),

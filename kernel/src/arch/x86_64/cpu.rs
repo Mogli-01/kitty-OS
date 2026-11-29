@@ -135,6 +135,47 @@ unsafe fn wrmsr(msr: u32, value: u64) {
 }
 
 const MSR_APIC_BASE: u32 = 0x1B;
+const MSR_TSC_AUX: u32 = 0xC000_0103;
+
+/// Whether the CPU has `rdtscp` (CPUID 0x8000_0001, EDX bit 27), which the
+/// kernel uses to learn which CPU it runs on (Phase 9b).
+pub fn has_rdtscp() -> bool {
+    core::arch::x86_64::__cpuid(0x8000_0001).edx & (1 << 27) != 0
+}
+
+/// Stores this CPU's kernel index in IA32_TSC_AUX, where `rdtscp` returns
+/// it. User code can read it too (`rdtscp`/`rdpid`); a CPU number is not
+/// a secret (Linux does the same).
+///
+/// # Safety
+/// The CPU must have `rdtscp` ([`has_rdtscp`]), and `index` must be the
+/// index the kernel assigned to this CPU (other code trusts it).
+pub(crate) unsafe fn set_cpu_index(index: u32) {
+    // SAFETY: TSC_AUX exists when RDTSCP does (caller); it only holds a
+    // value `rdtscp` returns and changes no CPU behaviour.
+    unsafe { wrmsr(MSR_TSC_AUX, u64::from(index)) };
+}
+
+/// This CPU's kernel index, as stored by [`set_cpu_index`]. Works in any
+/// context (also NMI, and with the user's GS still loaded).
+///
+/// # Safety
+/// The CPU must have `rdtscp` (the instruction is #UD otherwise).
+pub(crate) unsafe fn cpu_index() -> u32 {
+    let aux: u32;
+    // SAFETY: `rdtscp` exists (caller); it only reads the TSC and TSC_AUX
+    // into EDX:EAX and ECX, touching no memory.
+    unsafe {
+        asm!(
+            "rdtscp",
+            out("eax") _,
+            out("edx") _,
+            out("ecx") aux,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+    aux
+}
 
 /// Physical base address of the local APIC registers (IA32_APIC_BASE).
 pub fn local_apic_base() -> u64 {
@@ -507,6 +548,25 @@ pub fn disable_global_pages() {
     unsafe { asm!("mov cr4, {}", in(reg) cr4, options(nostack, preserves_flags)) };
 }
 
+/// Drops every TLB entry of this CPU, global ones included, and leaves
+/// CR4.PGE as it was (Phase 9b: full shootdown, and an AP joining the
+/// IPI set).
+pub fn flush_tlb_all() {
+    let mut cr4: u64;
+    // SAFETY: reading CR4 has no side effects.
+    unsafe { asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags)) };
+    if cr4 & CR4_PGE != 0 {
+        // Toggling PGE flushes everything.
+        disable_global_pages();
+        enable_global_pages();
+    } else {
+        // SAFETY: reloading the current CR3 keeps the same address space
+        // (every mapping in use stays valid) and flushes the TLB, which
+        // without PGE has no global entries left.
+        unsafe { write_cr3(read_cr3()) };
+    }
+}
+
 /// Sets CR4.PGE so mappings marked global survive CR3 reloads (the kernel
 /// half stays in the TLB across process switches: fewer TLB misses).
 pub fn enable_global_pages() {
@@ -538,6 +598,12 @@ pub unsafe fn program_pat() {
     unsafe { asm!("wbinvd", options(nostack, preserves_flags)) };
     // SAFETY: forwarded from the caller's contract.
     unsafe { wrmsr(MSR_PAT, PAT_VALUE) };
+}
+
+/// Reads the PAT programmed on this CPU.
+#[cfg(feature = "selftest-fb-lease")]
+pub(crate) fn read_pat() -> u64 {
+    rdmsr(MSR_PAT)
 }
 
 /// Physical address of the current top-level page table (CR3).

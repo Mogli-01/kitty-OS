@@ -804,3 +804,38 @@ pub fn aslr() -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------- 9c ---
+
+/// Several user processes at once with APs scheduling (Phase 9c): eight
+/// static PIEs (the 8b test program, which checks its own relocation in
+/// ring 3) must all exit with status 1. Returns how many switches to a user
+/// thread happened on APs meanwhile (to show user code ran there).
+pub fn smp_user() -> Result<u64, &'static str> {
+    use crate::arch::x86_64::gdt::MAX_CPUS;
+    use crate::arch::x86_64::usermode::pie_target_offset;
+    const PROCESSES: usize = 8;
+    let ap_runs = || (1..MAX_CPUS).map(sched::user_runs).sum::<u64>();
+    let before = ap_runs();
+    let good = build_test_pie(test_program(TestProgram::Pie), pie_target_offset(), |_| {});
+    let mut running = alloc::vec::Vec::new();
+    for _ in 0..PROCESSES {
+        let p = super::spawn::spawn_test_from_kernel(
+            &good,
+            alloc::vec![(Object::Console, super::CONSOLE_RIGHTS)],
+        )
+        .map_err(|_| "could not start a PIE")?;
+        running.push(p);
+    }
+    let start = cpu::rdtsc();
+    while running.iter().any(|p| p.status() == Status::Running) {
+        if cpu::rdtsc().wrapping_sub(start) > 20_000_000_000 {
+            return Err("a user process never finished");
+        }
+        sched::yield_now();
+    }
+    if running.iter().any(|p| p.status() != Status::Exited(1)) {
+        return Err("a user process on several CPUs exited with the wrong status");
+    }
+    Ok(ap_runs().saturating_sub(before))
+}

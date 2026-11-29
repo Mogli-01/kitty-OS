@@ -169,7 +169,7 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     }
     let smp = arch::x86_64::smp::start_aps(prot);
     kprintln!(
-        "[smp] {} of {} CPUs online ({} refused, {} skipped, {} silent){}",
+        "[smp] {} of {} CPUs online ({} refused, {} skipped, {} silent){}{}",
         smp.online,
         smp.reported,
         smp.refused,
@@ -179,8 +179,40 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
             " -- WARNING: boot CPU APIC ID differs from the bootloader's, APs not started"
         } else {
             ""
+        },
+        if smp.online > 1 && !smp.ipis {
+            " -- APs parked without IPIs"
+        } else {
+            ""
         }
     );
+    match arch::x86_64::smp::selftest() {
+        Ok(r) => match r.tlb {
+            Some(mm::vmm::TlbTest::Coherent) => console::debug_print(format_args!(
+                "[smp] IPI self-test passed: {} APs answered, TLB shootdown made a remap visible ({} shootdowns so far)\n",
+                r.answered,
+                arch::x86_64::tlb::count()
+            )),
+            Some(mm::vmm::TlbTest::Stale) => console::debug_print(format_args!(
+                "[smp] TLB self-test: an AP kept a stale entry (shootdown disabled by selftest-tlb-stale)\n"
+            )),
+            None => console::debug_print(format_args!(
+                "[smp] IPI self-test skipped (no AP serves IPIs)\n"
+            )),
+        },
+        Err(why) => panic!("SMP IPI self-test failed: {}", why),
+    }
+    #[cfg(feature = "selftest-smp-ap-panic")]
+    {
+        fn boom(_: u64) -> u64 {
+            panic!("AP panic self-test");
+        }
+        // The AP's panic stops this CPU (NMI) and ends the test; getting
+        // an answer back means it did not panic.
+        if arch::x86_64::smp::call_on(1, boom, 0).is_some() {
+            panic!("selftest-smp-ap-panic: AP 1 did not panic");
+        }
+    }
     assert!(mm::user::selftest(), "user-copy self-test failed");
     kprintln!("[mm] user-copy self-test passed (round trip, fault recovery, range checks)");
     #[cfg(feature = "selftest-smap")]
@@ -454,6 +486,37 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         }
         Err(why) => kprintln!("[init] /sbin/init missing or invalid ({})", why),
     }
+
+    // Phase 9c: the APs join the scheduler only now, after every boot
+    // self-test above ran on the boot CPU alone (they assume one CPU).
+    // Not with `selftest-tlb-stale`: it turns every shootdown off, so a
+    // thread stack freed on one CPU would stay mapped in another's TLB.
+    let cpus = if cfg!(feature = "selftest-tlb-stale") {
+        1
+    } else {
+        sched::start_aps_scheduling()
+    };
+    if cpus > 1 {
+        let timer = time::tick_rate().is_some();
+        let sched_report = match sched::smp_test::run(cpus as u32, timer) {
+            Ok(r) => r,
+            Err(why) => panic!("SMP scheduling self-test failed: {}", why),
+        };
+        let ap_user_runs = match proc::selftest::smp_user() {
+            Ok(n) => n,
+            Err(why) => panic!("SMP user-mode self-test failed: {}", why),
+        };
+        // Serial only, like the 9b result (#131): the boot screen is full.
+        console::debug_print(format_args!(
+            "[sched] SMP self-test passed: {} CPUs schedule, threads ran on {}, {} busy threads preempted, {} cross-CPU hand-offs, 8 user processes ({} user switches on APs)\n",
+            cpus,
+            sched_report.cpus_used,
+            sched_report.busy_threads,
+            sched_report.handoffs,
+            ap_user_runs
+        ));
+    }
+    // One CPU: nothing new to report (the screen has no room to spare).
 
     bootstage::mark_ready();
     kprintln!("[boot] boot complete, idling with interrupts enabled");
