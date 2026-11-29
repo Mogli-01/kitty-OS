@@ -2484,3 +2484,16 @@ Formato:
   as entradas de cada PR.
 - **Pendente** — validação PCI em hardware, controlador de blocos
   e integração das cenas de Pantufa fora do arranque.
+
+### [2026-11-29] — CODEX (descoberta x2APIC)
+
+- **Feito** — `kitty-acpi` lê os registos Processor Local x2APIC
+  (tipo 9), em Rust seguro. A consulta devolve IDs de 32 bits na
+  ordem do firmware e recusa IDs ou UIDs ativos repetidos nesses
+  registos. A alteração responde à revisão do #111.
+- **Testes** — 14 testes ACPI no host e em Miri, 4096 iterações
+  MADT com ASan, fmt e Clippy. QEMU 10.0.13 verificou o arranque
+  com quatro CPUs, I/O APIC e IRQ0 em BIOS e UEFI, debug e release.
+  A shell em Ring 3 com quatro CPUs passou em UEFI release.
+- **Pendente** — política que combina registos de tipo 0 e 9,
+  verificação cruzada com o Limine e operação do núcleo em x2APIC.
