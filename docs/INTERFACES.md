@@ -405,6 +405,15 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   a configuração moderna apenas quando encontra as capacidades
   obrigatórias. A CI exercita os modos moderno e legado do QEMU.
   [Virtio 1.2, secção 4.1.4](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)
+- **Fila dividida do virtio-blk:** `VirtioSplitQueueLayout::new(queue_size)`
+  calcula o comprimento e o alinhamento em bytes da tabela de
+  descritores e dos anéis disponível e usado. O tamanho selecionado
+  tem de ser uma potência de dois entre 1 e 32 768. Os anéis reservam
+  espaço para os campos de índice de eventos. Cada área tem o seu
+  próprio endereço e precisa de memória fisicamente contígua quando
+  o núcleo conceder DMA. O dispositivo lê os descritores e o anel
+  disponível e escreve no anel usado.
+  [Virtio 1.2, secção 2.7](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)
 
 ### UART para drivers: COM2 (`LegacyDevice::Com2`) — INSTÁVEL
 Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).

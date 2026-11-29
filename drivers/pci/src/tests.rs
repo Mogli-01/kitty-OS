@@ -373,6 +373,28 @@ fn virtio_block_snapshot() -> [u8; 256] {
 }
 
 #[test]
+fn sizes_the_three_modern_split_queue_areas() {
+    for (entries, lengths) in [
+        (1, [16, 8, 14]),
+        (128, [2_048, 262, 1_030]),
+        (32_768, [524_288, 65_542, 262_150]),
+    ] {
+        let layout = VirtioSplitQueueLayout::new(entries).unwrap();
+        let areas = [layout.descriptors, layout.available, layout.used];
+        assert_eq!(areas.map(|area| area.length), lengths);
+        assert_eq!(areas.map(|area| area.alignment), [16, 2, 4]);
+    }
+}
+
+#[test]
+fn accepts_exactly_the_split_queue_sizes_in_the_16_bit_field() {
+    let sizes = (0..=u16::MAX).filter(|&size| VirtioSplitQueueLayout::new(size).is_some());
+    assert!(sizes.eq([
+        1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16_384, 32_768,
+    ]));
+}
+
+#[test]
 fn discovers_virtio_block_regions_and_the_notify_multiplier() {
     let bytes = virtio_block_snapshot();
     let layout = ConfigSpace::parse(&bytes)

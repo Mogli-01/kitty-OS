@@ -2556,3 +2556,16 @@ Formato:
   transição anunciou capacidades modernas com o ID legado.
 - **Pendente** — a leitura de sectores aguarda os contratos de
   BAR e DMA da #70.
+
+### [2026-11-29] — CODEX (fila dividida do virtio-blk)
+
+- **Feito** — o #113 calcula o tamanho e alinhamento da tabela
+  de descritores e dos anéis disponível e usado. A configuração
+  devolve as três áreas com requisitos independentes de memória.
+- **Testes** — 22 testes de PCI no host e em Miri, fmt, Clippy
+  e build do crate para `x86_64-unknown-none`. Os testes cobrem
+  todos os valores do campo de 16 bits e as dimensões no limite
+  de 32 768 entradas. Quatro arranques QEMU release verificaram
+  a descoberta PCI moderna e legada em BIOS e UEFI.
+- **Pendente** — ligar as concessões de BAR e DMA da #70 para
+  configurar a fila e verificar uma leitura de sectores.

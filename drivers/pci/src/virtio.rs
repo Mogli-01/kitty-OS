@@ -1,4 +1,4 @@
-//! Read-only discovery of the modern virtio-blk PCI register layout.
+//! Read-only discovery of modern virtio-blk registers and split queue layout.
 
 use crate::{CapabilityError, ConfigSpace, Header, Layout};
 
@@ -12,6 +12,47 @@ pub struct VirtioRegion {
     pub bar: u8,
     pub offset: u32,
     pub length: u32,
+}
+
+/// Contiguous byte length and start alignment of one split queue area.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VirtioQueueArea {
+    pub length: u32,
+    pub alignment: u32,
+}
+
+/// Memory requirements for the three independently addressed split queue areas.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VirtioSplitQueueLayout {
+    pub descriptors: VirtioQueueArea,
+    pub available: VirtioQueueArea,
+    pub used: VirtioQueueArea,
+}
+
+impl VirtioSplitQueueLayout {
+    /// Apply Virtio 1.2 section 2.7 to the selected queue size. A valid size
+    /// is a nonzero power of two, at most 32768 in the 16-bit field.
+    /// The ring lengths include space for the event index fields.
+    pub fn new(queue_size: u16) -> Option<Self> {
+        if !queue_size.is_power_of_two() {
+            return None;
+        }
+        let entries = u32::from(queue_size);
+        Some(Self {
+            descriptors: VirtioQueueArea {
+                length: 16 * entries,
+                alignment: 16,
+            },
+            available: VirtioQueueArea {
+                length: 6 + 2 * entries,
+                alignment: 2,
+            },
+            used: VirtioQueueArea {
+                length: 6 + 8 * entries,
+                alignment: 4,
+            },
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
