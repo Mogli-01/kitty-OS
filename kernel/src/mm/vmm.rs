@@ -398,6 +398,17 @@ pub unsafe fn map_mmio(phys: PhysAddr, len: u64, cache: CacheType) -> Result<Mmi
     })
 }
 
+/// Whether physical `[start, end)` touches **any** entry of the bootloader
+/// memory map, of any kind (RAM, firmware, reserved). Device BARs live in
+/// the holes; one inside a reserved range (where the PCIe ECAM usually
+/// is) is refused (D-072).
+pub fn in_memory_map(start: u64, end: u64) -> bool {
+    MEMORY_MAP.lock().is_none_or(|map| {
+        map.iter()
+            .any(|r| r.base < end && r.base.saturating_add(r.len) > start)
+    })
+}
+
 /// Maps physical `[start, start + size)` (page aligned) at fresh addresses of
 /// the MMIO window and returns the virtual start.
 fn map_window(start: u64, size: u64, flags: MapFlags) -> Result<u64, MapError> {

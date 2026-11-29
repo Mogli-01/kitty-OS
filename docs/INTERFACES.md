@@ -403,7 +403,8 @@ impl PciFunction {
 ```
 - **Posse:** uma função tem um só dono até ao fim do arranque. Não se reclamam pontes, controladores de ecrã nem periféricos de sistema (classes 03, 06 e 08).
 - **Bus mastering:** fica **desligado** desde o `claim`; o dispositivo não consegue fazer DMA. A concessão de DMA vem na 9d-2 (D-072).
-- **BAR:** o tamanho é medido no `claim` (o driver lê-o com `bar(i)`). `map_bar` só aceita BAR de memória tal como o firmware os pôs; as recusas estão em D-072. A `MmioRegion` está limitada ao tamanho do BAR: os acessos fora do intervalo ou desalinhados devolvem `None`.
+- **BAR:** o tamanho é medido no `claim` (o driver lê-o com `bar(i)`). `map_bar` só aceita BAR de memória tal como o firmware os pôs; as recusas estão em D-072. Como o decode de memória liga todos os BAR da função, o `map_bar` recusa (`Protected`) se **qualquer** BAR de memória da função for inválido, mesmo que não seja o pedido. A `MmioRegion` está limitada ao tamanho do BAR: os acessos fora do intervalo ou desalinhados devolvem `None`.
+- **Endereços físicos:** `bar(i)` devolve bases físicas. Os drivers não as podem mostrar no ecrã (só na série).
 - **Ainda não há:** BAR de I/O, interrupções (INTx/MSI), DMA nem escritas de configuração para drivers.
 - **Marcadores:**
   - a validação das regras dos BAR (sem hardware) e a recusa do host bridge correm em cada arranque, dentro do autoteste de validação PCI;

@@ -1551,10 +1551,18 @@ Pedido na issue #70: para ligar o virtio-blk, um driver precisa dos registos do 
   - o tamanho não for potência de 2, ou passar de 256 MiB;
   - estiver desalinhado ou com base 0;
   - estiver abaixo de 1 MiB, ou na gama 0xFEC0_0000–0xFF00_0000 (I/O APIC, HPET, LAPIC), ou na página do LAPIC;
-  - estiver em cima de outro BAR mapeado, de RAM ou de memória do firmware (`map_mmio`).
+  - tocar em **qualquer** entrada do mapa de memória (RAM, firmware ou reservada; o ECAM costuma estar numa reservada), ou estiver em cima de outro BAR mapeado;
+  - cobrir a base de um BAR de memória de **outra** função (um dispositivo que mente sobre o tamanho para chegar ao vizinho).
+- O decode de memória é **um só bit para a função inteira** e liga todos os BAR. Por isso o `map_bar` só o liga se **todos** os BAR de memória da função passarem nas regras (revisão de segurança da 9d-1).
+- O autoteste de cada arranque só **lê** (`classify`): nunca reclama nada numa máquina real.
 - Os drivers nunca recebem as portas de configuração nem escritas genéricas.
 
 **Próximo (9d-2):** páginas de DMA que pertencem à `PciFunction`, a zeros, vindas do PMM, com endereço de dispositivo e acesso com limites. `enable_bus_master` e `disable_bus_master` passam a existir. Uma página de DMA só se liberta com o bus mastering desligado (lido de volta), e só depois volta ao PMM. Interrupções (INTx/MSI) numa fase seguinte.
 
-**Limite conhecido:** sem IOMMU (VT-d fica para uma fase de segurança posterior), um driver pode pôr qualquer endereço físico num descritor. Os drivers são código do núcleo, em Rust seguro e revisto, nunca user space.
+**Limites conhecidos:**
+- Sem IOMMU (VT-d fica para uma fase de segurança posterior), um driver pode pôr qualquer endereço físico num descritor. Os drivers são código do núcleo, em Rust seguro e revisto, nunca user space.
+- Um dispositivo que espelhe o seu espaço de configuração num BAR poderia voltar a ligar o bus mastering.
+- Funções que ninguém reclama ficam como o firmware as deixou (o bus mastering pode estar ligado).
+- Só se recusa a gama fixa do APIC/HPET (0xFEC0_0000–0xFF00_0000). Um I/O APIC ou HPET noutro endereço vindo do ACPI ainda não é verificado.
+- Em PCs reais, o SMM pode usar o controlador USB (emulação de teclado legada). Antes de um driver USB reclamar o xHCI/EHCI é preciso o handoff BIOS→SO (USBLEGSUP).
 

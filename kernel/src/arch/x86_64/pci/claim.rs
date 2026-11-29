@@ -118,6 +118,33 @@ pub struct PciFunction {
 /// sizes its BARs; see the module docs for what is refused.
 pub fn claim(address: PciAddress) -> Result<PciFunction, ClaimError> {
     // Classify first (read-only), so a refused function is never touched.
+    let class = classify(address)?;
+
+    {
+        let mut claims = CLAIMS.lock();
+        if claims.contains(&Some(address)) {
+            return Err(ClaimError::AlreadyClaimed);
+        }
+        let slot = claims
+            .iter_mut()
+            .find(|c| c.is_none())
+            .ok_or(ClaimError::TooMany)?;
+        *slot = Some(address);
+    }
+
+    let bars = with_mechanism(|m| size_bars(m, address)).map_err(ClaimError::Config)?;
+    Ok(PciFunction {
+        address,
+        class,
+        bars,
+        mapped: 0,
+    })
+}
+
+/// Whether `address` could be claimed, and its class. **Only reads**
+/// configuration space (the every-boot self-test uses this, never
+/// [`claim`]).
+pub fn classify(address: PciAddress) -> Result<(u8, u8, u8), ClaimError> {
     let (header, class_reg) = with_mechanism(|m| {
         let vendor = m.read32(address, 0) & 0xFFFF;
         (
@@ -143,26 +170,7 @@ pub fn claim(address: PciAddress) -> Result<PciFunction, ClaimError> {
     if header_type != 0 || REFUSED_CLASSES.contains(&class.0) {
         return Err(ClaimError::NotClaimable);
     }
-
-    {
-        let mut claims = CLAIMS.lock();
-        if claims.contains(&Some(address)) {
-            return Err(ClaimError::AlreadyClaimed);
-        }
-        let slot = claims
-            .iter_mut()
-            .find(|c| c.is_none())
-            .ok_or(ClaimError::TooMany)?;
-        *slot = Some(address);
-    }
-
-    let bars = with_mechanism(|m| size_bars(m, address)).map_err(ClaimError::Config)?;
-    Ok(PciFunction {
-        address,
-        class,
-        bars,
-        mapped: 0,
-    })
+    Ok(class)
 }
 
 /// Bus mastering off for good (until a DMA grant), then BAR sizing with
@@ -289,7 +297,11 @@ impl PciFunction {
         if self.mapped & bit != 0 {
             return Err(BarError::AlreadyMapped);
         }
-        check_memory_bar(base, len, cpu::local_apic_base())?;
+        // Memory decoding is one switch for the whole function: it turns
+        // on *every* memory BAR, not only this one. So every memory BAR
+        // of the function must be harmless before it is turned on
+        // (security review of 9d-1).
+        self.check_all_bars()?;
 
         let mut mapped = MAPPED.lock();
         if mapped
@@ -305,12 +317,17 @@ impl PciFunction {
             .ok_or(BarError::NoRoom)?;
         let phys = PhysAddr::new(base).ok_or(BarError::Invalid)?;
         // SAFETY: `[base, base + len)` is a memory BAR of a function this
-        // caller owns exclusively, as firmware assigned it, checked above:
-        // naturally aligned, at least 1 MiB up, outside the APIC/HPET
-        // range and the local APIC page, not overlapping another BAR the
-        // kernel mapped; `map_mmio` itself refuses RAM and firmware memory
-        // from the memory map. Uncached, as device registers need. The
-        // region is bounded to `len`, so the driver reaches nothing else.
+        // caller owns exclusively, as firmware assigned it, checked above
+        // together with every other memory BAR of the function: naturally
+        // aligned, at least 1 MiB up, outside the APIC/HPET range, the
+        // local APIC page and every memory map entry (RAM, firmware,
+        // reserved such as the ECAM), covering no other function's BAR
+        // base, not overlapping another BAR the kernel mapped. Uncached, as
+        // device registers need, and bounded to `len`. The function's bus
+        // mastering is off since `claim`, so no access through it can make
+        // the device write memory. Limit (D-072): a device that mirrors
+        // its configuration space in a BAR could turn bus mastering back
+        // on; drivers are reviewed kernel code.
         let region =
             unsafe { vmm::map_mmio(phys, len, CacheType::Uncached) }.map_err(|e| match e {
                 crate::mm::paging::MapError::AlreadyMapped => BarError::Protected,
@@ -328,6 +345,74 @@ impl PciFunction {
         });
         Ok(region)
     }
+}
+
+impl PciFunction {
+    /// Every memory BAR of this function passes [`check_memory_bar`],
+    /// touches no memory map entry, and covers no other function's memory
+    /// BAR base (a device lying about its size to reach a neighbour).
+    fn check_all_bars(&self) -> Result<(), BarError> {
+        let lapic = cpu::local_apic_base();
+        let mut ranges = [None; 6];
+        for (slot, bar) in ranges.iter_mut().zip(self.bars) {
+            if let Bar::Memory { base, len, .. } = bar {
+                check_memory_bar(base, len, lapic)?;
+                if vmm::in_memory_map(base, base + len) {
+                    return Err(BarError::Protected);
+                }
+                *slot = Some((base, base + len));
+            }
+        }
+        let me = self.address;
+        let mut foreign = false;
+        let scan = kitty_pci::enumerate(
+            |a, bytes| {
+                let address = PciAddress::new(a.bus, a.device, a.function)?;
+                match super::read_config(address, bytes) {
+                    Ok(()) => {
+                        if address != me && bytes[0x0E] & 0x7F == 0 {
+                            foreign |= foreign_base_inside(bytes, &ranges);
+                        }
+                        Ok(true)
+                    }
+                    Err(ConfigError::Absent) => Ok(false),
+                    Err(error) => Err(error),
+                }
+            },
+            |_, _| {},
+        );
+        if scan.is_err() || foreign {
+            return Err(BarError::Protected);
+        }
+        Ok(())
+    }
+}
+
+/// Whether one of the raw memory BAR bases in a type 0 header `bytes`
+/// falls inside one of `ranges`.
+fn foreign_base_inside(bytes: &[u8], ranges: &[Option<(u64, u64)>; 6]) -> bool {
+    let raw = |i: usize| {
+        bytes
+            .get(0x10 + 4 * i..0x14 + 4 * i)
+            .and_then(|b| b.try_into().ok())
+            .map_or(0, u32::from_le_bytes)
+    };
+    let mut i = 0;
+    while i < 6 {
+        let low = raw(i);
+        if low & 1 == 1 {
+            i += 1;
+            continue;
+        }
+        let wide = (low >> 1) & 0x3 == 2;
+        let high = if wide { raw(i + 1) } else { 0 };
+        let base = (u64::from(high) << 32) | u64::from(low & 0xFFFF_FFF0);
+        if base != 0 && ranges.iter().flatten().any(|&(s, e)| s <= base && base < e) {
+            return true;
+        }
+        i += if wide { 2 } else { 1 };
+    }
+    false
 }
 
 /// Input checks of the claim API that hold on any machine (part of the
@@ -350,8 +435,35 @@ pub fn validation_selftest() -> Result<(), &'static str> {
             return Err("a BAR check gave the wrong answer");
         }
     }
+    // A neighbour's 64-bit BAR at 0xC000_1000 lies inside a claimed
+    // [0xC000_0000, 0xC001_0000); an I/O BAR and a BAR elsewhere do not.
+    let mut header = [0u8; 64];
+    header[0x10..0x14].copy_from_slice(&0x0000_C001u32.to_le_bytes()); // I/O
+    header[0x14..0x18].copy_from_slice(&0xC000_1004u32.to_le_bytes()); // 64-bit
+    header[0x1C..0x20].copy_from_slice(&0xD000_0000u32.to_le_bytes());
+    let claimed = [
+        Some((0xC000_0000, 0xC001_0000)),
+        None,
+        None,
+        None,
+        None,
+        None,
+    ];
+    let elsewhere = [
+        Some((0xE000_0000, 0xE001_0000)),
+        None,
+        None,
+        None,
+        None,
+        None,
+    ];
+    if !foreign_base_inside(&header, &claimed) || foreign_base_inside(&header, &elsewhere) {
+        return Err("the neighbouring BAR check gave the wrong answer");
+    }
+    // Read-only: `classify`, never `claim` (which writes the command
+    // register), so a machine with an unusual 00:00.0 is not touched.
     let host = PciAddress::new(0, 0, 0).map_err(|_| "00:00.0 refused")?;
-    match claim(host) {
+    match classify(host) {
         Err(ClaimError::NotClaimable | ClaimError::Config(_)) => Ok(()),
         _ => Err("the host bridge was claimable"),
     }
