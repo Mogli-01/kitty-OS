@@ -2485,6 +2485,31 @@ Formato:
 - **Pendente** — validação PCI em hardware, controlador de blocos
   e integração das cenas de Pantufa fora do arranque.
 
+### [2026-11-29] — CODEX (arranque com entropia fraca)
+
+- **Feito** — `KITTY_QEMU_CPU` permite configurar o modelo de CPU
+  no xtask. A matriz de release em BIOS e UEFI usa a opção para
+  testar o modo `weak` pedido na #104 e na revisão do #106.
+- **Testes** — em QEMU 10.0.13, ambos os firmwares passaram com o
+  modelo padrão e com RDSEED e RDRAND desativados. No segundo caso,
+  o núcleo reportou zero palavras das duas fontes e entropia fraca.
+  Passaram `random_fill` em Ring 3, os autotestes de ASLR e os
+  marcadores de KASLR do núcleo e do HHDM. A shell também passou
+  em ambos os firmwares sem as duas instruções. Passaram 17 testes
+  do xtask no host e em Miri, fmt, Clippy e actionlint.
+- **Proteções** — o teste usa os diagnósticos série existentes.
+
+### [2026-11-29] — CODEX (revalidação do #129)
+
+- **Feito** — incorporado `main` e preservadas as entradas do
+  HANDOFF da entropia e do scheduler.
+- **Testes** — BIOS e UEFI release passaram em QEMU com RDSEED e
+  RDRAND desativados, aviso de entropia fraca e `random_fill` em
+  Ring 3. Passaram 17 testes do xtask, fmt, Clippy e actionlint.
+- **Repetição sobre `3fccef7`** — os dois arranques release e os
+  17 testes do xtask voltaram a passar, assim como fmt e actionlint.
+- **Pendente** — CI e aprovação do #129.
+
 ### [2026-11-28] — CLAUDE (Fase 9b)
 - **Feito:**
   - IPIs pelo LAPIC (`ipi.rs`) e identidade do CPU por `rdtscp`/`TSC_AUX` (`smp::this_cpu`);
