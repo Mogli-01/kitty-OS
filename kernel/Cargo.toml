@@ -70,6 +70,8 @@ selftest-ps2-keyboard = ["selftest-ps2-input"]
 # Checks the known file and directory in the xtask initrd fixture.
 selftest-initrd = []
 selftest-pci-enumeration = []
+# Reads a GPT/FAT32 image from the initrd through logical sectors.
+selftest-sector-storage = ["dep:kitty-fat32", "dep:kitty-storage"]
 
 [dependencies]
 kitty-pantufa = { path = "../art/pantufa", optional = true }
@@ -84,3 +86,5 @@ kitty-pit = { path = "../drivers/pit" }
 kitty-ps2 = { path = "../drivers/ps2" }
 kitty-uart = { path = "../drivers/uart" }
 kitty-vfs = { path = "../fs/vfs" }
+kitty-fat32 = { path = "../fs/fat32", optional = true }
+kitty-storage = { path = "../fs/storage", optional = true }

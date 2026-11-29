@@ -336,6 +336,15 @@ jobs:
               --expect 'controller: I/O APIC + xAPIC'
           fi
           cargo xtask test-initrd "${flags[@]}"
+          if [[ "$PROFILE" == release ]]; then
+            storage_fixture="$RUNNER_TEMP/kitty-storage.tar"
+            python3 tests/storage/make_fixture.py "$storage_fixture"
+            run_case sector-storage-primary --features selftest-sector-storage --initrd "$storage_fixture" \
+              --expect '[storage] GPT/FAT32 sector read verified (Primary GPT)'
+            python3 tests/storage/make_fixture.py "$storage_fixture" --backup-only
+            run_case sector-storage-backup --features selftest-sector-storage --initrd "$storage_fixture" \
+              --expect '[storage] GPT/FAT32 sector read verified (Backup GPT)'
+          fi
           cargo xtask test-shell "${flags[@]}"
       - name: Upload serial logs and framebuffer capture
         if: always()

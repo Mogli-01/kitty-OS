@@ -16,6 +16,8 @@ pub(super) fn init(archive: Option<&'static [u8]>) {
             return;
         }
     };
+    #[cfg(feature = "selftest-sector-storage")]
+    super::storage_test::check(&root);
     *ROOT.lock() = Some(root);
     crate::kprintln!("[vfs] initrd mounted read-only");
 

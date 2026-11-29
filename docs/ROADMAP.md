@@ -131,7 +131,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | SMP (vários núcleos), locks por CPU | CLAUDE | EM CURSO: 9a feita (APs arrancados pelo Limine com GDT/TSS/pilhas próprios e as mesmas proteções, depois parados; D-069). Falta 9b: scheduler nos APs, IPIs, TLB shootdown, `set_kernel_stack` e GS por CPU |
 | Cobertura de arranque SMP em QEMU | CODEX | Em revisão sobre o #118. A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
 | Descoberta de dispositivos PCI | CODEX | Enumeração só de leitura (#110, #92), incluindo o barramento principal e uma placa atrás de uma ponte no QEMU. Validação em hardware real pendente |
-| Sistema de ficheiros em disco | CODEX | Leitura FAT32 e GPT integradas (#84 e #85). Adaptador de sectores em revisão no #112, com testes de host. Ligação ao VFS e ao driver de blocos pendente |
+| Sistema de ficheiros em disco | CODEX | Leitura FAT32 e GPT integradas (#84 e #85). Adaptador de sectores em revisão no #112, com testes no host e um ensaio QEMU com imagem no initrd. Ligação do disco ao VFS e ao controlador de blocos pendente |
 | Mais drivers (AHCI/NVMe, rede) | CODEX | TODO |
 
 ## Fase 10 — Gráficos base

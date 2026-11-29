@@ -2511,3 +2511,16 @@ Formato:
 - **Pendente** — o dispositivo do QEMU e a montagem pelo VFS
   precisam de um controlador de blocos com recursos BAR e DMA
   definidos na #70.
+
+### [2026-11-29] — CODEX (GPT e FAT32 no QEMU)
+
+- **Feito** — o #112 exercita o adaptador de sectores no núcleo.
+  O initrd fornece uma imagem imutável. O ensaio abre a partição GPT,
+  lê dados de um ficheiro FAT32 em três sectores não consecutivos e
+  confirma o fim do ficheiro. A CI cobre a GPT primária e a de reserva.
+- **Testes** — passaram oito arranques locais em QEMU 10.0.13. Cada
+  imagem passou em BIOS e UEFI, em debug e release. Passaram também
+  a shell em Ring 3 nos dois firmwares em release, 23 testes no host
+  e em Miri, fmt, Clippy e actionlint. O #112 regista a CI.
+- **Pendente** — a ligação do disco ao VFS aguarda o controlador de
+  blocos e os contratos de BAR e DMA da #70.

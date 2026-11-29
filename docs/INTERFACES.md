@@ -839,6 +839,14 @@ O controlador tem de manter os dados e a geometria estáveis durante a
 utilização da vista. Se uma leitura falhar, o destino pode conter dados
 parciais. O consumidor só deve usar o resultado se a leitura tiver sucesso.
 
+O ensaio QEMU `selftest-sector-storage` abre `/test/storage.img` no
+initrd. Expõe a imagem imutável em sectores de 512 bytes e confirma
+a leitura de um ficheiro fragmentado no FAT32 dentro de uma partição
+GPT. A série regista `[storage] GPT/FAT32 sector read verified` quando
+os dados e o fim do ficheiro correspondem ao esperado. O marcador
+identifica a cópia GPT usada. A CI testa as duas cópias em imagens
+distintas, uma das quais contém apenas a GPT de reserva.
+
 ## Planeadas (assinaturas propostas, podem mudar)
 
 | Interface | Fornece | Usa | Fase |

@@ -22,6 +22,8 @@ mod pit;
 mod ps2;
 #[cfg(feature = "boot-splash")]
 mod splash;
+#[cfg(feature = "selftest-sector-storage")]
+mod storage_test;
 #[cfg(all(
     feature = "qemu-exit",
     any(feature = "selftest-pit-driver", feature = "selftest-lapic-scheduler")
