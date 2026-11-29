@@ -48,6 +48,95 @@ fn sym(s: *const u8) -> u64 {
     s.addr() as u64
 }
 
+/// First of the kernel pages reserved for the TLB shootdown self-test
+/// (Phase 9b), in the unused gap between the heap and the MMIO window.
+/// Nothing else maps them.
+const TLB_TEST_PAGE: u64 = 0xFFFF_CF00_0000_0000;
+/// Pages the self-test tries, one after another. A TLB may drop an entry
+/// at any time (on QEMU its index depends on the address, so with KASLR
+/// the AP's own code and stack sometimes evict the test entry), and then
+/// one page alone could not show a missing shootdown.
+const TLB_TEST_PAGES: u64 = 8;
+const TLB_OLD: u64 = 0x0A11_0A11_0A11_0A11;
+const TLB_NEW: u64 = 0x0B22_0B22_0B22_0B22;
+
+/// Outcome of [`tlb_selftest`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TlbTest {
+    /// The other CPU saw the page's new frame after the remap.
+    Coherent,
+    /// It still read the old frame: its TLB kept a stale entry.
+    Stale,
+}
+
+/// TLB shootdown self-test (Phase 9b), on each of [`TLB_TEST_PAGES`]
+/// pages: [`Stale`](TlbTest::Stale) as soon as one is stale.
+pub fn tlb_selftest(
+    mut read_remote: impl FnMut(u64) -> Option<u64>,
+) -> Result<TlbTest, &'static str> {
+    for k in 0..TLB_TEST_PAGES {
+        if tlb_check(TLB_TEST_PAGE + k * 4096, &mut read_remote)? == TlbTest::Stale {
+            return Ok(TlbTest::Stale);
+        }
+    }
+    Ok(TlbTest::Coherent)
+}
+
+/// Maps `page` to frame A, lets another CPU read it (`read_remote`, which
+/// caches the translation there), then remaps it to frame B and has it
+/// read again: with a working shootdown it must see B. Frees everything
+/// afterwards.
+fn tlb_check(
+    page: u64,
+    read_remote: &mut impl FnMut(u64) -> Option<u64>,
+) -> Result<TlbTest, &'static str> {
+    let virt = VirtAddr::new(page).ok_or("bad test address")?;
+    let a = super::pmm::alloc_frame().ok_or("out of memory")?;
+    let b = super::pmm::alloc_frame().ok_or("out of memory")?;
+    for (frame, value) in [(&a, TLB_OLD), (&b, TLB_NEW)] {
+        let p = super::hhdm::phys_to_virt(frame.addr()).as_u64() as *mut u64;
+        // SAFETY: the frame was just allocated, so we own it, and the HHDM
+        // maps every RAM frame RW at this address, 8-aligned (page start).
+        unsafe { p.write_volatile(value) };
+    }
+    let (pa, pb) = (a.addr(), b.addr());
+    let map = |p: PhysAddr| {
+        with_kernel_space(|s| s.map_4k(virt, p, MapFlags::KERNEL_RW))
+            .ok_or("no kernel space")?
+            .map_err(|_| "map failed")
+    };
+    let unmap = || with_kernel_space(|s| s.unmap_4k(virt).is_ok()).unwrap_or(false);
+    // If the other CPU does not answer, or an unmap fails, it may still
+    // read the page later: leave it mapped and leak both frames rather
+    // than free memory it could reach.
+    let outcome = (|| {
+        map(pa)?;
+        let first = read_remote(page).ok_or("the other CPU did not answer")?;
+        if !unmap() {
+            return Err("unmap failed");
+        }
+        map(pb)?;
+        let second = read_remote(page).ok_or("the other CPU did not answer")?;
+        if !unmap() {
+            return Err("unmap failed");
+        }
+        Ok((first, second))
+    })();
+    let (first, second) = match outcome {
+        Ok(values) => values,
+        Err(why) => {
+            core::mem::forget((a, b));
+            return Err(why);
+        }
+    };
+    drop((a, b)); // only now: no CPU can still reach them through the page
+    match (first, second) {
+        (TLB_OLD, TLB_NEW) => Ok(TlbTest::Coherent),
+        (TLB_OLD, TLB_OLD) => Ok(TlbTest::Stale),
+        _ => Err("the other CPU read an unexpected value"),
+    }
+}
+
 /// Run-time address of the first byte of the kernel image, from the
 /// linker symbol (RIP-relative, so it follows the KASLR slide). The VMM
 /// maps the image from these symbols; boot checks they agree with the

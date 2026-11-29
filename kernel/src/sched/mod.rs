@@ -10,9 +10,15 @@
 //! - Threads that return from their entry function die; their stacks are
 //!   freed by the next scheduling decision, outside the scheduler lock.
 //!
-//! Single CPU for now: the scheduler lock is released *before* the switch
-//! while interrupts stay disabled, which is enough on one CPU. Phase 9
-//! (SMP) needs per-CPU run queues and a lock held across the switch.
+//! Several CPUs (Phase 9c, D-071): one shared ready queue under one lock,
+//! and per CPU its current thread, its idle thread and its "need
+//! reschedule" flag. The lock is released before the stack switch, so the
+//! thread being left is in state `Switching` until its registers are
+//! saved: no other CPU can pick it up (or free it) while this CPU still
+//! runs on its stack. [`finish_switch`], run by the next thread right
+//! after the switch, puts it back in the queue, marks it blocked, or reaps
+//! it. Threads may be pinned to a CPU (the boot thread to CPU 0, every
+//! idle thread to its own CPU).
 //!
 //! Waiting: [`wait::WaitQueue`] blocks a thread until another thread or an
 //! interrupt handler wakes it (no busy waiting).
@@ -30,16 +36,19 @@
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 #[cfg(feature = "selftest-sched-priority")]
 pub mod priority_test;
+pub mod smp_test;
 pub mod wait;
 
 pub use wait::WaitQueue;
 
+use crate::arch::x86_64::gdt::MAX_CPUS;
 use crate::arch::x86_64::usermode::{self, FpuState};
-use crate::arch::x86_64::{context, cpu, gdt};
+use crate::arch::x86_64::{context, cpu, gdt, smp};
 use crate::mm::paging::{MapError, USER_END, USER_MIN};
 use crate::mm::stack::KernelStack;
 use crate::proc::Process;
@@ -75,7 +84,10 @@ enum State {
     /// Created but never started (`spawn_user_parked`); only `unpark`
     /// makes it ready, `wake` does not touch it.
     Parked,
-    Dead,
+    /// Its CPU is switching away from it: the registers are not saved
+    /// yet, so nobody may run it. [`finish_switch`] decides what it
+    /// becomes (Phase 9c).
+    Switching,
 }
 
 /// What happens to the current thread when `schedule` switches away.
@@ -93,8 +105,10 @@ struct Thread {
     priority: Priority,
     name: &'static str,
     state: State,
-    /// Saved RSP while not running.
-    rsp: u64,
+    /// Saved RSP while not running. In an `UnsafeCell`: while the thread
+    /// is `Switching`, its CPU writes it through a raw pointer outside the
+    /// lock, while other CPUs may hold `&Thread` (e.g. `wake`).
+    rsp: UnsafeCell<u64>,
     /// `None` for the boot thread, which runs on the static main stack.
     /// Owned so that dropping the thread frees the stack.
     stack: Option<KernelStack>,
@@ -103,6 +117,13 @@ struct Thread {
     kstack_top: u64,
     /// User side, for threads that run a process.
     user: Option<UserThread>,
+    /// Only this CPU may run it (`None`: any CPU).
+    pinned: Option<usize>,
+    /// A `wake` arrived while it was not blocked yet (still running, or
+    /// switching away to block): its next block returns at once (Phase 9c,
+    /// no lost wake-ups across CPUs). Atomic so `wake` sets it through a
+    /// shared reference, never `&mut` to a thread being switched away from.
+    wake_pending: AtomicBool,
 }
 
 impl Drop for UserThread {
@@ -120,8 +141,9 @@ struct UserThread {
     process: Arc<Process>,
     /// CR3 value while the thread runs.
     root: u64,
-    /// Saved FPU/SSE registers while the thread is not running.
-    fpu: Box<FpuState>,
+    /// Saved FPU/SSE registers while the thread is not running. In an
+    /// `UnsafeCell` for the same reason as `Thread::rsp`.
+    fpu: Box<UnsafeCell<FpuState>>,
     /// First user instruction and stack pointer.
     entry: (u64, u64),
 }
@@ -130,31 +152,40 @@ struct Scheduler {
     /// Boxed so a thread's `rsp` field never moves while a raw pointer to
     /// it is used by the switch.
     threads: BTreeMap<ThreadId, Box<Thread>>,
+    /// Ready threads, shared by every CPU (only `Ready` threads are here).
     ready: VecDeque<ThreadId>,
-    current: ThreadId,
     next_id: u64,
-    /// The thread that died last; freed by the next `schedule` (by then it
-    /// is no longer running). At most one is pending at any time, because
-    /// every `schedule` reaps the previous one first, so no allocation is
-    /// needed on the switch path.
-    dead: Option<Box<Thread>>,
-    /// The idle thread: never in `ready`, never blocks or exits; chosen when
-    /// the current thread blocks or exits and nothing else is ready.
-    idle: Option<ThreadId>,
+    /// Per CPU: the running thread (`None`: the CPU does not schedule).
+    current: [Option<ThreadId>; MAX_CPUS],
+    /// Per CPU: its idle thread, never in `ready`, never blocks or exits;
+    /// chosen when the current thread blocks or exits and nothing else is
+    /// ready for this CPU.
+    idle: [Option<ThreadId>; MAX_CPUS],
+    /// Per CPU: the thread it just switched away from and why, for
+    /// [`finish_switch`].
+    prev: [Option<(ThreadId, Leave)>; MAX_CPUS],
+    /// Per CPU: RSP0 while a thread without its own stack (boot or idle of
+    /// an AP) runs: the bottom of a stack, right above its guard page.
+    no_user_rsp0: [u64; MAX_CPUS],
 }
 
 static SCHED: IrqSpinLock<Option<Scheduler>> = IrqSpinLock::new(None);
-static NEED_RESCHED: AtomicBool = AtomicBool::new(false);
-// Only the CPU running the scheduler changes this budget, with interrupts
-// disabled. Phase 9 must keep it with the CPU's current thread.
-static TICKS_LEFT: AtomicU8 = AtomicU8::new(Priority::Normal.ticks());
+static NEED_RESCHED: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_CPUS];
+/// Ticks left in the running thread's quantum, per CPU (its priority sets
+/// it at every switch). Only that CPU changes its own, with interrupts
+/// disabled.
+static TICKS_LEFT: [AtomicU8; MAX_CPUS] =
+    [const { AtomicU8::new(Priority::Normal.ticks()) }; MAX_CPUS];
 static SWITCHES: AtomicU64 = AtomicU64::new(0);
 static TICKS: AtomicU64 = AtomicU64::new(0);
 /// The kernel's page tables (CR3 for kernel threads), recorded by `init`.
 static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
-/// RSP0 while the boot thread (no stack of its own) runs: the bottom of the
-/// idle thread's stack, right above its guard page.
-static NO_USER_RSP0: AtomicU64 = AtomicU64::new(0);
+/// CPUs that run threads (bit per index; bit 0 from `init`).
+static SCHEDULING: AtomicU32 = AtomicU32::new(0);
+/// CPUs sleeping in their idle loop, to wake when work arrives.
+static IDLE: AtomicU32 = AtomicU32::new(0);
+/// Per CPU: switches to a user thread (to show user code ran on an AP).
+static USER_RUNS: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 
 /// Errors from [`spawn`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,21 +218,29 @@ pub fn init() {
             name: "boot",
             priority: Priority::Normal,
             state: State::Running,
-            rsp: 0,
+            rsp: UnsafeCell::new(0),
             stack: None,
             kstack_top: 0,
             user: None,
+            // The boot thread sets up per-CPU state (MSRs, CR4, the
+            // interrupt controller) of the boot CPU: it must stay there.
+            pinned: Some(0),
+            wake_pending: AtomicBool::new(false),
         }),
     );
+    let mut current = [None; MAX_CPUS];
+    current[0] = Some(ThreadId(0));
     *guard = Some(Scheduler {
         threads,
         ready: VecDeque::new(),
-        current: ThreadId(0),
         next_id: 1,
-        dead: None,
-        idle: None,
+        current,
+        idle: [None; MAX_CPUS],
+        prev: [None; MAX_CPUS],
+        no_user_rsp0: [0; MAX_CPUS],
     });
     drop(guard);
+    SCHEDULING.fetch_or(1, Ordering::AcqRel);
 
     // The idle thread. Created like any thread, then taken out of the
     // ready queue: `schedule` only picks it when nothing else can run.
@@ -209,10 +248,96 @@ pub fn init() {
         let mut guard = SCHED.lock();
         if let Some(s) = guard.as_mut() {
             s.ready.retain(|&t| t != id);
-            s.idle = Some(id);
-            if let Some(stack) = s.threads.get(&id).and_then(|t| t.stack.as_ref()) {
-                NO_USER_RSP0.store(stack.bottom(), Ordering::Relaxed);
+            s.idle[0] = Some(id);
+            if let Some(t) = s.threads.get_mut(&id) {
+                t.pinned = Some(0);
+                if let Some(stack) = t.stack.as_ref() {
+                    s.no_user_rsp0[0] = stack.bottom();
+                }
             }
+        }
+    }
+}
+
+/// Turns the code an AP is running (its start-up context, on a kernel
+/// stack whose guard page is right below `stack_bottom`) into that CPU's
+/// idle thread and starts scheduling there. Called once per AP by `smp`,
+/// after [`start_aps_scheduling`] (Phase 9c). Never returns on success;
+/// returns (with interrupts off) if the AP could not be registered, so it
+/// goes on serving IPIs (it is still a TLB shootdown target).
+pub fn run_ap(index: usize, stack_bottom: u64) {
+    cpu::disable_interrupts();
+    let registered = {
+        let mut guard = SCHED.lock();
+        match guard.as_mut() {
+            Some(s) if index != 0 && index < MAX_CPUS && s.current[index].is_none() => {
+                let total = s.threads.len() + 1;
+                let room = s.ready.try_reserve(total.saturating_sub(s.ready.len()));
+                let id = ThreadId(s.next_id);
+                room.is_ok() && {
+                    s.next_id += 1;
+                    s.threads.insert(
+                        id,
+                        Box::new(Thread {
+                            name: "idle-ap",
+                            priority: Priority::Normal,
+                            state: State::Running,
+                            rsp: UnsafeCell::new(0),
+                            stack: None,
+                            kstack_top: 0,
+                            user: None,
+                            pinned: Some(index),
+                            wake_pending: AtomicBool::new(false),
+                        }),
+                    );
+                    s.current[index] = Some(id);
+                    s.idle[index] = Some(id);
+                    s.no_user_rsp0[index] = stack_bottom;
+                    true
+                }
+            }
+            _ => false,
+        }
+    };
+    if !registered {
+        return;
+    }
+    // SAFETY: interrupts are off; this is the AP's own idle stack, whose
+    // guard page turns a stray trap from ring 3 into a double fault.
+    unsafe { gdt::set_kernel_stack(stack_bottom) };
+    SCHEDULING.fetch_or(1 << index, Ordering::AcqRel);
+    cpu::enable_interrupts();
+    idle_loop();
+    cpu::halt_forever();
+}
+
+/// Whether a ready thread may run on CPU `me`.
+fn runnable_on(s: &Scheduler, id: ThreadId, me: usize) -> bool {
+    s.threads
+        .get(&id)
+        .is_some_and(|t| t.pinned.is_none_or(|p| p == me))
+}
+
+/// Takes the first ready thread CPU `me` may run.
+fn pick(s: &mut Scheduler, me: usize) -> Option<ThreadId> {
+    let pos =
+        (0..s.ready.len()).find(|&i| s.ready.get(i).is_some_and(|&id| runnable_on(s, id, me)))?;
+    s.ready.remove(pos)
+}
+
+/// Queues `id` as ready and wakes the idle CPUs that could run it.
+fn make_ready(s: &mut Scheduler, id: ThreadId) {
+    if let Some(t) = s.threads.get_mut(&id) {
+        t.state = State::Ready;
+        let pinned = t.pinned;
+        s.ready.push_back(id);
+        let me = smp::this_cpu();
+        let mut idle = IDLE.load(Ordering::Acquire) & !(1u32 << me);
+        if let Some(p) = pinned {
+            idle &= 1u32.checked_shl(p as u32).unwrap_or(0);
+        }
+        if idle != 0 {
+            smp::kick(idle);
         }
     }
 }
@@ -224,12 +349,22 @@ pub fn init() {
 fn idle_loop() {
     loop {
         cpu::disable_interrupts();
-        let work = SCHED.lock().as_ref().is_some_and(|s| !s.ready.is_empty());
+        let me = smp::this_cpu();
+        let bit = 1u32 << me;
+        // Say we are idle *before* looking: work queued after the look
+        // then sends us a kick, which ends the `hlt` below.
+        IDLE.fetch_or(bit, Ordering::AcqRel);
+        let work = SCHED
+            .lock()
+            .as_ref()
+            .is_some_and(|s| s.ready.iter().any(|&id| runnable_on(s, id, me)));
         if work {
+            IDLE.fetch_and(!bit, Ordering::AcqRel);
             cpu::enable_interrupts();
             yield_now();
         } else {
             cpu::enable_interrupts_and_halt();
+            IDLE.fetch_and(!bit, Ordering::AcqRel);
         }
     }
 }
@@ -306,13 +441,11 @@ pub fn unpark(id: ThreadId) -> bool {
     let Some(s) = guard.as_mut() else {
         return false;
     };
-    match s.threads.get_mut(&id) {
-        Some(t) if t.state == State::Parked => {
-            t.state = State::Ready;
-            s.ready.push_back(id);
-            true
-        }
-        _ => false,
+    if s.threads.get(&id).is_some_and(|t| t.state == State::Parked) {
+        make_ready(s, id);
+        true
+    } else {
+        false
     }
 }
 
@@ -348,7 +481,7 @@ fn spawn_user_with(
     let user = UserThread {
         root: process.root(),
         process,
-        fpu: Box::new(FpuState::initial()),
+        fpu: Box::new(UnsafeCell::new(FpuState::initial())),
         entry: (rip, rsp),
     };
     spawn_inner(name, user_thread_main, Some(user), run, Priority::Normal)
@@ -356,11 +489,7 @@ fn spawn_user_with(
 
 /// Kernel-side start of every user thread: leave for ring 3.
 fn user_thread_main() {
-    let entry = SCHED
-        .lock()
-        .as_ref()
-        .and_then(|s| s.threads.get(&s.current))
-        .and_then(|t| t.user.as_ref().map(|u| u.entry));
+    let entry = with_current(|t| t.user.as_ref().map(|u| u.entry)).flatten();
     let Some((rip, rsp)) = entry else {
         return;
     };
@@ -386,11 +515,13 @@ fn spawn_inner(
     let thread = Box::new(Thread {
         name,
         priority,
-        state: if run { State::Ready } else { State::Parked },
-        rsp,
+        state: State::Parked,
+        rsp: UnsafeCell::new(rsp),
         kstack_top: stack.top(),
         stack: Some(stack),
         user,
+        pinned: None,
+        wake_pending: AtomicBool::new(false),
     });
     let mut guard = SCHED.lock();
     let s = guard.as_mut().ok_or(SpawnError::NotInitialised)?;
@@ -409,7 +540,7 @@ fn spawn_inner(
     s.next_id += 1;
     s.threads.insert(id, thread);
     if run {
-        s.ready.push_back(id);
+        make_ready(s, id);
     }
     Ok(id)
 }
@@ -424,11 +555,107 @@ pub fn yield_now() {
 /// Called only on the scheduler CPU with interrupts disabled.
 pub fn tick() {
     TICKS.fetch_add(1, Ordering::Relaxed);
-    let remaining = TICKS_LEFT.load(Ordering::Relaxed).saturating_sub(1);
-    TICKS_LEFT.store(remaining, Ordering::Relaxed);
-    if remaining == 0 {
-        NEED_RESCHED.store(true, Ordering::Release);
+    let me = smp::this_cpu();
+    use_tick(me);
+    // Only the boot CPU has a timer: it passes the tick on to every other
+    // CPU that runs threads, so a busy thread there is preempted too.
+    // Idle CPUs need no preemption tick: work for them sends its own kick.
+    let others = SCHEDULING.load(Ordering::Acquire) & !IDLE.load(Ordering::Acquire) & !(1u32 << me);
+    if others != 0 {
+        smp::kick(others);
     }
+}
+
+/// The reschedule IPI handler (Phase 9c): acknowledge first (the
+/// in-service bit would hold back the next one while we run another
+/// thread), then switch if allowed, like after a timer interrupt.
+///
+/// For a CPU running a thread it is the boot CPU's tick passed on, so it
+/// counts against the quantum. For an idle CPU it means "work was queued":
+/// always switch.
+pub(crate) fn on_resched_ipi() {
+    crate::arch::x86_64::ipi::eoi();
+    let me = smp::this_cpu();
+    if IDLE.load(Ordering::Acquire) & (1u32 << me) != 0 {
+        if let Some(flag) = NEED_RESCHED.get(me) {
+            flag.store(true, Ordering::Release);
+        }
+    } else {
+        use_tick(me);
+    }
+    preempt_if_requested();
+}
+
+/// One tick of CPU `me`'s quantum; requests a switch when it runs out.
+/// Interrupts disabled (a timer or IPI handler, or a test with IF = 0).
+fn use_tick(me: usize) {
+    let (Some(left), Some(flag)) = (TICKS_LEFT.get(me), NEED_RESCHED.get(me)) else {
+        return;
+    };
+    let remaining = left.load(Ordering::Relaxed).saturating_sub(1);
+    left.store(remaining, Ordering::Relaxed);
+    if remaining == 0 {
+        flag.store(true, Ordering::Release);
+    }
+}
+
+/// This CPU's remaining quantum (for the priority self-test). Interrupts
+/// disabled, so the answer is about the CPU the caller is on.
+#[cfg(feature = "selftest-sched-priority")]
+fn ticks_left_here() -> u8 {
+    TICKS_LEFT
+        .get(smp::this_cpu())
+        .map_or(0, |t| t.load(Ordering::Relaxed))
+}
+
+/// Lets every AP that serves IPIs join the scheduler: each turns its
+/// start-up context into its idle thread and starts taking ready threads.
+/// Returns how many CPUs run threads afterwards (waits up to ~1 s).
+pub fn start_aps_scheduling() -> usize {
+    smp::release_aps_to_scheduler();
+    let wanted = smp::ipi_targets().count_ones();
+    let start = cpu::rdtsc();
+    while SCHEDULING.load(Ordering::Acquire).count_ones() < wanted
+        && cpu::rdtsc().wrapping_sub(start) < 5_000_000_000
+    {
+        crate::arch::x86_64::tlb::poll();
+        core::hint::spin_loop();
+    }
+    SCHEDULING.load(Ordering::Acquire).count_ones() as usize
+}
+
+/// CPUs that run threads, as a bitmask by index.
+pub fn scheduling_cpus() -> u32 {
+    SCHEDULING.load(Ordering::Acquire)
+}
+
+/// Switches to a user thread so far, per CPU.
+pub fn user_runs(cpu_index: usize) -> u64 {
+    USER_RUNS
+        .get(cpu_index)
+        .map_or(0, |c| c.load(Ordering::Relaxed))
+}
+
+/// Runs `f` on the current CPU's running thread, under the scheduler lock.
+///
+/// The CPU index is read **after** taking the lock, which turns interrupts
+/// off: read before, a preemption in between could move this thread to
+/// another CPU and hand it that CPU's thread (another process's handles;
+/// security review of 9c). The same holds for every `this_cpu()` in code
+/// that can migrate.
+fn with_current<R>(f: impl FnOnce(&Thread) -> R) -> Option<R> {
+    let guard = SCHED.lock();
+    let me = smp::this_cpu();
+    guard
+        .as_ref()
+        .and_then(|s| {
+            s.current
+                .get(me)
+                .copied()
+                .flatten()
+                .and_then(|id| s.threads.get(&id))
+        })
+        .map(|t| f(t))
 }
 
 /// Number of timer ticks so far (0 if no timer drives the scheduler).
@@ -439,18 +666,17 @@ pub fn ticks() -> u64 {
 /// The process the running thread belongs to, if it is a user thread.
 /// Lock-free apart from the scheduler lock; no allocation (safe in IRQ).
 pub fn current_process() -> Option<Arc<Process>> {
-    SCHED
-        .lock()
-        .as_ref()
-        .and_then(|s| s.threads.get(&s.current))
-        .and_then(|t| t.user.as_ref().map(|u| Arc::clone(&u.process)))
+    with_current(|t| t.user.as_ref().map(|u| Arc::clone(&u.process))).flatten()
 }
 
 /// Called by the interrupt core after the handler and the EOI, with
 /// interrupts disabled. Switches if a reschedule was requested and no plain
 /// spinlock is held (otherwise the request stays pending).
 pub(crate) fn preempt_if_requested() {
-    if preempt::enabled() && NEED_RESCHED.swap(false, Ordering::AcqRel) {
+    let Some(flag) = NEED_RESCHED.get(smp::this_cpu()) else {
+        return;
+    };
+    if preempt::enabled() && flag.swap(false, Ordering::AcqRel) {
         schedule(Leave::Requeue);
     }
 }
@@ -462,7 +688,13 @@ pub fn switches() -> u64 {
 
 /// Identifier of the running thread.
 pub fn current() -> ThreadId {
-    SCHED.lock().as_ref().map_or(ThreadId(0), |s| s.current)
+    // Index read under the lock (interrupts off): see `with_current`.
+    let guard = SCHED.lock();
+    let me = smp::this_cpu();
+    guard
+        .as_ref()
+        .and_then(|s| s.current.get(me).copied().flatten())
+        .unwrap_or(ThreadId(0))
 }
 
 /// Whether thread `id` is currently blocked (for tests and diagnostics).
@@ -488,7 +720,9 @@ pub fn thread_count() -> usize {
 #[allow(improper_ctypes_definitions)]
 pub extern "C" fn thread_start(entry: fn()) -> ! {
     // A new thread starts inside `schedule`'s critical section, with
-    // interrupts disabled; it is now a normal running thread.
+    // interrupts disabled: first settle the thread this CPU left, then
+    // it is a normal running thread.
+    finish_switch();
     cpu::enable_interrupts();
     entry();
     exit()
@@ -508,8 +742,9 @@ pub fn exit() -> ! {
 /// should then idle with interrupts on and retry: see `WaitQueue`).
 ///
 /// Must be called with interrupts disabled, right after registering the
-/// thread on a wait queue: on one CPU nothing can then run (and wake it)
-/// between the registration and the switch, so no wake-up is lost.
+/// thread on a wait queue. A wake-up from another CPU between the
+/// registration and the switch is not lost: `wake` marks the thread
+/// (`wake_pending`) and this returns `true` without blocking (Phase 9c).
 pub(crate) fn block_current() -> bool {
     schedule(Leave::Block)
 }
@@ -522,10 +757,20 @@ pub(crate) fn wake(id: ThreadId) -> bool {
     let Some(s) = guard.as_mut() else {
         return false;
     };
-    match s.threads.get_mut(&id) {
-        Some(t) if t.state == State::Blocked => {
-            t.state = State::Ready;
-            s.ready.push_back(id);
+    match s.threads.get(&id).map(|t| t.state) {
+        Some(State::Blocked) => {
+            make_ready(s, id);
+            true
+        }
+        // Not blocked *yet*: it registered on a wait queue and is about to
+        // block, on its own CPU, after our waker published the data. Keep
+        // the wake-up so its block returns at once (Phase 9c). Through a
+        // shared reference: a `Switching` thread's CPU may be writing its
+        // registers right now.
+        Some(State::Running | State::Switching) => {
+            if let Some(t) = s.threads.get(&id) {
+                t.wake_pending.store(true, Ordering::Release);
+            }
             true
         }
         _ => false,
@@ -534,93 +779,96 @@ pub(crate) fn wake(id: ThreadId) -> bool {
 
 /// Picks the next thread and switches to it; `how` says what happens to the
 /// current one. Returns whether a switch happened (`false` when nothing
-/// else is ready).
+/// else is ready), or, for a block with a wake-up already pending, `true`
+/// without switching (the caller re-checks its condition).
 fn schedule(how: Leave) -> bool {
     // A cooperative switch with a lock held would carry that lock (and the
-    // global "no preemption" state) into another thread: forbid it. The
+    // "no preemption" state) into another thread: forbid it. The
     // preemption path already checks this before calling us.
+    let were_enabled = cpu::interrupts_enabled();
+    // Interrupts stay off from here until the switch is complete. Because
+    // they are already off when the lock is taken, dropping the guard below
+    // does not re-enable them. Off *before* the check and the CPU index, so
+    // both are about this CPU (no migration in between).
+    cpu::disable_interrupts();
     assert!(
         preempt::enabled(),
         "sched: context switch while holding a spinlock"
     );
-    let were_enabled = cpu::interrupts_enabled();
-    // Interrupts stay off from here until the switch is complete. Because
-    // they are already off when the lock is taken, dropping the guard below
-    // does not re-enable them.
-    cpu::disable_interrupts();
+    let me = smp::this_cpu();
 
-    let (save, resume, reap, next_env, save_fpu) = {
+    let (save, resume, next_env, save_fpu) = {
         let mut guard = SCHED.lock();
         let Some(s) = guard.as_mut() else {
             drop(guard);
             restore(were_enabled);
             return false;
         };
-        let reap = core::mem::take(&mut s.dead);
-        let cur = s.current;
-        if s.idle == Some(cur) {
+        let Some(cur) = s.current.get(me).copied().flatten() else {
+            drop(guard);
+            restore(were_enabled);
+            return false;
+        };
+        if s.idle[me] == Some(cur) {
             // The idle thread only ever yields; it must not block or exit.
             assert!(
                 how == Leave::Requeue,
                 "sched: idle thread tried to block/exit"
             );
         }
+        if how == Leave::Block
+            && let Some(t) = s.threads.get(&cur)
+            && t.wake_pending.swap(false, Ordering::AcqRel)
+        {
+            // Woken before it could block: do not sleep.
+            drop(guard);
+            restore(were_enabled);
+            return true;
+        }
         // Blocking or exiting with nothing ready falls back to the idle
         // thread; a plain yield with nothing ready just keeps running.
-        let fallback = if how == Leave::Requeue { None } else { s.idle };
-        let Some(next) = s.ready.pop_front().or(fallback) else {
-            if TICKS_LEFT.load(Ordering::Relaxed) == 0
+        let fallback = if how == Leave::Requeue {
+            None
+        } else {
+            s.idle[me]
+        };
+        let Some(next) = pick(s, me).or(fallback) else {
+            // Keep running: start a new quantum if this one ran out.
+            if let Some(left) = TICKS_LEFT.get(me)
+                && left.load(Ordering::Relaxed) == 0
                 && let Some(thread) = s.threads.get(&cur)
             {
-                TICKS_LEFT.store(thread.priority.ticks(), Ordering::Relaxed);
+                left.store(thread.priority.ticks(), Ordering::Relaxed);
             }
             drop(guard);
-            drop(reap);
             restore(were_enabled);
             return false;
         };
-        s.current = next;
+        s.current[me] = Some(next);
+        s.prev[me] = Some((cur, how));
+        if s.idle[me] == Some(cur) {
+            // The idle thread can be switched away from inside an
+            // interrupt handler, before its own loop clears the bit.
+            IDLE.fetch_and(!(1u32 << me), Ordering::AcqRel);
+        }
 
-        // FPU state of the current thread, saved below unless it dies.
-        let save_fpu: *mut FpuState = match (how, s.threads.get_mut(&cur)) {
-            (Leave::Requeue | Leave::Block, Some(t)) => t
-                .user
-                .as_mut()
-                .map_or(core::ptr::null_mut(), |u| &raw mut *u.fpu),
-            _ => core::ptr::null_mut(),
-        };
-        let save: *mut u64 = if how == Leave::Die {
-            match s.threads.remove(&cur) {
-                Some(mut t) => {
-                    t.state = State::Dead;
-                    // Move the Box into its final place *first*, then take
-                    // the pointer from there (a pointer derived before the
-                    // move would be invalidated by it).
-                    let slot = s.dead.insert(t);
-                    &raw mut slot.rsp
-                }
-                None => core::ptr::null_mut(),
+        // The thread we leave stays in the table, marked `Switching`, until
+        // `finish_switch` (on the next thread) settles it: until then its
+        // registers are not saved and no other CPU may take it.
+        let (save, save_fpu) = match s.threads.get_mut(&cur) {
+            Some(t) => {
+                t.state = State::Switching;
+                let fpu = match (how, t.user.as_ref()) {
+                    (Leave::Requeue | Leave::Block, Some(u)) => u.fpu.get(),
+                    _ => core::ptr::null_mut(),
+                };
+                (t.rsp.get(), fpu)
             }
-        } else {
-            // The idle thread is never queued: it is the fallback.
-            if how == Leave::Requeue && s.idle != Some(cur) {
-                s.ready.push_back(cur);
-            }
-            match s.threads.get_mut(&cur) {
-                Some(t) => {
-                    t.state = if how == Leave::Block {
-                        State::Blocked
-                    } else {
-                        State::Ready
-                    };
-                    &raw mut t.rsp
-                }
-                None => core::ptr::null_mut(),
-            }
+            None => (core::ptr::null_mut(), core::ptr::null_mut()),
         };
         let mut next_env = SwitchEnv {
             priority: Priority::Normal,
-            kstack_top: NO_USER_RSP0.load(Ordering::Relaxed),
+            kstack_top: s.no_user_rsp0[me],
             root: KERNEL_ROOT.load(Ordering::Acquire),
             fpu: core::ptr::null(),
         };
@@ -633,66 +881,124 @@ fn schedule(how: Leave) -> bool {
                 }
                 if let Some(u) = t.user.as_ref() {
                     next_env.root = u.root;
-                    next_env.fpu = &raw const *u.fpu;
+                    next_env.fpu = u.fpu.get().cast_const();
                 }
-                t.rsp
+                // SAFETY: `next` was `Ready` (or this CPU's idle, not
+                // running): nobody writes its saved RSP now (only its own
+                // switch away does, and it is not running), and we hold the
+                // scheduler lock.
+                unsafe { *t.rsp.get() }
             }
             None => 0,
         };
-        (save, resume, reap, next_env, save_fpu)
+        (save, resume, next_env, save_fpu)
     };
-
-    // Free stacks of threads that died earlier (never the current one: a
-    // thread is only in `reap` after another thread has run).
-    drop(reap);
 
     if save.is_null() || resume == 0 {
         // Inconsistent bookkeeping is a kernel bug; refuse to jump anywhere.
         panic!("sched: corrupted thread table");
     }
-    TICKS_LEFT.store(next_env.priority.ticks(), Ordering::Relaxed);
-    NEED_RESCHED.store(false, Ordering::Relaxed);
+    if let (Some(left), Some(flag)) = (TICKS_LEFT.get(me), NEED_RESCHED.get(me)) {
+        left.store(next_env.priority.ticks(), Ordering::Relaxed);
+        flag.store(false, Ordering::Relaxed);
+    }
     SWITCHES.fetch_add(1, Ordering::Relaxed);
 
     if !save_fpu.is_null() {
         // SAFETY: `save_fpu` points into the boxed `UserThread` of the
-        // current thread, which stays in the thread table (it is not dying)
-        // and is only touched by the running thread with interrupts off.
+        // current thread, which stays in the thread table (state
+        // `Switching`: nobody else runs, frees or reaps it until
+        // `finish_switch`, which only runs after this switch).
         usermode::fpu_save(unsafe { &mut *save_fpu });
     }
     // SAFETY: interrupts are off; the value is the next thread's own
-    // kernel stack top, or (boot thread, which never enters ring 3) the
-    // bottom of the idle stack, whose guard page turns a stray trap from
-    // ring 3 into a double fault instead of a write to reused memory.
+    // kernel stack top, or (a thread with no stack of its own, which never
+    // enters ring 3) the bottom of this CPU's idle stack, whose guard page
+    // turns a stray trap from ring 3 into a double fault instead of a
+    // write to reused memory. It goes into this CPU's TSS.
     unsafe { gdt::set_kernel_stack(next_env.kstack_top) };
     if next_env.root != 0 && cpu::read_cr3() != next_env.root {
+        // Record it first: an address space is only freed when no CPU has
+        // it loaded (`smp::root_in_use`).
+        smp::note_root(next_env.root);
         // SAFETY: the root is either the kernel's page tables or a live
         // process's (kept alive by the next thread's `Arc<Process>`), and
         // every address space shares the kernel half, so the code, this
         // stack and every kernel object stay mapped across the switch.
+        // Loading another root also drops every non-global TLB entry of the
+        // previous one: a CPU only caches the space it has loaded.
         unsafe { cpu::write_cr3(next_env.root) };
     }
     if !next_env.fpu.is_null() {
+        if let Some(c) = USER_RUNS.get(me) {
+            c.fetch_add(1, Ordering::Relaxed);
+        }
         // A user thread runs next: no data selector set by another process
         // may survive into it (covert channel; security review).
         usermode::reset_user_selectors();
         // SAFETY: points into the boxed `UserThread` of the next thread,
-        // which cannot be freed before it runs (it is not dead).
+        // which cannot be freed before it runs (it is `Running` on us).
         usermode::fpu_restore(unsafe { &*next_env.fpu });
     }
 
-    // SAFETY: interrupts are disabled (single CPU: nothing else touches the
-    // scheduler until we resume). `save` points into a live boxed `Thread`
-    // (in `threads` or the `dead` slot, neither freed before the next
-    // `schedule`,
-    // which cannot run before this switch completes). `resume` is the saved
-    // RSP of a thread suspended by `switch` or a fresh stack built by
-    // `spawn`, whose stack is still mapped, and that thread is not running.
+    // SAFETY: interrupts are disabled. `save` points into the live boxed
+    // `Thread` we are leaving, which stays in the table (`Switching`)
+    // until `finish_switch` runs on the next thread, after this switch has
+    // stored the RSP. `resume` is the saved RSP of a thread suspended by
+    // `switch` (its `finish_switch` already ran, so it is complete) or a
+    // fresh stack built by `spawn`; that thread is `Running` for this CPU
+    // only, so no other CPU resumes it.
     unsafe { context::switch(save, resume) };
 
-    // Resumed: some other thread switched back to us.
+    // Resumed: some CPU switched back to us. Settle the thread it left.
+    finish_switch();
     restore(were_enabled);
     true
+}
+
+/// Run by a thread right after it was switched to (end of [`schedule`], or
+/// [`thread_start`] for a new one), with interrupts off: the thread this
+/// CPU left has its registers saved now, so it can be queued again,
+/// blocked, or freed (a dying thread's stack is no longer in use).
+fn finish_switch() {
+    let me = smp::this_cpu();
+    let reap = {
+        let mut guard = SCHED.lock();
+        let Some(s) = guard.as_mut() else {
+            return;
+        };
+        let Some((prev, how)) = s.prev.get_mut(me).and_then(Option::take) else {
+            return;
+        };
+        match how {
+            Leave::Die => s.threads.remove(&prev),
+            Leave::Requeue => {
+                if s.idle[me] == Some(prev) {
+                    if let Some(t) = s.threads.get_mut(&prev) {
+                        t.state = State::Ready;
+                    }
+                } else {
+                    make_ready(s, prev);
+                }
+                None
+            }
+            Leave::Block => {
+                let pending = s
+                    .threads
+                    .get(&prev)
+                    .is_some_and(|t| t.wake_pending.swap(false, Ordering::AcqRel));
+                if pending {
+                    make_ready(s, prev);
+                } else if let Some(t) = s.threads.get_mut(&prev) {
+                    t.state = State::Blocked;
+                }
+                None
+            }
+        }
+    };
+    // Outside the lock: freeing a stack unmaps it (TLB shootdown), and the
+    // last thread of a process frees its address space.
+    drop(reap);
 }
 
 /// What the next thread needs from the CPU besides its stack.
@@ -749,9 +1055,5 @@ pub fn selftest() -> Option<u64> {
 
 /// Name of the running thread (for logs).
 pub fn current_name() -> &'static str {
-    SCHED
-        .lock()
-        .as_ref()
-        .and_then(|s| s.threads.get(&s.current).map(|t| t.name))
-        .unwrap_or("?")
+    with_current(|t| t.name).unwrap_or("?")
 }

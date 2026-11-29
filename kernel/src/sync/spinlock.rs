@@ -43,6 +43,10 @@ impl<T> SpinLock<T> {
                 return guard;
             }
             while self.locked.load(Ordering::Relaxed) {
+                // Serve TLB shootdowns while waiting: the holder may be
+                // waiting for this CPU's flush, and with interrupts off
+                // this CPU would never take the IPI (Phase 9b).
+                crate::arch::x86_64::tlb::poll();
                 spin_loop();
             }
         }
