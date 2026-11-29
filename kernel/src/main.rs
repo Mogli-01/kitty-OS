@@ -27,18 +27,23 @@ extern crate alloc;
 #[allow(unsafe_code)]
 pub mod arch;
 pub mod boot_info;
+pub mod bootstage;
 pub mod console;
 pub mod devices;
 pub mod firmware;
+pub mod input;
 #[allow(unsafe_code)]
 pub mod mm;
 mod panic;
+pub mod proc;
+pub mod rng;
 #[allow(unsafe_code)]
 pub mod sched;
 pub mod security;
 #[allow(unsafe_code)]
 pub mod sync;
 pub mod syscall;
+pub mod time;
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -53,6 +58,28 @@ pub fn kmain(mut boot: BootInfo) -> ! {
     if let Some(loader) = boot.bootloader {
         kprintln!("[boot] loaded by {} {}", loader.name, loader.version);
     }
+    // KASLR (Phase 8c, D-068): the kernel is a relocatable PIE linked at
+    // LINK_BASE; the bootloader picks a random base. Only whether it moved
+    // is shown, never where (the address would defeat the point).
+    const LINK_BASE: u64 = 0xFFFF_FFFF_8000_0000;
+    // Where the 4-level HHDM sits when the bootloader does not move it.
+    const HHDM_FIXED: u64 = 0xFFFF_8000_0000_0000;
+    // The VMM maps the image from linker symbols; they must agree with the
+    // base the bootloader relocated us to (the address is not printed).
+    assert!(
+        mm::vmm::kernel_image_start() == boot.kernel_image.virt_base,
+        "kernel image base disagrees with the bootloader"
+    );
+    if boot.kernel_image.virt_base == LINK_BASE {
+        kprintln!("[kaslr] WARNING: kernel at its link address (KASLR is off)");
+    } else {
+        kprintln!("[kaslr] kernel base randomized by the bootloader");
+    }
+    if boot.hhdm_offset == HHDM_FIXED {
+        kprintln!("[kaslr] WARNING: direct map (HHDM) at its fixed address");
+    } else {
+        kprintln!("[kaslr] direct map (HHDM) base randomized");
+    }
 
     arch::init();
     kprintln!("[cpu] GDT, TSS (IST stacks) and IDT loaded");
@@ -62,6 +89,7 @@ pub fn kmain(mut boot: BootInfo) -> ! {
     kprintln!("[cpu] breakpoint exception handled, execution resumed");
 
     let vmm = mm::init(&boot);
+    bootstage::reached(bootstage::Stage::Memory);
     let stats = mm::pmm::stats();
     kprintln!(
         "[mm] physical memory: {} MiB managed, {} MiB free; frame allocator self-test passed",
@@ -99,6 +127,9 @@ fn rsdp_phys() -> Option<u64> {
 /// Second half of boot, running on the guarded kernel stack.
 extern "C" fn kmain_on_kernel_stack() -> ! {
     kprintln!("[mm] running on the kernel stack (guard page below it)");
+    // The RNG needs no heap; seeding it first gives the heap's free-list
+    // secret real entropy (it used to come from the TSC).
+    let seed = rng::init();
     mm::heap::init();
     mm::heap::selftest();
     sched::init();
@@ -108,11 +139,47 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     );
 
     let prot = arch::x86_64::cpu::enable_user_protections();
+    arch::x86_64::cpu::enable_user_sse();
+    arch::x86_64::syscall_entry::init();
+    if let Err(why) = rng::selftest() {
+        panic!("RNG self-test failed: {}", why);
+    }
+    kprintln!(
+        "[rng] seeded (RDSEED {} words, RDRAND {} words, {} rejected, {} jitter samples){}; SHA-256 and ChaCha20 known-answer tests passed",
+        seed.rdseed,
+        seed.rdrand,
+        seed.rejected,
+        seed.jitter,
+        if seed.weak {
+            " -- WARNING: no trusted hardware RNG, weak entropy"
+        } else {
+            ""
+        }
+    );
     kprintln!(
         "[cpu] user-mode protections: SMEP {}, SMAP {}, UMIP {}",
         if prot.smep { "on" } else { "UNSUPPORTED" },
         if prot.smap { "on" } else { "UNSUPPORTED" },
         if prot.umip { "on" } else { "UNSUPPORTED" }
+    );
+    if !prot.umip {
+        // sgdt/sidt in ring 3 return the GDT/IDT addresses, which live in
+        // the kernel image: on this CPU they reveal the KASLR base.
+        kprintln!("[kaslr] WARNING: no UMIP, user code can learn the kernel base (sgdt/sidt)");
+    }
+    let smp = arch::x86_64::smp::start_aps(prot);
+    kprintln!(
+        "[smp] {} of {} CPUs online ({} refused, {} skipped, {} silent){}",
+        smp.online,
+        smp.reported,
+        smp.refused,
+        smp.skipped,
+        smp.silent,
+        if smp.bsp_mismatch {
+            " -- WARNING: boot CPU APIC ID differs from the bootloader's, APs not started"
+        } else {
+            ""
+        }
     );
     assert!(mm::user::selftest(), "user-copy self-test failed");
     kprintln!("[mm] user-copy self-test passed (round trip, fault recovery, range checks)");
@@ -131,6 +198,36 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         arch::legacy::selftest(),
         "legacy port filter self-test failed"
     );
+    if let Err(why) = arch::x86_64::pci::validation_selftest() {
+        panic!("PCI input validation self-test failed: {}", why);
+    }
+    match arch::x86_64::pci::probe_host_bridge() {
+        arch::x86_64::pci::Probe::HostBridge(vendor) => kprintln!(
+            "[pci] read-only configuration access ready (host bridge vendor {:#06x})",
+            vendor
+        ),
+        arch::x86_64::pci::Probe::NoHostBridge => {
+            kprintln!("[pci] configuration mechanism #1 present, no device at 00:00.0")
+        }
+        arch::x86_64::pci::Probe::Unavailable => {
+            kprintln!("[pci] no configuration mechanism #1 on this machine")
+        }
+    }
+    #[cfg(feature = "selftest-pci-topology")]
+    match arch::x86_64::pci::topology_selftest() {
+        Ok(_) => {
+            kprintln!("[pci] topology self-test passed (host bridge present, empty slot absent)")
+        }
+        Err(why) => panic!("PCI topology self-test failed: {}", why),
+    }
+    // Keep inventory diagnostics on the developer's serial console.
+    match devices::pci::enumerate() {
+        Ok(count) => console::debug_print(format_args!("[pci] enumerated {} function(s)\n", count)),
+        Err(error) => console::debug_print(format_args!(
+            "[pci] enumeration unavailable ({:?})\n",
+            error
+        )),
+    }
 
     // ACPI: find and validate the MADT. Without it, stay on the 8259 PIC.
     let acpi = firmware::acpi::discover(rsdp_phys());
@@ -189,7 +286,22 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         initrd,
     };
     devices::init(&platform);
+    // The processes' read-only root (their own view of the initrd).
+    let files_mounted = platform
+        .initrd
+        .is_some_and(|bytes| match proc::fs::mount(bytes) {
+            Ok(()) => true,
+            Err(error) => {
+                kprintln!("[init] initrd not usable as the process root ({error:?})");
+                false
+            }
+        });
     arch::enable_interrupts();
+    bootstage::reached(bootstage::Stage::Interrupts);
+    bootstage::reached(bootstage::Stage::Drivers);
+    if files_mounted {
+        bootstage::reached(bootstage::Stage::Files);
+    }
     assert!(
         sync::irq_spinlock::selftest(),
         "IrqSpinLock self-test failed"
@@ -210,6 +322,46 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
 
     assert!(sched::wait::selftest(), "wait queue self-test failed");
     kprintln!("[sched] wait queue self-test passed: waiter blocked, woken, value seen");
+    assert!(
+        sched::user_entry_selftest(),
+        "user entry validation self-test failed"
+    );
+    kprintln!("[sched] user entry validation self-test passed (RIP/RSP strictly below USER_END)");
+
+    // The scheduler self-tests measure the lifetime of their own threads.
+    // Start the optional worker afterwards, so its lifetime cannot change
+    // the test's baseline thread count.
+    bootstage::start_splash();
+
+    match proc::selftest::run() {
+        Ok(r) => {
+            kprintln!(
+                "[proc] user-mode self-test passed: {} ring-3 faults killed their process (UMIP {}), preemption + register hygiene {}",
+                r.faults_ok,
+                if r.umip { "on" } else { "off" },
+                if r.preemption_tested {
+                    "checked"
+                } else {
+                    "skipped (no timer)"
+                }
+            );
+            kprintln!(
+                "[syscall] self-test passed: every call and error path, handles with generations, blocked process killed (~{} cycles per null syscall)",
+                r.syscall_cycles
+            );
+            kprintln!(
+                "[proc] ELF loader and process_spawn self-test passed: valid image ran, 14 malformed images refused, COPY/MOVE rules held"
+            );
+            kprintln!(
+                "[input] self-test passed: one reader at a time, lost marker, no dup, ring emptied for the next owner"
+            );
+            kprintln!("[rng] random_fill self-test passed from ring 3");
+            kprintln!(
+                "[aslr] self-test passed: static PIE relocated at a random base, random stacks, bad relocations refused"
+            );
+        }
+        Err(why) => panic!("user-mode self-test failed: {}", why),
+    }
 
     #[cfg(feature = "selftest-preempt")]
     {
@@ -220,6 +372,15 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         kprintln!(
             "[sched] preemption self-test passed: busy threads were preempted, idle + wake from IRQ work"
         );
+    }
+
+    #[cfg(feature = "selftest-sched-priority")]
+    {
+        assert!(
+            sched::priority_test::run(),
+            "scheduler priority self-test failed"
+        );
+        console::debug_print(format_args!("[sched] priority quantum self-test passed\n"));
     }
 
     #[cfg(feature = "selftest-thread-stack-overflow")]
@@ -246,10 +407,53 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     #[cfg(feature = "selftest-heap-overflow")]
     arch::x86_64::selftest::heap_overflow();
 
+    assert!(
+        bootstage::selftest_time(),
+        "monotonic clock self-test failed"
+    );
+    #[cfg(feature = "selftest-fb-lease")]
+    {
+        assert!(
+            bootstage::selftest_lease(),
+            "framebuffer lease self-test failed"
+        );
+        kprintln!("[boot] framebuffer lease self-test passed");
+    }
+
+    // Interrupts have been running for a while: their timing is in the
+    // pool. Mix it in before the first real process gets random bytes.
+    rng::reseed_now();
+
+    match proc::start_init() {
+        Ok(init) => {
+            kprintln!("[init] /sbin/init started (pid {})", init.pid());
+            // Test builds exit QEMU right after the boot: give init a
+            // bounded chance to run (and, if it is short, to end) first,
+            // so its output is deterministic in tests. Bounded by time
+            // (about 1 s of timer ticks) as well as by iterations, so an
+            // init that never blocks cannot hang a test run.
+            #[cfg(feature = "qemu-exit")]
+            {
+                let deadline = sched::ticks() + 100;
+                for _ in 0..200_000 {
+                    if init.status() != proc::Status::Running || sched::ticks() > deadline {
+                        break;
+                    }
+                    sched::yield_now();
+                }
+            }
+        }
+        Err(why) => kprintln!("[init] /sbin/init missing or invalid ({})", why),
+    }
+
+    bootstage::mark_ready();
     kprintln!("[boot] boot complete, idling with interrupts enabled");
 
     #[cfg(feature = "qemu-exit")]
-    arch::qemu::exit(arch::qemu::ExitCode::Success);
+    {
+        bootstage::wait_for_splash();
+        arch::qemu::exit(arch::qemu::ExitCode::Success);
+    }
 
     // The boot thread becomes the idle thread: run whatever is ready, and
     // sleep (interrupts on) when nothing is.
