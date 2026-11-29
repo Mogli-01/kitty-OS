@@ -200,18 +200,15 @@ jobs:
           run_case boot \
             --expect '[sched] cooperative self-test passed' \
             --expect '[sched] wait queue self-test passed' \
-            --expect '[smp] 1 of 1 CPUs online (0 refused, 0 skipped, 0 silent)' \
-            --expect '[smp] IPI self-test skipped (no AP serves IPIs)'
+            --expect '[smp] 1 of 1 CPUs online (0 refused, 0 skipped, 0 silent)'
           grep -F -- '[cpu] breakpoint at rip=' build/serial-logs/boot.log
           grep -F -- '[cpu] breakpoint exception handled, execution resumed' build/serial-logs/boot.log
 
           run_case smp-four --cpus 4 --features selftest-preempt \
             --expect '[smp] 4 of 4 CPUs online (0 refused, 0 skipped, 0 silent)' \
-            --expect '[smp] IPI self-test passed: 3 APs answered, TLB shootdown made a remap visible' \
             --expect '[sched] preemption self-test passed'
           run_case smp-refused --cpus 4 --features selftest-smp-refuse \
-            --expect '[smp] 3 of 4 CPUs online (1 refused, 0 skipped, 0 silent)' \
-            --expect '[smp] IPI self-test passed: 2 APs answered, TLB shootdown made a remap visible'
+            --expect '[smp] 3 of 4 CPUs online (1 refused, 0 skipped, 0 silent)'
 
           if [[ "$FIRMWARE" == uefi && "$PROFILE" == release ]]; then
             run_case smp-limit --cpus 20 \
@@ -296,6 +293,11 @@ jobs:
           run_case pit-scheduler --features selftest-pit-driver \
             --expect '[pit] driver preempted a busy thread twice' \
             --expect '[sched] cooperative self-test passed'
+          grep -F -- '[smp] IPI self-test skipped (no AP serves IPIs)' build/serial-logs/boot.log
+          grep -F -- '[smp] IPI self-test passed: 3 APs answered, TLB shootdown made a remap visible' \
+            build/serial-logs/smp-four.log
+          grep -F -- '[smp] IPI self-test passed: 2 APs answered, TLB shootdown made a remap visible' \
+            build/serial-logs/smp-refused.log
           cargo xtask test-visual "${flags[@]}"
           controller='[irq] interrupts enabled (controller: 8259 PIC)'
           cargo xtask test-keyboard "${flags[@]}" --expect "$controller"
