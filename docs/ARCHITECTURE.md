@@ -81,10 +81,27 @@ AP, nas tabelas do kernel (ap_main):
   -> lidt (só agora: as pilhas IST só existem aqui)
   -> CR0.WP, PGE, exatamente o SMEP/SMAP/UMIP do BSP, SSE de user
   -> confere o APIC ID (CPUID) com o do Limine; recusa se não bater
-  -> conta-se online e fica parado (cli; hlt)
+  -> (9b) LAPIC: LVTs mascarados, TPR = 0xE0 (só entram vetores 0xF0–0xFF), ligado
+  -> conta-se online, entra no IPI_MASK, flush completo do TLB
+  -> fica parado com interrupções ligadas (sti; hlt), a servir IPIs
 ```
 
-Na 9a os APs não correm threads. Como só tocam na própria pilha, as entradas de TLB que ficarem desatualizadas não se usam. O scheduler nos APs, os IPIs e o TLB shootdown vêm na 9b.
+**Fase 9b (IPIs, D-070):**
+- **Que CPU sou?** Cada CPU guarda o seu índice em `IA32_TSC_AUX` e `smp::this_cpu()` lê-o com `rdtscp`. Não depende do GS, por isso funciona também numa NMI.
+- **IPIs:** o kernel tem o seu próprio mapeamento da página do LAPIC e é o único que escreve o ICR. Só envia:
+  - `0xF1`: correr uma função noutro CPU (`smp::call_on`);
+  - `0xF2`: TLB shootdown;
+  - NMI: parar os outros CPUs num pânico.
+  Os IPIs vão sempre para um CPU concreto do `IPI_MASK`, nunca em broadcast.
+- **TLB shootdown:**
+  - o `unmap_4k` limpa a entrada, faz `invlpg` local e pede aos outros CPUs que façam o mesmo. Só volta quando todos confirmarem, por isso a frame pode ser libertada a seguir;
+  - os acks são por CPU e numerados por geração;
+  - um CPU que espera num spinlock com interrupções desligadas também atende os pedidos (`tlb::poll`), o que evita o deadlock clássico;
+  - se um CPU não responder, o kernel entra em pânico em vez de continuar com um TLB desatualizado.
+- **Pânico:** o primeiro CPU a entrar em pânico pára os outros com uma NMI. Um segundo pânico só pára esse CPU.
+- **Páginas reservadas:** as 8 páginas a partir de `0xFFFF_CF00_0000_0000` (entre o heap e a janela de MMIO) são só para o autoteste do shootdown. O teste usa as 8, uma de cada vez, porque um TLB pode largar uma entrada a qualquer momento: com uma página só, a feature `selftest-tlb-stale` às vezes não via a entrada desatualizada.
+
+Os APs ainda não correm threads: o scheduler nos APs, o `set_kernel_stack`/GS por CPU e o shootdown dos espaços de user vêm na 9c.
 
 ## Interrupções de hardware (Fase 4)
 

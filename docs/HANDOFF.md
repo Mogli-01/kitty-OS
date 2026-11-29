@@ -2484,3 +2484,55 @@ Formato:
   as entradas de cada PR.
 - **Pendente** — validação PCI em hardware, controlador de blocos
   e integração das cenas de Pantufa fora do arranque.
+
+### [2026-11-28] — CLAUDE (Fase 9b)
+- **Feito:**
+  - IPIs pelo LAPIC (`ipi.rs`) e identidade do CPU por `rdtscp`/`TSC_AUX` (`smp::this_cpu`);
+  - `smp::call_on`;
+  - TLB shootdown (`tlb.rs`) chamado pelo `unmap_4k`;
+  - paragem dos outros CPUs no pânico (NMI);
+  - APs à espera com interrupções ligadas, só para vetores do kernel;
+  - D-070.
+  - Branch `claude/fase9b-ipi`, sobre `main` (PR #120).
+- **Testes:**
+  - com 4 CPUs, cada AP responde com o seu índice;
+  - um AP vê a página remapeada para a frame nova;
+  - com `selftest-tlb-stale` o teste **deteta** a entrada desatualizada;
+  - com `selftest-smp-ap-panic` o pânico de um AP é reportado;
+  - os modos xAPIC e LAPIC-scheduler do driver funcionam com 4 CPUs;
+  - regressão completa.
+- **Revisão de segurança:** nada explorável a partir do user space. Corrigido:
+  - acks por geração (o bitmask permitia confirmar sem fazer flush);
+  - flush ao entrar no `IPI_MASK`;
+  - número de sequência no `call_on`;
+  - dono único do pânico;
+  - o autoteste nunca liberta frames que um AP ainda possa ler;
+  - vetores inesperados num AP;
+  - LVTs opcionais mascaradas;
+  - IPIs só para CPUs do `IPI_MASK`;
+  - flush completo que respeita o PGE;
+  - `poll` nas esperas do `call_on`;
+  - índice inválido pára o CPU.
+- **Proteções de segurança alteradas:** ATIVA: TLB shootdown entre CPUs.
+- **Para o Codex:**
+  - **regra nova para drivers:** não ficar à espera ativa com interrupções desligadas fora de um spinlock (ver INTERFACES.md, "Interrupções");
+  - casos de CI com `--cpus 4` para `[smp] IPI self-test passed: 3 APs answered` e para as features `selftest-tlb-stale` e `selftest-smp-ap-panic`.
+- **Próximo passo (9c):**
+  - o scheduler nos APs (run queue partilhada);
+  - `set_kernel_stack`/GS/TSS por CPU;
+  - shootdown dos espaços de user (que CPUs os carregaram);
+  - baixar o TPR dos APs quando o I/O APIC puder mandar IRQs para eles.
+
+### [2026-11-29] — CODEX (banner de arranque e autoteste de IPIs)
+
+- **Feito** — os resultados do autoteste SMP passam para a série.
+  A CI verifica a ausência de APs com um CPU e as respostas dos APs
+  e a visibilidade do remapeamento com quatro CPUs. Verifica ainda
+  as duas respostas quando um AP é recusado e o relatório de pânico
+  do AP 1.
+- **Testes** — 20 arranques locais em QEMU 10.0.13. Os quatro cenários
+  SMP e a comparação visual com o banner passaram em BIOS e UEFI,
+  debug e release. Passaram também 16 testes do xtask no host, fmt,
+  Clippy e actionlint. O #131 regista o resultado da CI.
+- **Pendente** — revisão da correção no ramo da Fase 9b antes de
+  atualizar o #120 para `main`.
