@@ -678,9 +678,12 @@ pub fn time::sleep_ms(ms: u64) -> bool;            // false de imediato sem time
   ou espaço e `E_NOENT` se o framebuffer deixou de estar disponível para
   mapear. A descrição em `out` é válida após sucesso. Um erro liberta a
   lease e revoga quaisquer páginas que já tenham sido instaladas.
-- **Revogação:** ao fechar o handle ou terminar o processo, o núcleo
-  remove as páginas registadas e invalida a TLB antes de devolver a lease.
-  A consola retoma o desenho e reproduz as mensagens do empréstimo.
+- **Revogação:** a única thread do processo revoga o intervalo sob o lock
+  do espaço de endereçamento. O `Drop` também pode revogá-lo depois de a
+  thread ser recolhida. O núcleo ordena as escritas WC, remove as entradas
+  registadas e aguarda a confirmação da invalidação TLB dos outros CPUs
+  antes de devolver a lease. A consola retoma o desenho e reproduz as
+  mensagens do empréstimo.
 - **Ensaio:** `cargo xtask test-display` arranca uma imagem de teste em
   Ring 3, confirma um MOVE autorizado, captura dois quadros no QEMU e
   verifica a devolução do ecrã pelo fecho e pela saída do processo.

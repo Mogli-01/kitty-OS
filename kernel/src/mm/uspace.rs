@@ -223,14 +223,11 @@ impl UserSpace {
 }
 
 fn revoke_display_pages(space: &mut AddressSpace, base: u64, start: u64, len: u64) {
+    // INVARIANT: the only thread of the process revokes its mapping with
+    // the space locked, or Drop runs after reaping it. Finish that CPU's
+    // WC stores and wait for the range shootdown before returning the lease.
     cpu::finish_wc_writes();
-    for offset in (0..len).step_by(PAGE_SIZE as usize) {
-        let unmapped = VirtAddr::new(base + offset).and_then(|virt| space.unmap_4k(virt).ok());
-        assert!(
-            unmapped.is_some_and(|phys| phys.as_u64() == start + offset),
-            "DISPLAY mapping changed before revocation"
-        );
-    }
+    space.unmap_framebuffer_pages(base, start, len);
 }
 
 impl Drop for UserSpace {

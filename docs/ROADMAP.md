@@ -142,10 +142,10 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Biblioteca gráfica em user space: píxeis, retângulos, linhas, blit | CODEX | FEITO. Primitivas BGRA8888 integradas em `main` com o #64. |
 | Fontes bitmap, depois PSF e TrueType simples | CODEX | Fonte bitmap, leitor PSF2 e fuzzing da geometria integrados com o #64 (inclui #54 e #66). TrueType pendente. |
 | Double buffering | CODEX | FEITO. Dois buffers com apresentação total ou parcial integrados com o #64. |
-| Framebuffer mapeado com write-combining (usa a API de PAT da Fase 3) | CODEX | Mapeamento do núcleo implementado. Em revisão o autoteste das páginas ativas e do PAT em QEMU. Mapeamento em user space e revogação por `DISPLAY` também em revisão (#74). |
+| Framebuffer mapeado com write-combining (usa a API de PAT da Fase 3) | CODEX | FEITO (#135 e #136). A CI verifica as páginas ativas e o PAT em QEMU. Mapeamento em user space e revogação por `DISPLAY` integrados. Ensaio em hardware físico pendente. |
 | Ecrã de arranque: lease do framebuffer, `time::monotonic_ms`, progresso do arranque e thread de splash (#87) | CLAUDE | FEITO |
 | Contrato do objeto `DISPLAY` em INTERFACES.md (#74) | CLAUDE | FEITO (implementação depois da 6c) |
-| Objeto `DISPLAY`: `display_map(h, out)` com `MAP` e revogação da lease (D-058, #74) | CLAUDE | Implementação e ensaio Ring 3 em revisão. Compositor do arranque pendente. |
+| Objeto `DISPLAY`: `display_map(h, out)` com `MAP` e revogação da lease (D-058, #74) | CLAUDE | FEITO (#136). Dois quadros e devolução à consola por fecho e por saída verificados em Ring 3 no QEMU. Integração com o compositor de produção pendente. |
 | Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | FEITO (#88 e #93). Animação opcional de seis segundos, com o gato a piscar e uma barra de progresso |
 | Identidade "kitty": arte e animação de arranque do Pantufa (crate `kitty-pantufa`, D-157) | CLAUDE | FEITO (#89, #93). Arte de arranque ligada ao framebuffer |
 | Identidade "kitty": arte das restantes cenas (sala do wallpaper, desligar, kernel panic, poses e cabeça) em `kitty-pantufa` | CLAUDE | Arte e testes do crate integrados (#97). Ligação das cenas ao sistema pendente |
