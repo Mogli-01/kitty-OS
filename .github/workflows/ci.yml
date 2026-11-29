@@ -246,6 +246,10 @@ jobs:
               --expect '[pci] 01:00.0 class 02:00'
           fi
 
+          run_case pci-claim --features selftest-pci-claim \
+            --expect '[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR 4096 bytes mapped once' \
+            --expect '[pci] DMA self-test passed: IDENTIFY written by the device'
+
           run_case xapic-pit --features selftest-xapic \
             --expect 'controller: I/O APIC + xAPIC' \
             --expect '[apic] two IRQ0 deliveries acknowledged' \
