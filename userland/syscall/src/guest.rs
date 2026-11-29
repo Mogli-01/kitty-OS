@@ -1,6 +1,6 @@
 use core::arch::asm;
 
-use super::{Error, Grant, Handle, HandleInfo, InputEvent, ProcessStatus, Rights};
+use super::{DisplayInfo, Error, Grant, Handle, HandleInfo, InputEvent, ProcessStatus, Rights};
 
 const EXIT: u64 = 0;
 const YIELD: u64 = 1;
@@ -16,6 +16,7 @@ const FILE_READ: u64 = 10;
 const PROCESS_SPAWN: u64 = 11;
 const PROCESS_STATUS: u64 = 12;
 const INPUT_READ: u64 = 13;
+const DISPLAY_MAP: u64 = 14;
 
 fn syscall(number: u64, [a, b, c, d]: [u64; 4]) -> Result<u64, Error> {
     let result: i64;
@@ -198,4 +199,15 @@ pub fn input_read(handle: Handle, events: &mut [InputEvent]) -> Result<usize, Er
         )?,
         events.len(),
     )
+}
+
+/// Maps the framebuffer described by a DISPLAY handle with MAP rights.
+/// The mapping is exclusive until `handle_close` or process exit.
+pub fn display_map(handle: Handle) -> Result<DisplayInfo, Error> {
+    let mut info = DisplayInfo::default();
+    syscall(
+        DISPLAY_MAP,
+        [u64::from(handle.0), (&raw mut info).addr() as u64, 0, 0],
+    )?;
+    Ok(info)
 }

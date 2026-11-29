@@ -105,7 +105,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Biblioteca de syscalls para userland | CODEX | FEITO (#122). `kitty-syscall` expõe a ABI 0–13 e a shell usa-a em Ring 3. Testado em BIOS e UEFI, debug e release |
 | Benchmark de ciclos por syscall | CODEX | FEITO (#123). `cargo xtask bench-syscall` em BIOS e UEFI. A CI guarda o relatório BIOS/release |
 | Fuzzing das syscalls | CODEX | Fuzzing dos validadores de intervalos e grants no host (#127). Despacho e direitos verificados pelos autotestes em Ring 3 |
-| Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | TODO |
+| Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | EM CURSO: ataque do Claude à área do Codex feito (0 falhas, 2026-11-29). Falta o ataque do Codex ao núcleo |
 
 ## Fase 7 — Sistema de ficheiros e shell
 | Tarefa | Dono | Estado |
@@ -132,19 +132,20 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Cobertura de arranque SMP em QEMU | CODEX | Em revisão sobre o #118. A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
 | Descoberta de dispositivos PCI | CODEX | Enumeração só de leitura (#110, #92), incluindo o barramento principal e uma placa atrás de uma ponte no QEMU. Validação em hardware real pendente |
 | Sistema de ficheiros em disco | CODEX | Leitura FAT32 e GPT integradas (#84 e #85). Adaptador de sectores em revisão no #112, com testes no host e um ensaio QEMU com imagem no initrd. Ligação do disco ao VFS e ao controlador de blocos pendente |
+| Posse de funções PCI, BAR, DMA e bus mastering para drivers (D-072) | CLAUDE | EM CURSO: 9d-1 (posse exclusiva e BAR validados) feita; falta 9d-2 (páginas de DMA e bus mastering) |
 | Mais drivers (AHCI/NVMe, rede) | CODEX | TODO |
 | Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | Em revisão no #131, sobre o #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |
 
 ## Fase 10 — Gráficos base
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Biblioteca gráfica em user space: píxeis, retângulos, linhas, blit | CODEX | Primitivas BGRA8888 em revisão no ramo `codex/graficos-base` |
-| Fontes bitmap, depois PSF e TrueType simples | CODEX | Fonte bitmap original (#27) e leitura PSF2 (`codex/fontes-psf2`) em revisão. Fuzzing da geometria PSF2 em revisão. TrueType pendente |
-| Double buffering | CODEX | Dois buffers com apresentação total ou parcial em revisão no ramo `codex/double-buffer` |
-| Framebuffer mapeado com write-combining (usa a API de PAT da Fase 3) | CODEX | TODO |
+| Biblioteca gráfica em user space: píxeis, retângulos, linhas, blit | CODEX | FEITO. Primitivas BGRA8888 integradas em `main` com o #64. |
+| Fontes bitmap, depois PSF e TrueType simples | CODEX | Fonte bitmap, leitor PSF2 e fuzzing da geometria integrados com o #64 (inclui #54 e #66). TrueType pendente. |
+| Double buffering | CODEX | FEITO. Dois buffers com apresentação total ou parcial integrados com o #64. |
+| Framebuffer mapeado com write-combining (usa a API de PAT da Fase 3) | CODEX | Mapeamento do núcleo implementado. Em revisão o autoteste das páginas ativas e do PAT em QEMU. Mapeamento em user space e revogação por `DISPLAY` também em revisão (#74). |
 | Ecrã de arranque: lease do framebuffer, `time::monotonic_ms`, progresso do arranque e thread de splash (#87) | CLAUDE | FEITO |
 | Contrato do objeto `DISPLAY` em INTERFACES.md (#74) | CLAUDE | FEITO (implementação depois da 6c) |
-| Objeto `DISPLAY`: `display_map(h)` exige um handle com `MAP`, que o `init` dá só ao compositor; a consola do kernel larga o ecrã (D-058) | CLAUDE | TODO |
+| Objeto `DISPLAY`: `display_map(h, out)` com `MAP` e revogação da lease (D-058, #74) | CLAUDE | Implementação e ensaio Ring 3 em revisão. Compositor do arranque pendente. |
 | Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | FEITO (#88 e #93). Animação opcional de seis segundos, com o gato a piscar e uma barra de progresso |
 | Identidade "kitty": arte e animação de arranque do Pantufa (crate `kitty-pantufa`, D-157) | CLAUDE | FEITO (#89, #93). Arte de arranque ligada ao framebuffer |
 | Identidade "kitty": arte das restantes cenas (sala do wallpaper, desligar, kernel panic, poses e cabeça) em `kitty-pantufa` | CLAUDE | Arte e testes do crate integrados (#97). Ligação das cenas ao sistema pendente |

@@ -22,9 +22,12 @@ cargo miri test -p kitty-gfx --locked
 cargo build -p kitty-gfx --target x86_64-unknown-none --release --locked
 ```
 
-O compositor usará estas superfícies para desenhar em RAM antes de
-apresentar uma imagem. A concessão `DISPLAY` e a descrição do formato
-do framebuffer entram pela interface do núcleo prevista no roadmap.
+O compositor desenha nestas superfícies em RAM antes de apresentar uma
+imagem. Com o handle `DISPLAY` recebido do init, a função
+`kitty_syscall::display_map` devolve o endereço, o comprimento útil, o
+pitch e o formato do framebuffer. O mapeamento termina ao fechar o
+handle ou ao sair do processo. `cargo xtask test-display` usa um init de
+teste para apresentar dois quadros em Ring 3 e confirmar a revogação.
 
 ## Desenho e apresentação em dois buffers
 

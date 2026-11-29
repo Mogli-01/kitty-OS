@@ -106,6 +106,7 @@ Princípios:
 | 11 | `process_spawn(image, grants, n)` | `EXEC` no ficheiro | handle PROCESS (`READ`) |
 | 12 | `process_status(h)` | `READ` | 0 a correr; `1<<32 \| código` terminou; `2<<32 \| vetor` falha; `3<<32` morto |
 | 13 | `input_read(h, buf, max)` | `READ` no INPUT | eventos de 24 B (máx. 32; bloqueia até ≥ 1) |
+| 14 | `display_map(h, out)` | `MAP` no DISPLAY | 0 e descrição de 40 B em `out` (Fase 10) |
 
 - **Grants do `process_spawn`:** `n` (≤ 64) registos de 16 bytes `{handle: u32, rights: u32, flags: u32, 0: u32}`, com `flags = 1` (`SPAWN_COPY`) ou `2` (`SPAWN_MOVE`). A lista é copiada **uma vez** para o kernel. O handle `i` do filho é o grant `i`.
 - **Caminhos do `open_at`:** sempre relativos ao diretório do handle, só com componentes simples (sem vazio, `.`, `..` nem NUL) e com no máximo 255 bytes. Um processo não consegue sair do diretório que lhe deram.
@@ -176,11 +177,10 @@ Princípios:
   - quando o VFS estiver ligado (Fase 7), um handle **DIR** com `READ` para a
     raiz do initrd, e é com ele que o `init` abre os programas
     (`open_at(dir, "bin/sh", READ | EXEC)`);
-  - quando existirem (Fases 10–11), os handles únicos de **INPUT** e
-    **DISPLAY**, que o `init` passa ao compositor com `process_spawn`.
-
-  Mais nada. A ordem fixa (0 = CONSOLE, 1 = DIR, 2 = INPUT, 3 = DISPLAY)
-  faz parte da ABI do `init`.
+  - o handle 2 para **INPUT**;
+  - o handle 3 para **DISPLAY** quando o framebuffer pode ser mapeado.
+    A ABI reserva o lugar 3 para esta concessão no arranque. O `init`
+    passa os objetos ao compositor com `SPAWN_MOVE`.
 - `console_write(h, buf, len) -> n`: escreve em todas as consolas do kernel
   (ecrã + série). `len ≤ 4096` (senão `E_TOOBIG`). Os bytes são UTF-8: os
   inválidos aparecem como `?`, e **todos os caracteres de controlo exceto
