@@ -49,6 +49,8 @@ static PAGES: AtomicU64 = AtomicU64::new(0);
 static TARGETS: AtomicU32 = AtomicU32::new(0);
 /// Number of the current request (0: none yet).
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// TSC when a request was published, for boot timeout diagnostics.
+static PUBLISHED_AT: AtomicU64 = AtomicU64::new(0);
 /// `ACK[i]`: newest request CPU `i` has flushed for.
 static ACK: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 static SHOOTDOWNS: AtomicU64 = AtomicU64::new(0);
@@ -110,6 +112,7 @@ fn shootdown(address: u64, pages: u64) {
     ADDRESS.store(address, Ordering::Relaxed);
     PAGES.store(pages, Ordering::Relaxed);
     TARGETS.store(targets, Ordering::Relaxed);
+    PUBLISHED_AT.store(cpu::rdtsc(), Ordering::Relaxed);
     // Release: a target that sees this generation also sees the address
     // pages and targets above (and the cleared PTE before them).
     let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
@@ -213,4 +216,30 @@ pub fn wait_stats() -> (u64, u64, u64) {
         WAITED.load(Ordering::Relaxed),
         LONGEST.load(Ordering::Relaxed),
     )
+}
+
+/// Generation, CPUs still owing an acknowledgement, and age in TSC cycles.
+/// A request that completes or is replaced during the sample may be omitted.
+pub(crate) fn pending_request() -> Option<(u64, u32, u64)> {
+    let generation = GENERATION.load(Ordering::Acquire);
+    let published_at = PUBLISHED_AT.load(Ordering::Relaxed);
+    let targets = TARGETS.load(Ordering::Relaxed);
+    let mut pending = 0;
+    for (cpu, ack) in ACK.iter().enumerate() {
+        let bit = 1 << cpu;
+        if targets & bit != 0 && ack.load(Ordering::Acquire) < generation {
+            pending |= bit;
+        }
+    }
+    if pending == 0
+        || !BUSY.load(Ordering::Acquire)
+        || GENERATION.load(Ordering::Acquire) != generation
+    {
+        return None;
+    }
+    Some((
+        generation,
+        pending,
+        cpu::rdtsc().saturating_sub(published_at),
+    ))
 }

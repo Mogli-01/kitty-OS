@@ -889,6 +889,8 @@ Fornece: CLAUDE (`kernel/src/arch/x86_64/smp.rs`). Usa: a CI.
   - sem LAPIC utilizável ou sem `rdtscp`, a linha `[smp]` acaba em `-- APs parked without IPIs`.
 - **Desde a 9c:** depois dos autotestes, os APs entram no scheduler. Marcador (só na série) com mais de 1 CPU: `[sched] SMP self-test passed: N CPUs schedule, threads ran on M, ... cross-CPU hand-offs, 8 user processes (...)`. Com 1 CPU não há linha nova (o ecrã de arranque já não tem espaço: uma linha a mais tira o banner do teste visual).
   Antes dele, também só na série: `[sched] SMP busy phase: start N cycles, exit N cycles; TLB: N shootdowns, initiators waited N cycles, longest N` (medição, sem endereços). Se `longest` se aproximar de 2·10¹⁰, um CPU deixou de responder aos IPIs.
+  Na expiração do autoteste do scheduler, a porta série regista
+  o progresso das threads, o estado por CPU e o shootdown pendente, se observável.
 - **TLB desde a 9c:** `AddressSpace::unmap_range_4k::<N>` desmapeia N páginas com **um** shootdown (as pilhas de threads usam-no). Pedidos com mais de 32 páginas viram flush total.
 - **Features de teste da 9b:**
   - `selftest-tlb-stale` desliga o shootdown e espera `an AP kept a stale entry`; prova que o teste deteta a falha. Com esta feature os APs **não** entram no scheduler (sem shootdown, correr threads neles seria inseguro);
@@ -899,6 +901,14 @@ Fornece: CLAUDE (`kernel/src/arch/x86_64/smp.rs`). Usa: a CI.
   visibilidade do remapeamento. Com `selftest-smp-refuse`, confirma
   duas respostas depois de um AP ser recusado. O ensaio de pânico confirma
   os quatro CPUs online, o motivo na série e o código de saída de pânico.
+- **Na CI da 9c**, o arranque com quatro CPUs verifica os quanta de
+  prioridade, execução em todos, preempção de oito threads, 2000 passagens
+  pelas filas de espera e oito processos de utilizador, com pelo menos
+  uma passagem para Ring 3 num AP. O cenário `selftest-xapic` verifica
+  as passagens e os processos sem timer periódico. Os ensaios de recusa
+  e limite confirmam que o scheduler usa apenas os CPUs admitidos.
+  A shell em release é verificada com quatro CPUs. O xtask aguarda pelo
+  fim do arranque antes de enviar comandos.
 
 ### KASLR (Fase 8c, D-068)
 Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine) e a CI.
