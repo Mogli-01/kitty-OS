@@ -397,6 +397,9 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   I/O corresponde a `None`. `queue_notify_bar_offset` calcula o
   deslocamento alinhado de 16 bits dentro da região de notificação,
   para o modo sem `VIRTIO_F_NOTIFICATION_DATA`.
+  Com `selftest-virtio-blk-pci`, o núcleo reporta o ID PCI e anuncia
+  a configuração moderna apenas quando encontra as capacidades
+  obrigatórias. A CI exercita os modos moderno e legado do QEMU.
 
 ### UART para drivers: COM2 (`LegacyDevice::Com2`) — INSTÁVEL
 Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).

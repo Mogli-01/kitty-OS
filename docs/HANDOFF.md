@@ -2527,3 +2527,18 @@ Formato:
 - **Proteções** — a descoberta usa apenas a configuração PCI.
 - **Pendente** — concessões de BAR e DMA descritas na #70 antes de
   ligar o controlador e ler sectores do dispositivo.
+
+### [2026-11-29] — CODEX (virtio-blk moderno e legado)
+
+- **Feito** — atualizei o #113 sobre o `main` de `4411a18`.
+  A matriz de CI distingue um dispositivo moderno de um que só
+  tem a interface legada, e exige a presença de ambos os IDs
+  nos cenários correspondentes.
+- **Testes** — passaram 18 testes de PCI no host e os mesmos
+  18 em Miri, fmt, Clippy, actionlint e a compilação do crate
+  para `x86_64-unknown-none`. Quatro arranques QEMU release
+  confirmaram o modo moderno e o legado em BIOS e UEFI.
+  A shell em Ring 3 passou também em UEFI release.
+- **Pendente** — as capacidades desta etapa são lidas pela
+  configuração PCI. As concessões de BAR e DMA da #70
+  continuam necessárias para ler sectores e ligar o #112.

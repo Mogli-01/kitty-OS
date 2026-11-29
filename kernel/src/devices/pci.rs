@@ -28,6 +28,10 @@ pub fn enumerate() -> Result<usize, ConfigError> {
             );
             #[cfg(feature = "selftest-virtio-blk-pci")]
             if header.is_virtio_block() {
+                crate::console::debug_print(format_args!(
+                    "[pci] virtio-blk device ID {:04x}\n",
+                    header.device_id,
+                ));
                 probe_virtio_block(address);
             }
         },

@@ -401,6 +401,29 @@ fn discovers_virtio_block_regions_and_the_notify_multiplier() {
 }
 
 #[test]
+fn requires_modern_register_capabilities_for_a_transitional_virtio_block_id() {
+    let modern = virtio_block_snapshot();
+    let modern_layout = ConfigSpace::parse(&modern).unwrap().virtio_block_layout();
+    let mut transitional = modern;
+    transitional[2..4].copy_from_slice(&0x1001u16.to_le_bytes());
+    assert_eq!(
+        ConfigSpace::parse(&transitional)
+            .unwrap()
+            .virtio_block_layout(),
+        modern_layout
+    );
+
+    let mut legacy_only = snapshot(0);
+    legacy_only[..4].copy_from_slice(&transitional[..4]);
+    let config = ConfigSpace::parse(&legacy_only).unwrap();
+    assert!(config.header().is_virtio_block());
+    assert_eq!(
+        config.virtio_block_layout(),
+        Err(VirtioLayoutError::MissingKind(1))
+    );
+}
+
+#[test]
 fn rejects_incomplete_ambiguous_and_out_of_bounds_virtio_regions() {
     let decode = |bytes: &[u8]| ConfigSpace::parse(bytes).unwrap().virtio_block_layout();
     let valid = virtio_block_snapshot();
