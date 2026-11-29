@@ -415,6 +415,33 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   O visitante recebe o endereço PCI e o cabeçalho descodificado.
   O núcleo reporta o número de funções. Com `selftest-pci-enumeration`
   reporta também os endereços PCI e as classes.
+- **Virtio-blk:** `Header::is_virtio_block()` identifica o dispositivo.
+  `ConfigSpace::virtio_block_layout()` usa a cópia de 256 B para
+  localizar as regiões comuns, de notificação, ISR e de configuração
+  do dispositivo. Exige uma capacidade válida de cada tipo e fornece
+  o multiplicador de notificações. Os deslocamentos das regiões de
+  configuração comum e específica do dispositivo têm alinhamento de
+  4 bytes. Para notificações de 16 bits, a região tem alinhamento de
+  2 bytes e o multiplicador pode ser zero ou uma potência de dois a
+  partir de 2. O ISR ocupa um byte. Antes de aceder aos registos, o
+  controlador deve chamar `validate_bar_lengths` com os comprimentos
+  das concessões de memória para essa função PCI. Um BAR ausente ou de
+  I/O corresponde a `None`. `queue_notify_bar_offset` calcula o
+  deslocamento alinhado de 16 bits dentro da região de notificação,
+  para o modo sem `VIRTIO_F_NOTIFICATION_DATA`.
+  Com `selftest-virtio-blk-pci`, o núcleo reporta o ID PCI e anuncia
+  a configuração moderna apenas quando encontra as capacidades
+  obrigatórias. A CI exercita os modos moderno e legado do QEMU.
+  [Virtio 1.2, secção 4.1.4](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)
+- **Fila dividida do virtio-blk:** `VirtioSplitQueueLayout::new(queue_size)`
+  calcula o comprimento e o alinhamento em bytes da tabela de
+  descritores e dos anéis disponível e usado. O tamanho selecionado
+  tem de ser uma potência de dois entre 1 e 32 768. Os anéis reservam
+  espaço para os campos de índice de eventos. Cada área tem o seu
+  próprio endereço e precisa de memória fisicamente contígua quando
+  o núcleo conceder DMA. O dispositivo lê os descritores e o anel
+  disponível e escreve no anel usado.
+  [Virtio 1.2, secção 2.7](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)
 
 ### Posse de funções PCI e BAR (`arch::x86_64::pci::claim`) — INSTÁVEL
 Fornece: CLAUDE (issue #70, D-072). Usa: CODEX (drivers de dispositivos PCI, por exemplo o virtio-blk).

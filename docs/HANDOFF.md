@@ -2468,6 +2468,102 @@ Formato:
 - **Bloqueado por / à espera do Claude** — integração do #92 e
   contrato de atribuição de recursos. Falta validar em hardware real.
 
+### [2026-11-28] — CODEX (descoberta PCI de virtio-blk)
+
+- **Feito** — o descodificador localiza as quatro capacidades modernas
+  do virtio-blk e o multiplicador de notificação. O autoteste pode
+  identificar o dispositivo usando uma cópia convencional de 256 bytes.
+- **PRs abertos** — ramo `codex/fase9-virtio-blk-pci` sobre o #110.
+- **Testes/fuzzing** — 15 testes no host e em Miri. BIOS e UEFI release
+  reconheceram o dispositivo moderno, também com uma e1000e atrás de
+  ponte PCIe. O modo só legado em BIOS foi enumerado sem o marcador
+  moderno. Fmt, Clippy e actionlint passaram.
+- **Proteções de segurança alteradas** — valida o comprimento dos
+  descritores, o índice de BAR, o tamanho mínimo e duplicados. Sem
+  atribuição de recursos, MMIO, DMA ou unsafe novo.
+- **Próximo passo** — validar os descritores contra as capacidades
+  de BAR e implementar filas antes de fornecer o `ReadSectors` do #112.
+
+### [2026-11-28] — CODEX (limites dos registos virtio-blk)
+
+- **Feito** — o #113 verifica as quatro regiões contra comprimentos
+  de BAR de memória fornecidos pelo consumidor. Valida também a
+  largura e o alinhamento da notificação de 16 bits de uma fila.
+- **Testes/fuzzing** — 17 testes no host e em Miri, incluindo BAR
+  ausente, fronteira exata, largura em falta e multiplicador máximo.
+  O autoteste de descoberta PCI passou em QEMU BIOS e UEFI release.
+  Fmt e Clippy passaram.
+- **Proteções de segurança alteradas** — as somas e o produto são
+  calculados em 64 bits antes da validação. Sem unsafe novo.
+- **Bloqueado por / à espera do Claude** — as concessões BAR e o
+  contrato DMA da #70. Os limites foram verificados com concessões
+  sintéticas no host. O autoteste do convidado verifica a descoberta.
+
+### [2026-11-28] — CODEX (descoberta virtio-blk na base atual)
+
+- **Feito** — o #113 acompanha o #110 atualizado. A CI conserva a
+  ponte PCIe e o disco de teste só de leitura num convidado sem rede.
+- **Testes** — 17 testes no host e em Miri, fmt e Clippy. BIOS e UEFI
+  release descobriram o dispositivo virtio-blk moderno e a placa
+  atrás da ponte. BIOS com virtio-blk apenas legado não anunciou
+  configuração moderna.
+- **Proteções** — a descoberta usa apenas a configuração PCI.
+- **Pendente** — concessões de BAR e DMA descritas na #70 antes de
+  ligar o controlador e ler sectores do dispositivo.
+
+### [2026-11-29] — CODEX (virtio-blk moderno e legado)
+
+- **Feito** — atualizei o #113 sobre o `main` de `4411a18`.
+  A matriz de CI distingue um dispositivo moderno de um que só
+  tem a interface legada, e exige a presença de ambos os IDs
+  nos cenários correspondentes.
+- **Testes** — passaram 18 testes de PCI no host e os mesmos
+  18 em Miri, fmt, Clippy, actionlint e a compilação do crate
+  para `x86_64-unknown-none`. Quatro arranques QEMU release
+  confirmaram o modo moderno e o legado em BIOS e UEFI.
+  A shell em Ring 3 passou também em UEFI release.
+- **Pendente** — as capacidades desta etapa são lidas pela
+  configuração PCI. As concessões de BAR e DMA da #70
+  continuam necessárias para ler sectores e ligar o #112.
+
+### [2026-11-29] — CODEX (alinhamento dos registos virtio-blk)
+
+- **Feito** — o #113 valida os alinhamentos das regiões na leitura
+  das capacidades PCI e ao verificar os limites dos BARs. Para
+  notificações de 16 bits, aceita um multiplicador zero ou uma
+  potência de dois par.
+- **Testes** — 20 testes de PCI no host e em Miri, fmt, Clippy,
+  actionlint e compilação para `x86_64-unknown-none`. Em QEMU
+  10.0.13, os seis arranques release em BIOS e UEFI distinguiram
+  os modos moderno, só legado e de transição. O dispositivo de
+  transição anunciou capacidades modernas com o ID legado.
+- **Pendente** — a leitura de sectores aguarda os contratos de
+  BAR e DMA da #70.
+
+### [2026-11-29] — CODEX (fila dividida do virtio-blk)
+
+- **Feito** — o #113 calcula o tamanho e alinhamento da tabela
+  de descritores e dos anéis disponível e usado. A configuração
+  devolve as três áreas com requisitos independentes de memória.
+- **Testes** — 22 testes de PCI no host e em Miri, fmt, Clippy
+  e build do crate para `x86_64-unknown-none`. Os testes cobrem
+  todos os valores do campo de 16 bits e as dimensões no limite
+  de 32 768 entradas. Quatro arranques QEMU release verificaram
+  a descoberta PCI moderna e legada em BIOS e UEFI.
+- **Pendente** — ligar as concessões de BAR e DMA da #70 para
+  configurar a fila e verificar uma leitura de sectores.
+
+### [2026-11-29] — CODEX (#113, descoberta de virtio-blk)
+
+- **Feito** — atualizado o ramo sobre `3fccef7` e preservados os
+  registos de passagem de trabalho e o estado das tarefas.
+- **Testes** — Passaram 22 testes PCI no host. QEMU release confirmou
+  a descoberta PCI moderna em BIOS e UEFI e o dispositivo legado
+  em BIOS, sem o marcador de configuração moderna.
+  Passaram fmt, Clippy do workspace e actionlint.
+- **Pendente** — CI do rascunho #113 e ligação à API de DMA da Fase 9d-2
+  para ler sectores de um disco real ou emulado.
+
 ### [2026-11-28] — CODEX (revalidação da descoberta PCI)
 
 - **Feito** — o #110 foi atualizado sobre o `main`, que já inclui
