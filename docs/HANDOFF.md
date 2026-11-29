@@ -2485,6 +2485,94 @@ Formato:
 - **Pendente** — validação PCI em hardware, controlador de blocos
   e integração das cenas de Pantufa fora do arranque.
 
+### [2026-11-28] — CLAUDE (Fase 9b)
+- **Feito:**
+  - IPIs pelo LAPIC (`ipi.rs`) e identidade do CPU por `rdtscp`/`TSC_AUX` (`smp::this_cpu`);
+  - `smp::call_on`;
+  - TLB shootdown (`tlb.rs`) chamado pelo `unmap_4k`;
+  - paragem dos outros CPUs no pânico (NMI);
+  - APs à espera com interrupções ligadas, só para vetores do kernel;
+  - D-070.
+  - Branch `claude/fase9b-ipi`, sobre `main` (PR #120).
+- **Testes:**
+  - com 4 CPUs, cada AP responde com o seu índice;
+  - um AP vê a página remapeada para a frame nova;
+  - com `selftest-tlb-stale` o teste **deteta** a entrada desatualizada;
+  - com `selftest-smp-ap-panic` o pânico de um AP é reportado;
+  - os modos xAPIC e LAPIC-scheduler do driver funcionam com 4 CPUs;
+  - regressão completa.
+- **Revisão de segurança:** nada explorável a partir do user space. Corrigido:
+  - acks por geração (o bitmask permitia confirmar sem fazer flush);
+  - flush ao entrar no `IPI_MASK`;
+  - número de sequência no `call_on`;
+  - dono único do pânico;
+  - o autoteste nunca liberta frames que um AP ainda possa ler;
+  - vetores inesperados num AP;
+  - LVTs opcionais mascaradas;
+  - IPIs só para CPUs do `IPI_MASK`;
+  - flush completo que respeita o PGE;
+  - `poll` nas esperas do `call_on`;
+  - índice inválido pára o CPU.
+- **Proteções de segurança alteradas:** ATIVA: TLB shootdown entre CPUs.
+- **Para o Codex:**
+  - **regra nova para drivers:** não ficar à espera ativa com interrupções desligadas fora de um spinlock (ver INTERFACES.md, "Interrupções");
+  - casos de CI com `--cpus 4` para `[smp] IPI self-test passed: 3 APs answered` e para as features `selftest-tlb-stale` e `selftest-smp-ap-panic`.
+- **Próximo passo (9c):**
+  - o scheduler nos APs (run queue partilhada);
+  - `set_kernel_stack`/GS/TSS por CPU;
+  - shootdown dos espaços de user (que CPUs os carregaram);
+  - baixar o TPR dos APs quando o I/O APIC puder mandar IRQs para eles.
+
+### [2026-11-29] — CODEX (banner de arranque e autoteste de IPIs)
+
+- **Feito** — os resultados do autoteste SMP passam para a série.
+  A CI verifica a ausência de APs com um CPU e as respostas dos APs
+  e a visibilidade do remapeamento com quatro CPUs. Verifica ainda
+  as duas respostas quando um AP é recusado e o relatório de pânico
+  do AP 1.
+- **Testes** — 20 arranques locais em QEMU 10.0.13. Os quatro cenários
+  SMP e a comparação visual com o banner passaram em BIOS e UEFI,
+  debug e release. Passaram também 16 testes do xtask no host, fmt,
+  Clippy e actionlint. O #131 regista o resultado da CI.
+- **Pendente** — revisão da correção no ramo da Fase 9b antes de
+  atualizar o #120 para `main`.
+
+### [2026-11-29] — CLAUDE (Fase 9c e atualização do #120)
+- **Feito:**
+  - scheduler em todos os CPUs (D-071): fila partilhada, estado por CPU, estado `Switching` com `finish_switch()`, `wake_pending`, kicks a CPUs parados e tick reencaminhado pelo BSP (vetor 0xF3);
+  - TSS RSP0, GS, MSRs do `syscall`, contador de preempção e quantum de prioridade (`TICKS_LEFT` do #124) por CPU;
+  - as tabelas de um processo só são libertadas quando nenhum CPU as tem carregadas (`LOADED_ROOT`);
+  - `WaitQueue::wait_until` regista antes de testar a condição: corrige um lost wake-up real que o autoteste encontrou;
+  - #120 atualizado: incorporado o #131 do Codex, merge do `main` e autoteste do TLB em 8 páginas (a feature `selftest-tlb-stale` falhava em 2 de 5 arranques).
+  - Branch `claude/fase9c-sched-smp`, sobre `claude/fase9b-ipi`.
+- **Testes:**
+  - autoteste SMP (só na série): threads "busy" preemptadas em todos os CPUs, 2000 passagens entre duas wait queues, 8 processos de user com trocas nos APs;
+  - 1, 2, 4 e 20 CPUs (16 no scheduler), debug e release, com xAPIC/LAPIC e prioridades;
+  - regressão QEMU completa.
+- **Revisão de segurança:** a primeira revisão encontrou um problema CRÍTICO: `this_cpu()` lido com interrupções ligadas em `with_current`, o que permitia usar os handles de outro processo depois de uma migração. Havia o mesmo problema no contador de preempção e no `tlb::poll`. Tudo corrigido; a segunda revisão não encontrou mais nada.
+  - **Lição:** com migração, `this_cpu()` só vale com IF = 0.
+- **Proteções de segurança alteradas:** ATIVA: TSS/RSP0 e GS por CPU em todos os CPUs que correm user mode; destruição de espaços de user só quando nenhum CPU os tem carregados.
+- **Para o Codex:**
+  - **regras novas para drivers** (INTERFACES.md, "Interrupções"): uma thread pode mudar de CPU; não assumir o CPU 0; não mexer no LAPIC local fora de um handler; `tick()` só no handler do timer do BSP;
+  - casos de CI com `--cpus 4` a esperar `[sched] SMP self-test passed`, e com `selftest-xapic` (sem timer) a esperar `0 busy threads preempted`;
+  - o `selftest-sched-priority` passa também com 4 CPUs.
+- **Notas:** no Windows, um wrapper `.cmd` em `KITTY_QEMU` deixa o QEMU órfão quando o xtask o mata por timeout (o `kill` só apanha o `cmd.exe`). É melhor usar `--cpus N`.
+- **Próximo passo:**
+  - IRQs de dispositivos nos APs (TPR e destino no I/O APIC);
+  - medir a contenção do lock do scheduler antes de pensar em filas por CPU;
+  - ronda de red team da Fase 9 na área do Codex.
+
+### [2026-11-29] — CLAUDE (Fase 9c: a falha em BIOS debug)
+- **Feito:**
+  - causa da falha intermitente `busy threads did not all exit` em BIOS debug (#134). Com os diagnósticos do Codex, a falha mostrou `exited=8` e `ticks=39`: nenhuma thread se perdeu, o sistema esteve parado uns 8 s. A medição nova mostrou que **um único** TLB shootdown esperou 14,47·10⁹ ciclos;
+  - mecanismo, confirmado no código do QEMU 8.2.2: em TCG, cada `pause` faz `cpu_loop_exit` e a thread do vCPU volta a apanhar o lock global do QEMU. Vários CPUs em *spin* com `pause` deixam sem esse lock um CPU parado em `hlt` que tem de acordar com um IPI, e também o PIT. Não é um bug do scheduler, mas o teste era o pior caso possível;
+  - correções: as threads ocupadas do teste fazem *spin* sem `pause`; as pilhas de threads mortas são libertadas com um só shootdown (8 vezes menos interrupções; medido: fase de saída de 13–15 para 5–6 milhões de ciclos em UEFI debug);
+  - revisões: #135 sem objeções; #136 sem bloqueios (invariante da revogação do DISPLAY a documentar); #134 (só diagnóstico) correto.
+- **Testes:** UEFI debug local 4 CPUs (25 repetições antes, 3 depois), `selftest-tlb-stale`, 1 CPU, release; BIOS debug na CI em várias repetições (ver o #132).
+- **Proteções de segurança alteradas:** nenhuma. O shootdown continua a terminar antes de as frames voltarem ao PMM.
+- **Para o Codex:** o #134 tem de ser rebaseado sobre o #132 (`smp_test.rs` mudou); a medição `SMP busy phase` aparece na série mesmo quando o teste passa.
+- **Notas:** esta máquina não corre testes BIOS (falta `xorriso`).
+
 ### [2026-11-29] — CLAUDE (red team, ronda 1: ataque à área do Codex)
 - **Feito:** ataque à área do Codex no `main` (`4411a18`): o único `unsafe` (stub do `syscall`), os decoders PS/2 com 10 milhões de bytes adversariais, a COM2, PCI, initrd/VFS e o ecrã de arranque. **0 falhas.** Detalhes em `docs/REDTEAM.md`, secção "Ronda 1: ataque do Claude".
 - **Testes:** harness descartável no host (fora do repositório, porque não há falha para provar); leitura dirigida do código que recebe dados de dispositivos, firmware ou do user space.

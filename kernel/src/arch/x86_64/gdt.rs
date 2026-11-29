@@ -176,10 +176,10 @@ pub fn percpu_address_of(cpu: usize) -> Option<u64> {
     PERCPU.get(cpu).map(|b| b.0.get().addr() as u64)
 }
 
-/// The boot CPU's block. Only the boot CPU runs threads in Phase 9a, so the
-/// scheduler and the user-mode entry use this one.
+/// This CPU's block (Phase 9c: every CPU that runs threads has its own).
 pub fn percpu_address() -> u64 {
-    PERCPU[0].0.get().addr() as u64
+    let cpu = super::smp::this_cpu();
+    PERCPU.get(cpu).unwrap_or(&PERCPU[0]).0.get().addr() as u64
 }
 
 /// Operand of `lgdt`/`lidt`: 16-bit limit followed by a 64-bit base.
@@ -356,22 +356,26 @@ pub(crate) unsafe fn set_kernel_stack(top: u64) {
     if !INITIALIZED.load(Ordering::Acquire) {
         return;
     }
-    // Only the boot CPU runs threads in Phase 9a.
-    let tss = TABLES[0].tss.get();
+    // This CPU's TSS and block (Phase 9c): RSP0 is per CPU.
+    let cpu = super::smp::this_cpu();
+    let (Some(tables), Some(block)) = (TABLES.get(cpu), PERCPU.get(cpu)) else {
+        return;
+    };
+    let tss = tables.tss.get();
     // SAFETY: `tss` points to the live, initialised TSS static; taking a raw
     // pointer to one of its fields creates no reference.
     let rsp0 = unsafe { &raw mut (*tss).rsp[0] };
-    // SAFETY: on a single CPU with interrupts disabled nothing else reads or
-    // writes the TSS now (the CPU only reads RSP0 when a trap from ring 3 is
+    // SAFETY: this is the current CPU's own TSS (only this CPU writes it),
+    // and with interrupts disabled nothing else on it reads or writes it now (the CPU only reads RSP0 when a trap from ring 3 is
     // delivered, which cannot happen with IF=0). The field is only 4-byte
     // aligned in the packed struct, hence the unaligned write.
     unsafe { rsp0.write_unaligned(top) };
-    let slot = PERCPU[0]
+    let slot = block
         .0
         .get()
         .cast::<u64>()
         .wrapping_add(PERCPU_KERNEL_RSP / 8);
-    // SAFETY: `slot` is inside the live per-CPU block; with IF=0 on one CPU
-    // the `syscall` entry (the only other user) cannot run concurrently.
+    // SAFETY: `slot` is inside this CPU's live per-CPU block; with IF=0 the
+    // `syscall` entry on this CPU (the only other user) cannot run now.
     unsafe { slot.write_volatile(top) };
 }

@@ -129,20 +129,18 @@ impl KernelStack {
 
 impl Drop for KernelStack {
     fn drop(&mut self) {
-        let base = self.base();
-        vmm::with_kernel_space(|space| {
-            for i in 0..STACK_PAGES {
-                let Some(virt) = VirtAddr::new(base + i * PAGE_SIZE) else {
-                    continue;
-                };
-                if let Ok(phys) = space.unmap_4k(virt) {
-                    // SAFETY: every mapped stack page holds a frame turned
-                    // into a raw page-table reference by `new`; it has just
-                    // been unmapped, so this is its only owner.
-                    drop(unsafe { PhysFrame::from_raw(phys) });
-                }
-            }
+        // One shootdown for the whole stack, not one per page: with every
+        // CPU scheduling (Phase 9c) a dying thread would otherwise
+        // interrupt all of them STACK_PAGES times.
+        let frames = VirtAddr::new(self.base()).and_then(|start| {
+            vmm::with_kernel_space(|space| space.unmap_range_4k::<{ STACK_PAGES as usize }>(start))
         });
+        for phys in frames.into_iter().flatten().flatten() {
+            // SAFETY: every mapped stack page holds a frame turned into a
+            // raw page-table reference by `new`; it has just been unmapped
+            // and shot down on every CPU, so this is its only owner.
+            drop(unsafe { PhysFrame::from_raw(phys) });
+        }
         // Never reallocates: `new` reserved room for every slot.
         SLOTS.lock().free.push(self.slot);
     }
