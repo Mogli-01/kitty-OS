@@ -42,9 +42,13 @@ fn note_cpu() {
 
 fn busy() {
     STARTED.fetch_add(1, Ordering::AcqRel);
+    // No `spin_loop()` (PAUSE) here: under QEMU 8.2's TCG every PAUSE
+    // leaves the CPU loop and retakes QEMU's global lock, so several CPUs
+    // spinning on it starve a halted CPU (and the timer) of that lock for
+    // seconds; a TLB shootdown then waited over 14e9 cycles in CI. These
+    // threads only exist to hold a CPU; plain loads do that.
     while !STOP.load(Ordering::Acquire) {
         note_cpu();
-        core::hint::spin_loop();
     }
     EXITED.fetch_add(1, Ordering::AcqRel);
 }
