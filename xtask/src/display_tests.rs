@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 use crate::visual_test::{capture_frame, check_frame, monitor_write, quit};
-use crate::{Opts, Result, build_dir, build_kernel, qemu_media_command, root, run_cmd};
+use crate::{
+    BOOT_COMPLETE, Opts, Result, build_dir, build_kernel, qemu_media_command, root, run_cmd,
+};
 
 pub(super) fn run(opts: &Opts) -> Result<()> {
     if opts.expect_panic
@@ -110,6 +112,10 @@ fn exercise(guest: &mut Child, serial: &Path, output: &Path, mode: &str) -> Resu
         stage_log(guest, serial, stage)?;
         let frame = capture_frame(guest, &output.join(format!("{name}.ppm")))?;
         check_frame(&frame, color, true).map_err(|e| format!("{name} frame: {e}"))?;
+        if name == "second" {
+            // Confirm the boot scheduler is up before revoking DISPLAY.
+            stage_log(guest, serial, BOOT_COMPLETE)?;
+        }
         monitor_write(guest, b"sendkey spc\n")?;
     }
     let log = stage_log(guest, serial, "[display-test] console restored")?;

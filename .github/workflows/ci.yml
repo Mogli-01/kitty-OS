@@ -324,10 +324,10 @@ jobs:
           run_case pit-scheduler --features selftest-pit-driver \
             --expect '[pit] driver preempted a busy thread twice' \
             --expect '[sched] cooperative self-test passed'
+          cargo xtask test-visual "${flags[@]}"
           run_case framebuffer-cache --features selftest-fb-lease \
             --expect '[mm] framebuffer HHDM self-test passed: writable, NX, supervisor, write-combining' \
             --expect '[boot] framebuffer lease self-test passed'
-          cargo xtask test-visual "${flags[@]}"
           cargo xtask test-display "${flags[@]}"
           controller='[irq] interrupts enabled (controller: 8259 PIC)'
           cargo xtask test-keyboard "${flags[@]}" --expect "$controller"

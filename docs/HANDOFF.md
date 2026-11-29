@@ -2515,7 +2515,11 @@ Formato:
   cópia, acesso sem handle e erro no destino antes de repetir a
   chamada. Passaram o banner e a shell nos dois firmwares em release,
   Pantufa em UEFI release, o autoteste da lease com quatro vCPUs,
-  55 testes de host, Clippy, fmt e actionlint.
+  55 testes de host, Clippy, fmt e actionlint. A shell passou também
+  em BIOS debug sem VGA.
+- **Integração local** — a combinação com o #134 passou em UEFI
+  release com quatro vCPUs. A série confirmou o arranque do scheduler
+  SMP antes do fecho e da saída do dono do ecrã.
 - **Proteções** — o núcleo empresta os píxeis só ao desenhar. A
   lease permanece com o espaço de endereçamento durante a concessão.
   As escritas WC são ordenadas antes de mudar de dono.

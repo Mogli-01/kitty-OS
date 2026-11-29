@@ -175,7 +175,7 @@ impl FramebufferLease {
     /// Draws a rectangle, clipped to the visible framebuffer.
     pub fn fill_rect(&mut self, x: usize, y: usize, width: usize, height: usize, pixel: u32) {
         if let Some(fb) = self.fb.as_mut() {
-            crate::sync::preempt::without(|| {
+            crate::sync::without_preemption(|| {
                 fb.fill_rect(x, y, width, height, pixel);
                 crate::arch::x86_64::cpu::finish_wc_writes();
             });
@@ -186,7 +186,7 @@ impl FramebufferLease {
     /// must not sleep or yield. Outstanding WC stores are ordered before
     /// this thread can migrate.
     pub fn with_pixels_mut<R>(&mut self, f: impl FnOnce(&mut [u8]) -> R) -> R {
-        crate::sync::preempt::without(|| {
+        crate::sync::without_preemption(|| {
             let pixels = self
                 .fb
                 .as_mut()
@@ -202,7 +202,7 @@ impl FramebufferLease {
     }
 
     pub(crate) fn scrub_for_display(&mut self) -> bool {
-        crate::sync::preempt::without(|| {
+        crate::sync::without_preemption(|| {
             self.fb.as_mut().is_some_and(FrameBuffer::scrub_for_display)
         })
     }
@@ -221,7 +221,7 @@ impl Drop for FramebufferLease {
         let earlier = core::mem::replace(&mut CONSOLES.lock().pending, fresh);
         // 2. Redraw without the lock: only the last screenful of text, so
         //    there is no scrolling.
-        let mut console = crate::sync::preempt::without(|| {
+        let mut console = crate::sync::without_preemption(|| {
             let console = FbConsole::new(fb);
             crate::arch::x86_64::cpu::finish_wc_writes();
             console
@@ -236,7 +236,7 @@ impl Drop for FramebufferLease {
             .filter(|&(_, &(ch, _))| ch == '\n')
             .nth(console.rows().saturating_sub(1))
             .map_or(0, |(i, _)| i + 1);
-        crate::sync::preempt::without(|| {
+        crate::sync::without_preemption(|| {
             replay(&mut console, earlier.iter().skip(skip));
             crate::arch::x86_64::cpu::finish_wc_writes();
         });
