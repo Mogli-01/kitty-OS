@@ -204,6 +204,14 @@ pub fn arch::irq::unregister_isa(line: u8) -> Result<(), IrqError>;
   espúrios (IRQ7/IRQ15 do PIC, vetor 0xFF do APIC) nunca chegam ao handler.
 - `connect_isa` de um controlador só pode devolver vetores 0x20–0xEF
   (senão `ControllerError`).
+- **Desde a 9b (vários CPUs):**
+  - os vetores 0xF1 e 0xF2 são IPIs do núcleo (`register_internal` recusa-os);
+  - **nenhum código pode ficar à espera ativa com interrupções desligadas fora de um spinlock** durante mais do que uns milissegundos: os outros CPUs esperam pela resposta dele ao TLB shootdown, e ao fim de alguns segundos o kernel entra em pânico. Esperar num `SpinLock`/`IrqSpinLock` está bem, porque a espera atende os pedidos.
+- **Desde a 9c (threads em todos os CPUs, D-071):**
+  - o vetor 0xF3 também é do núcleo (reschedule);
+  - **uma thread pode mudar de CPU** em qualquer preempção. Um driver não pode assumir que corre no CPU 0, nem guardar "o CPU atual" e usá-lo depois com interrupções ligadas;
+  - os handlers de IRQs de dispositivos continuam a correr só no BSP (os APs têm TPR = 0xE0). Uma thread de um driver **não** deve mexer no LAPIC local (timer, EOI) fora do handler: pode estar noutro CPU;
+  - o `tick()` do scheduler só pode ser chamado pelo handler do timer do BSP; o núcleo passa-o aos outros CPUs.
 
 **Fontes locais do APIC (issue #36):**
 ```rust
@@ -476,6 +484,7 @@ pub fn wake_all(&self) -> usize;                       // também em handlers de
 - Marcadores: `[sched] wait queue self-test passed`; com `selftest-preempt`,
   `idle + wake from IRQ work` (a thread de arranque dorme na thread idle e é
   acordada pelo handler do timer).
+- **Desde a 9c:** `wait_until` regista a thread na fila **antes** de testar a condição. Um `wake_*` que chegue entre o teste e o bloqueio já não se perde (era um lost wake-up real com vários CPUs, encontrado pelo autoteste).
 
 ### Fase 6: processos, syscalls, consola e INPUT — DESENHO
 Contrato completo em **`docs/FASE6.md`** (issues #46 e #50): ABI das
@@ -815,8 +824,22 @@ Fornece: CLAUDE (`kernel/src/arch/x86_64/smp.rs`). Usa: a CI.
   - `S`: não arrancados (acima de 16, ID ≥ 0xFF ou sem memória);
   - `T`: não responderam a tempo.
   - Com 1 CPU: `[smp] 1 of 1 CPUs online (0 refused, 0 skipped, 0 silent)`.
+- **Desde a 9b:**
+  - com IPIs, os APs ficam à espera com interrupções ligadas, só para vetores do kernel (TPR 0xE0);
+  - a porta série regista `[smp] IPI self-test passed: N APs answered, TLB shootdown made a remap visible (...)`, ou `[smp] IPI self-test skipped (no AP serves IPIs)` com 1 CPU;
+  - sem LAPIC utilizável ou sem `rdtscp`, a linha `[smp]` acaba em `-- APs parked without IPIs`.
+- **Desde a 9c:** depois dos autotestes, os APs entram no scheduler. Marcador (só na série) com mais de 1 CPU: `[sched] SMP self-test passed: N CPUs schedule, threads ran on M, ... cross-CPU hand-offs, 8 user processes (...)`. Com 1 CPU não há linha nova (o ecrã de arranque já não tem espaço: uma linha a mais tira o banner do teste visual).
+  Antes dele, também só na série: `[sched] SMP busy phase: start N cycles, exit N cycles; TLB: N shootdowns, initiators waited N cycles, longest N` (medição, sem endereços). Se `longest` se aproximar de 2·10¹⁰, um CPU deixou de responder aos IPIs.
+- **TLB desde a 9c:** `AddressSpace::unmap_range_4k::<N>` desmapeia N páginas com **um** shootdown (as pilhas de threads usam-no). Pedidos com mais de 32 páginas viram flush total.
+- **Features de teste da 9b:**
+  - `selftest-tlb-stale` desliga o shootdown e espera `an AP kept a stale entry`; prova que o teste deteta a falha. Com esta feature os APs **não** entram no scheduler (sem shootdown, correr threads neles seria inseguro);
+  - `selftest-smp-ap-panic`: o AP 1 entra em pânico. Usa `--expect-panic` e espera `AP panic self-test`.
 - **Feature de teste** `selftest-smp-refuse`: o primeiro AP recebe um APIC ID esperado errado e tem de recusar. Com 4 CPUs: `3 of 4 CPUs online (1 refused, ...)`.
-- **Para a CI (Codex):** casos com `-smp 4` (como no #111) a esperar `4 of 4 CPUs online`, e com `-smp 4` mais `selftest-smp-refuse` a esperar `1 refused`.
+- **Para a CI (Codex):** com um CPU, o autoteste regista a ausência de
+  APs que atendam IPIs. Com quatro CPUs, confirma três respostas e a
+  visibilidade do remapeamento. Com `selftest-smp-refuse`, confirma
+  duas respostas depois de um AP ser recusado. O ensaio de pânico confirma
+  os quatro CPUs online, o motivo na série e o código de saída de pânico.
 
 ### KASLR (Fase 8c, D-068)
 Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine) e a CI.
