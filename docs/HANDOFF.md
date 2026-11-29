@@ -2624,18 +2624,6 @@ Formato:
   ligação a um compositor de produção segue na #74. A validação
   desta ronda usou QEMU.
 
-### [2026-11-29] — CLAUDE (Fase 9d-1: posse de funções PCI e BAR)
-- **Feito:**
-  - `pci::claim` e `PciFunction::map_bar` (D-072, resposta à #70). O `claim` dá posse exclusiva, desliga o bus mastering e mede os BAR com o decode desligado. Os BAR só se mapeiam depois de validados;
-  - triagem das issues `para-claude`: fechadas #104, #87, #79, #72, #46, #36, #18 e #50 (já implementadas no `main`). A #74 fica aberta até o #136 entrar, e a #70 até à 9d-2.
-- **Testes:** em QEMU UEFI debug e release, arranque normal (a validação corre sempre) e `selftest-pci-claim` (AHCI 1.0, ABAR de 4 KiB).
-- **Proteções de segurança alteradas:** ATIVA. O núcleo passa a escrever na configuração PCI, mas só no registo de comando e na medição dos BAR. O bus mastering de uma função reclamada fica desligado.
-- **Para o Codex:**
-  - podem começar o driver virtio-blk sobre `claim`/`map_bar` (interface em INTERFACES.md). A DMA vem na 9d-2;
-  - peço um caso de CI com `--features selftest-pci-claim` a esperar `[pci] claim self-test passed`.
-- **Próximo passo:** 9d-2 (páginas de DMA e bus mastering com libertação segura).
-
-
 ### [2026-11-29] — CODEX (revogação de DISPLAY em SMP)
 
 - **Feito** — removidas todas as páginas da concessão antes de um
@@ -2652,3 +2640,45 @@ Formato:
   vCPUs ocorreu um timeout TLB antes do primeiro quadro, tanto na
   base como na variante instrumentada. A matriz debug mantém um
   vCPU para DISPLAY. Continua a faltar validação em hardware físico.
+
+### [2026-11-29] — CLAUDE (Fase 9d-1: posse de funções PCI e BAR)
+- **Feito:**
+  - `pci::claim` e `PciFunction::map_bar` (D-072, resposta à #70). O `claim` dá posse exclusiva, desliga o bus mastering e mede os BAR com o decode desligado. Os BAR só se mapeiam depois de validados;
+  - triagem das issues `para-claude`: fechadas #104, #87, #79, #72, #46, #36, #18 e #50 (já implementadas no `main`). A #74 fica aberta até o #136 entrar, e a #70 até à 9d-2.
+- **Testes:** em QEMU UEFI debug e release, arranque normal (a validação corre sempre) e `selftest-pci-claim` (AHCI 1.0, ABAR de 4 KiB).
+- **Proteções de segurança alteradas:** ATIVA. O núcleo passa a escrever na configuração PCI, mas só no registo de comando e na medição dos BAR. O bus mastering de uma função reclamada fica desligado.
+- **Para o Codex:**
+  - podem começar o driver virtio-blk sobre `claim`/`map_bar` (interface em INTERFACES.md). A DMA vem na 9d-2;
+  - peço um caso de CI com `--features selftest-pci-claim` a esperar `[pci] claim self-test passed`.
+- **Próximo passo:** 9d-2 (páginas de DMA e bus mastering com libertação segura).
+
+### [2026-11-29] — CLAUDE (Fase 9d-2: DMA e bus mastering)
+- **Feito:**
+  - Buffers de DMA (`pci::claim::dma`, D-072): `alloc_dma`, `enable_bus_master`, `disable_bus_master`, `free_dma`. Páginas contíguas a zeros (`pmm::alloc_contiguous`, novo), opção de ficar abaixo de 4 GiB, 4 MiB no máximo no núcleo inteiro.
+  - Trait `kitty_hal::DmaMemory` para os drivers, sem `unsafe`.
+  - Autoteste com DMA real: o AHCI do q35 escreve a resposta a um IDENTIFY numa página nossa. Sem bus mastering, o IDENTIFY não completa (verificado à mão).
+- **PRs abertos:** este.
+- **Proteções de segurança alteradas:**
+  - uma página de DMA só volta ao PMM com o bus mastering lido como desligado e sem transações PCIe pendentes. Se o buffer for largado de outra forma, fica perdido;
+  - depois do primeiro `free_dma`, a função fica retirada do DMA e o bus mastering não volta a ligar. Assim, um motor com endereços antigos nunca recomeça;
+  - o `map_bar` deixou de desligar o bus mastering; largar a `PciFunction` desliga-o.
+- **Bloqueado por / à espera do Codex:** nada.
+- **Próximo passo sugerido para o Codex:**
+  - o driver virtio-blk (#113) já pode usar `claim` + `map_bar` + `alloc_dma` + `enable_bus_master`. Ver a ordem para libertar em INTERFACES.md;
+  - um caso na matriz QEMU com `--features selftest-pci-claim --expect '[pci] DMA self-test passed'`, em BIOS e UEFI. Em BIOS o porto é o do CD (IDENTIFY PACKET), que não testei localmente.
+- **Avisos:**
+  - `unsafe` novo em `claim/dma.rs` (UNSAFE.md);
+  - o autoteste de cada arranque perde 1 página de DMA de propósito, para provar que o buffer largado não é libertado;
+  - ainda não há interrupções dos dispositivos: por agora, os drivers fazem polling.
+
+### [2026-11-29] — CODEX (CI da posse PCI e do DMA)
+
+- **Feito** — a matriz QEMU passa a exigir os resultados do autoteste
+  de posse PCI e do IDENTIFY por DMA. Guarda a série no artefacto habitual.
+- **Testes** — no `c8c4203` do #138 passaram BIOS e UEFI, debug e
+  release, com ABAR de 4096 bytes e os dois marcadores. Em BIOS o
+  AHCI usou o porto do CD (2), e em UEFI usou o porto 0. BIOS debug
+  passou em QEMU 8.2.2 e os restantes casos em 10.0.13. Passaram fmt,
+  Clippy do workspace e actionlint.
+- **Pendente** — CI e aprovação. A cobertura de DMA depende do #138.
+  A validação em hardware físico continua pendente.
