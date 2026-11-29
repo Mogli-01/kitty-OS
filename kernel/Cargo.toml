@@ -81,6 +81,8 @@ selftest-ps2-keyboard = ["selftest-ps2-input"]
 selftest-initrd = []
 selftest-pci-enumeration = []
 selftest-virtio-blk-pci = ["selftest-pci-enumeration"]
+# Map modern virtio common registers through the PCI ownership API.
+selftest-virtio-blk-mmio = ["selftest-virtio-blk-pci"]
 
 [dependencies]
 kitty-pantufa = { path = "../art/pantufa", optional = true }

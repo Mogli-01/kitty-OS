@@ -47,8 +47,58 @@ fn probe_virtio_block(address: kitty_pci::Address) {
         .ok()
         .and_then(|()| kitty_pci::ConfigSpace::parse(&snapshot).ok());
     if let Some(config) = config
-        && let Ok(Some(_)) = config.virtio_block_layout()
+        && let Ok(Some(layout)) = config.virtio_block_layout()
     {
         crate::kprintln!("[pci] virtio-blk modern configuration discovered");
+        #[cfg(feature = "selftest-virtio-blk-mmio")]
+        assert!(
+            probe_virtio_common(address, layout),
+            "virtio-blk MMIO self-test failed"
+        );
+        #[cfg(not(feature = "selftest-virtio-blk-mmio"))]
+        let _ = layout;
     }
+}
+
+/// Opt-in QEMU test: claims only a discovered modern virtio-blk endpoint.
+#[cfg(feature = "selftest-virtio-blk-mmio")]
+fn probe_virtio_common(address: kitty_pci::Address, layout: kitty_pci::VirtioBlockLayout) -> bool {
+    use crate::arch::x86_64::pci::claim::{Bar, claim};
+    use kitty_hal::RegisterBlock;
+
+    let Ok(address) = PciAddress::new(address.bus, address.device, address.function) else {
+        return false;
+    };
+    let Ok(mut function) = claim(address) else {
+        return false;
+    };
+    let lengths = core::array::from_fn(|index| match function.bar(index) {
+        Bar::Memory { len, .. } => Some(len),
+        _ => None,
+    });
+    if layout.validate_bar_lengths(&lengths).is_err() {
+        return false;
+    }
+    let Ok(registers) = function.map_bar(usize::from(layout.common.bar)) else {
+        return false;
+    };
+    if registers.read8(registers.len()).is_some()
+        || registers.read16(1).is_some()
+        || registers.write8(registers.len(), 0).is_some()
+        || registers.write16(1, 0).is_some()
+    {
+        return false;
+    }
+    let Some(common) = layout.common_config(&registers) else {
+        return false;
+    };
+    // Device writes remain disabled throughout this read-only probe.
+    if common.num_queues == 0 || function.bus_master_enabled() != Ok(false) {
+        return false;
+    }
+    crate::console::debug_print(format_args!(
+        "[pci] virtio-blk common MMIO verified: {} queues, status {:#04x}, MSI-X config {:#06x}\n",
+        common.num_queues, common.status, common.msix_config
+    ));
+    true
 }

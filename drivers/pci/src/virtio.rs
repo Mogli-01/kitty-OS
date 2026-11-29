@@ -1,4 +1,4 @@
-//! Read-only discovery of modern virtio-blk registers and split queue layout.
+//! Discovery of modern virtio-blk registers and split queue layout.
 
 use crate::{CapabilityError, ConfigSpace, Header, Layout};
 
@@ -82,7 +82,33 @@ pub enum VirtioBoundsError {
     InvalidNotificationOffset,
 }
 
+/// Read-only state of the common virtio configuration (Virtio 1.2, 4.1.4.3).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VirtioBlockCommon {
+    pub status: u8,
+    pub num_queues: u16,
+    pub msix_config: u16,
+}
+
 impl VirtioBlockLayout {
+    /// Reads byte and word registers from the BAR containing `common`.
+    /// The caller validates the layout against the function's BAR grants
+    /// before passing the corresponding register capability here.
+    pub fn common_config(
+        &self,
+        common_bar: &impl kitty_hal::RegisterBlock,
+    ) -> Option<VirtioBlockCommon> {
+        if self.common.length < COMMON_MIN || !self.common.offset.is_multiple_of(CONFIG_ALIGNMENT) {
+            return None;
+        }
+        let base = u64::from(self.common.offset);
+        Some(VirtioBlockCommon {
+            status: common_bar.read8(base + 20)?,
+            num_queues: common_bar.read16(base + 18)?,
+            msix_config: common_bar.read16(base + 16)?,
+        })
+    }
+
     /// Check every region against lengths supplied by the memory BAR grants
     /// for this function. Use `None` for unavailable or non-memory slots,
     /// including the upper half of a 64-bit BAR.
