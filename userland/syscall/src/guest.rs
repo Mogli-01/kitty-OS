@@ -1,6 +1,7 @@
 use core::arch::asm;
 
 use super::{DisplayInfo, Error, Grant, Handle, HandleInfo, InputEvent, ProcessStatus, Rights};
+use super::{MAX_WAIT_OBJECTS, ReadyObjects, WaitTimeout};
 
 const EXIT: u64 = 0;
 const YIELD: u64 = 1;
@@ -17,6 +18,7 @@ const PROCESS_SPAWN: u64 = 11;
 const PROCESS_STATUS: u64 = 12;
 const INPUT_READ: u64 = 13;
 const DISPLAY_MAP: u64 = 14;
+const OBJECT_WAIT: u64 = 22;
 
 fn syscall(number: u64, [a, b, c, d]: [u64; 4]) -> Result<u64, Error> {
     let result: i64;
@@ -116,9 +118,28 @@ pub fn console_read(handle: Handle, buffer: &mut [u8]) -> Result<usize, Error> {
     )
 }
 
-/// Monotonic milliseconds. The current kernel reserves this syscall.
+/// Monotonic nanoseconds since the scheduler timer started.
+/// Returns `Error::NOT_FOUND` when no timer is available.
 pub fn clock_now() -> Result<u64, Error> {
     syscall(CLOCK_NOW, [0; 4])
+}
+
+/// Polls or waits for up to 32 channels and input handles to become ready.
+/// Each bit corresponds to a position in `handles`. No event is consumed.
+pub fn object_wait(handles: &[Handle], timeout: WaitTimeout) -> Result<ReadyObjects, Error> {
+    if handles.len() > MAX_WAIT_OBJECTS {
+        return Err(Error::TOO_BIG);
+    }
+    let bits = syscall(
+        OBJECT_WAIT,
+        [
+            handles.as_ptr() as u64,
+            handles.len() as u64,
+            timeout.milliseconds()?,
+            0,
+        ],
+    )?;
+    ReadyObjects::from_kernel(bits, handles.len())
 }
 
 /// Fills at most 512 bytes with randomness from the kernel per call.

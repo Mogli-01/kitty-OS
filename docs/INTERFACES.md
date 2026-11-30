@@ -1108,6 +1108,10 @@ Fornece: CLAUDE (`kernel/src/time.rs`, `kernel/src/proc/wait.rs`, `sched::wait::
   - um processo morto enquanto espera acaba na mesma.
 - O compositor pode incluir na mesma espera os 24 canais de clientes,
   o canal de controlo e o INPUT previstos na D-077.
+- Em `kitty-syscall`, `object_wait` recebe uma lista de `Handle` e um
+  `WaitTimeout`. Uma duração finita é arredondada para cima ao
+  milissegundo. O resultado `ReadyObjects` pode ser consultado por
+  posição ou como máscara `u32`.
 - **Marcador:** `[wait] self-test passed: clock_now, object_wait masks and timeout, blocked waiter woken by another process and killable`, em cada arranque.
 
 ### INPUT: `input::push` e `input_read` (Fase 6e) — INSTÁVEL
