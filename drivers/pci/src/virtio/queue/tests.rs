@@ -410,3 +410,48 @@ fn reads_both_capacity_words_only_when_the_generation_is_stable() {
     assert_eq!(layout().read_capacity(&device, &device, 3), None);
     assert_eq!(device.generation.get(), 4);
 }
+
+#[test]
+fn owned_queue_moves_between_calls_and_returns_its_dma_grant() {
+    let bytes = core::array::from_fn(|_| Cell::new(0));
+    let memory = Memory {
+        bytes: &bytes,
+        base: PHYSICAL,
+        len: 1024,
+    };
+    let device = Device::new(&bytes, Completion::Good);
+    let mut queue = OwnedVirtioBlockQueue::from_dma(memory, 128)
+        .unwrap_or_else(|(_, error)| panic!("{error:?}"));
+    queue.configure(&device, &layout()).unwrap();
+    let mut out = [0; BLOCK_SECTOR_BYTES];
+    queue.read_sector(2, &mut out, &device, 0x2000, 2).unwrap();
+    // Moving the queue does not invalidate its internally owned grant.
+    let mut moved = queue;
+    moved.read_sector(3, &mut out, &device, 0x2000, 2).unwrap();
+    assert!(
+        out.iter()
+            .enumerate()
+            .all(|(i, byte)| *byte == ((3 * 17 + i) % 251) as u8)
+    );
+    let memory = moved.into_dma();
+    assert_eq!(memory.device_address(0), Some(PHYSICAL));
+    assert_eq!(memory.read16(130), Some(2));
+}
+
+#[test]
+fn owned_initialization_returns_the_grant_on_failure() {
+    let bytes = core::array::from_fn(|_| Cell::new(0xA5));
+    let memory = Memory {
+        bytes: &bytes,
+        base: PHYSICAL,
+        len: 1024,
+    };
+    let (mut memory, error) = match OwnedVirtioBlockQueue::from_dma(memory, 0) {
+        Err(failure) => failure,
+        Ok(_) => panic!("zero capacity was accepted"),
+    };
+    assert_eq!(error, VirtioQueueError::Capacity);
+    assert_eq!(memory.read8(0), Some(0xA5));
+    memory.write8(0, 7).unwrap();
+    assert_eq!(bytes[0].get(), 7);
+}

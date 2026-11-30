@@ -85,3 +85,39 @@ pub trait DmaMemory {
     /// Writes a 64-bit value.
     fn write64(&mut self, offset: u64, value: u64) -> Option<()>;
 }
+
+/// A mutable loan preserves the same bounds, alignment and access rules as
+/// the DMA capability it borrows. This allows drivers to use the same queue
+/// implementation with an owned grant or a temporary mutable loan.
+impl<M: DmaMemory + ?Sized> DmaMemory for &mut M {
+    fn len(&self) -> u64 {
+        (**self).len()
+    }
+    fn device_address(&self, offset: u64) -> Option<u64> {
+        (**self).device_address(offset)
+    }
+    fn read8(&self, offset: u64) -> Option<u8> {
+        (**self).read8(offset)
+    }
+    fn read16(&self, offset: u64) -> Option<u16> {
+        (**self).read16(offset)
+    }
+    fn read32(&self, offset: u64) -> Option<u32> {
+        (**self).read32(offset)
+    }
+    fn read64(&self, offset: u64) -> Option<u64> {
+        (**self).read64(offset)
+    }
+    fn write8(&mut self, offset: u64, value: u8) -> Option<()> {
+        (**self).write8(offset, value)
+    }
+    fn write16(&mut self, offset: u64, value: u16) -> Option<()> {
+        (**self).write16(offset, value)
+    }
+    fn write32(&mut self, offset: u64, value: u32) -> Option<()> {
+        (**self).write32(offset, value)
+    }
+    fn write64(&mut self, offset: u64, value: u64) -> Option<()> {
+        (**self).write64(offset, value)
+    }
+}

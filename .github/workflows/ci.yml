@@ -438,6 +438,10 @@ jobs:
               echo 'Invalid disk unexpectedly passed the GPT/FAT32 read test' >&2
               exit 1
             fi
+            truncate -s 0 "$KITTY_TEST_DISK"
+            KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
+              run_case virtio-storage-empty --features selftest-virtio-storage --expect-panic \
+              --expect '[pci] virtio-blk read test failed: queue initialization refused'
           fi
           shell_flags=(--cpus 1)
           if [[ "$PROFILE" == release ]]; then shell_flags=(--cpus 4 --pantufa); fi

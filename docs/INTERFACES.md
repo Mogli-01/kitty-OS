@@ -470,7 +470,15 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   `VirtioBlockQueue::new(&mut dma, capacity)` prepara uma fila dividida
   de oito entradas numa concessão `DmaMemory` contígua, alinhada a
   16 bytes e com pelo menos 753 bytes. O chamador conserva a posse
-  dessa memória. Há apenas um pedido de leitura pendente, com três
+  dessa memória. É o alias emprestado de `OwnedVirtioBlockQueue<&mut M>`.
+  Para conservar a fila num controlador, usar
+  `OwnedVirtioBlockQueue::from_dma(dma, capacity)`: a fila recebe a
+  concessão por valor e devolve `(dma, erro)` se a inicialização falhar.
+  `into_dma` recupera a concessão para o teardown; não pára o dispositivo
+  nem autoriza libertar ou reutilizar memória com DMA ainda ativa.
+  O núcleo confirma reset e bus mastering desligado antes de `free_dma`,
+  também quando a construção da fila é recusada por capacidade zero.
+  Há apenas um pedido de leitura pendente, com três
   descritores fixos: cabeçalho, dados e estado. Não envia escritas.
   `configure(common, &layout)` exige FEATURES_OK sem DRIVER_OK e devolve
   queue_notify_off. O chamador usa `queue_notify_bar_offset`, ativa
@@ -525,6 +533,9 @@ impl kitty_hal::DmaMemory for DmaBuffer { /* len, device_address, read8..64(&sel
 - **Bus mastering:** fica **desligado** desde o `claim`. Só o dono o liga, com `enable_bus_master`. O `map_bar` não lhe mexe. Largar a `PciFunction` desliga-o.
 - **DMA (9d-2):**
   - `alloc_dma` dá páginas contíguas a zeros, arredondadas a 4 KiB: no máximo 256 KiB por buffer e 4 MiB vivos no núcleo inteiro. `Below4G` para dispositivos de 32 bits.
+  - `&mut M` implementa `DmaMemory` quando `M` o implementa, delegando
+    todos os acessos na mesma concessão. O empréstimo conserva limites,
+    alinhamento, endereço e exclusividade de escrita.
   - O driver só usa o trait `kitty_hal::DmaMemory`: acessos voláteis, alinhados e com limites; `None` se estiverem fora. `device_address(offset)` dá o endereço para os descritores: é **físico**, só pode aparecer na série.
   - **Antes de ligar:** parar todos os motores que o firmware possa ter deixado ligados. O bus mastering vale para a função inteira.
   - **Ordem para libertar:** parar o dispositivo, `disable_bus_master()`, depois `free_dma(buffer)`. Com o bus mastering ligado, o `free_dma` devolve `Err((buffer, BusMasterOn))`.
