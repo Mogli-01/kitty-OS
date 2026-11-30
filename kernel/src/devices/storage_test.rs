@@ -65,9 +65,27 @@ fn verify(device: impl ReadSectors) -> Result<HeaderCopy, &'static str> {
     let gpt = Gpt::read(disk, sector_bytes).map_err(|_| "invalid GPT")?;
     let partition = gpt.partition(1).ok_or("missing test partition")?;
     let volume = Fat32::mount(partition).map_err(|_| "cannot mount FAT32")?;
-    let mut file = volume
-        .open("/KITTY.TXT")
-        .map_err(|_| "cannot open test file")?;
+    verify_file(&volume)?;
+    Ok(gpt.header_copy())
+}
+
+fn verify_file(fs: &impl kitty_vfs::FileSystem) -> Result<(), &'static str> {
+    use kitty_vfs::{EntryInfo, Kind, ReadOnlyFile};
+
+    let mut found = false;
+    for entry in fs.read_dir("/").map_err(|_| "cannot list test directory")? {
+        let entry = entry.map_err(|_| "cannot read test directory entry")?;
+        if entry.name().eq_ignore_ascii_case("KITTY.TXT") && entry.kind() == Kind::File {
+            found = true;
+        }
+    }
+    if !found {
+        return Err("test file missing from VFS directory");
+    }
+    let mut file = fs.open("/KITTY.TXT").map_err(|_| "cannot open test file")?;
+    if file.len() != (2 * SECTOR_BYTES + 4) as u64 || file.is_empty() {
+        return Err("unexpected VFS file length");
+    }
     let mut data = [0; SECTOR_BYTES + 8];
     let count = file
         .read_at((SECTOR_BYTES - 4) as u64, &mut data)
@@ -83,7 +101,10 @@ fn verify(device: impl ReadSectors) -> Result<HeaderCopy, &'static str> {
     if file.read_at(eof, &mut data) != Ok(0) {
         return Err("read past the end of the test file");
     }
-    Ok(gpt.header_copy())
+    crate::console::debug_print(format_args!(
+        "[vfs] filesystem interface verified: directory, file, length and EOF\n"
+    ));
+    Ok(())
 }
 
 #[cfg(feature = "selftest-virtio-storage")]

@@ -3109,3 +3109,31 @@ Formato:
 - **Pendente** — CI do novo head do #112. O mount permanente no VFS
   e a exposição a processos normais ainda não estão implementados.
   Estes ensaios são locais em QEMU, não validação de hardware real.
+
+
+### [2026-11-30] — CODEX (interface comum para os backends VFS)
+
+- **Integração** — os quatro workflows de main `b95a5e1` (#146)
+  passaram. O #112 foi integrado em `99bf73f` após 21 checks verdes
+  em `2c08a8a`; CI dessa main ainda em curso.
+- **Feito** — `FileSystem`, `ReadOnlyFile` e `EntryInfo` permitem usar
+  initrd e FAT32 através das mesmas operações, com vistas emprestadas,
+  comprimento de 64 bits e erros comuns. Conservam diagnósticos de
+  integridade e terminam a iteração após erro de leitura. As APIs
+  inerentes anteriores permanecem disponíveis. O ensaio GPT/FAT32
+  usa agora esta interface para listar a raiz e validar ficheiro,
+  comprimento, conteúdo e EOF. Implementação inicial em `cc2e2e1`.
+- **Testes locais** — 13 testes VFS no host e em Miri, incluindo
+  falhas de I/O e cadeias/entradas inválidas; fmt, Clippy do workspace
+  e do kernel com todas as features, actionlint e diff. O novo
+  marcador passou com GPT principal e de reserva em BIOS/UEFI
+  debug/release no QEMU 10.0.13 e GPT de reserva em BIOS release
+  no QEMU 8.2.2. Passaram ainda a imagem initrd com GPT de reserva
+  em UEFI release e a shell release com Pantufa e quatro CPUs.
+- **Proteções** — sem unsafe novo. Uma dependência interna de
+  kitty-vfs para kitty-fat32; nenhuma dependência externa nova.
+  O contrato exige dados estáveis e verificação de capacidades pelo
+  kernel. Leituras que falhem podem ter escrito parte do destino.
+- **Pendente** — CI e integração do novo PR. Mount permanente do
+  disco e acesso através dos handles de processos continuam por
+  implementar. Hardware real ainda não validado.
