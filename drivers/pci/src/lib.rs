@@ -13,8 +13,9 @@ pub use bars::{Bar, BarError, BarResource, Bars};
 
 mod virtio;
 pub use virtio::{
-    VirtioBlockCommon, VirtioBlockLayout, VirtioBoundsError, VirtioLayoutError, VirtioQueueArea,
-    VirtioRegion, VirtioSplitQueueLayout, VirtioTransportError,
+    BLOCK_QUEUE_SIZE, BLOCK_SECTOR_BYTES, VirtioBlockCommon, VirtioBlockLayout, VirtioBlockQueue,
+    VirtioBoundsError, VirtioLayoutError, VirtioQueueArea, VirtioQueueError, VirtioRegion,
+    VirtioSplitQueueLayout, VirtioTransportError,
 };
 
 const HEADER_BYTES: usize = 64;
