@@ -3452,6 +3452,60 @@ Formato:
   integração. Controlador AHCI permanente e handles AHCI ainda por ligar.
   A lógica de transporte é genérica; o teste do núcleo usa q35/port 1.
   Hardware real não foi testado.
+
+
+### [2026-11-30] — CLAUDE (Fase 9d-3b: MSI-X)
+- **Feito:**
+  - `claim/msix.rs`: `enable_msix(entry, handler)`, `disable_msix_entry`, `disable_msix`, `msix_enabled` e `msix_entries`. O núcleo escolhe o vetor e compõe a mensagem. O MSI-X liga-se com todas as entradas mascaradas, e cada entrada só é desmascarada depois de a mensagem se ler de volta.
+  - Os BAR com a tabela MSI-X ou o PBA nunca vão para o driver (`BarError::Interrupts`). O núcleo mapeia só as páginas da tabela (`map_range`, que o `map_bar` passou a usar).
+  - O MSI e o MSI-X nunca estão ligados ao mesmo tempo. Largar a `PciFunction` desliga ambos.
+  - Autoteste `selftest-pci-msix` (com `--disk`): uma leitura virtio-blk acaba numa MSI-X verdadeira. O teste monta uma fila mínima sua, porque a fila do driver suprime as interrupções no anel.
+- **Testes locais (UEFI):**
+  - `selftest-pci-msix` em debug e release, com 1 e 4 CPUs;
+  - `selftest-pci-claim` (MSI), com 1 e 4 CPUs;
+  - arranque normal com 1 e 4 CPUs, `selftest-xapic`;
+  - `selftest-virtio-persistent` com o disco do `make_fixture.py`, o que confirma que o driver do Codex continua a mapear os seus BAR.
+  - Experiência negativa feita à mão: com a entrada deixada mascarada, o teste falha. BIOS não testado localmente (falta `xorriso`).
+- **Revisão de segurança:** 1 problema médio e 3 baixos, todos corrigidos (ver D-072): BAR sobrepostos na mesma função, BIR inválido, ordem das máscaras com o bus mastering, e bus mastering desligado quando a função fica marcada.
+- **PRs abertos:** `claude/fase9d-msix` (este).
+- **Proteções de segurança alteradas:** a tabela MSI-X é só do núcleo. O `map_bar` recusa os BAR dela.
+- **À espera do Codex:**
+  - Caso na matriz QEMU: `--features selftest-pci-msix --disk "$KITTY_TEST_DISK" --expect '[pci] MSI-X self-test passed'`, em BIOS e UEFI.
+  - O virtio-blk pode deixar o polling:
+    1. `enable_msix(0, handler)`;
+    2. `queue_msix_vector = 0` da fila 0, lido de volta;
+    3. a flag `VIRTQ_AVAIL_F_NO_INTERRUPT` a 0 no anel disponível.
+    A ordem está em INTERFACES.md.
+- **Avisos:**
+  - Sem `unsafe` novo: o bloco `map_mmio` do `claim.rs` passou a mapear também um intervalo dentro do BAR (a tabela, para o núcleo). A linha está atualizada no UNSAFE.md.
+  - Uma função com a tabela MSI-X no mesmo BAR dos registos (NVMe) ainda não se pode usar: esse BAR é recusado inteiro (D-072).
+
+### [2026-11-30] — CODEX (integração e validação MSI-X)
+
+- **Integração** — #156 integrado em `2a1faf1` após 21 checks verdes
+  no head `bee4195`; os quatro workflows de main passaram. O #157 do
+  Claude estava no head `146f999`, também
+  com 21 checks verdes, mas ainda sem o ensaio MSI-X na matriz QEMU.
+  O ramo `codex/msix-integracao-validacao` combina main e esse head,
+  preservando ambos os HANDOFFs, sem push direto para o ramo do Claude.
+- **Correção de revisão** — a capability MSI-X necessita de doze bytes.
+  A leitura de `cap + 4/+8` podia transbordar num registo truncado no fim
+  do espaço convencional. Os offsets são agora verificados antes de
+  reservar a função ou escrever na configuração; devolve NotClaimable.
+  O cálculo puro partilha o código usado pelo kernel e pelos testes.
+- **Testes locais** — 21 testes xtask no host e 21 em Miri, incluindo
+  os limites da capability e todos os offsets possíveis. Passaram fmt,
+  Clippy workspace/all-targets e kernel/all-features. QEMU 8.2.2:
+  MSI-X em BIOS/UEFI debug/release com 1 e 4 CPUs, oito arranques,
+  leitura por DMA concluída na MSI-X, EOI e libertação dos vetores.
+  A CI passa a executar o mesmo cenário em todos os perfis/firmwares.
+- **Proteções** — sem unsafe ou dependências novas. BARs de tabela/PBA,
+  máscaras, vetores e exclusão MSI/MSI-X revistos. Nenhuma reprodução
+  ofensiva; apenas validação de limites e ensaios no QEMU autorizado.
+- **Próximo passo** — integrar este complemento no #157 após CI verde,
+  verificar o novo head desse PR e só depois integrar em main. Acompanhar
+  a CI de main. Hardware real permanece por validar.
+
 ### [2026-11-30] — CLAUDE (Fase 12a: memória partilhada)
 - **Feito:**
   - objeto MEMORY (`mm/shared.rs`, `proc/memory.rs`) e syscalls 15–18: `mem_create`, `mem_map`, `mem_unmap`, `mem_size`. Tipo 7 no `handle_info`;
