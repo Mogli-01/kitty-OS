@@ -112,6 +112,7 @@ dependencies = [
 name = "kitty-vfs"
 version = "0.1.0"
 dependencies = [
+ "kitty-fat32",
  "kitty-initrd",
 ]
 
