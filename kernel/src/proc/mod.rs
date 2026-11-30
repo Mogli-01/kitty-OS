@@ -27,6 +27,7 @@ mod display;
 pub mod elf;
 pub mod fs;
 pub mod handles;
+mod memory;
 pub mod spawn;
 
 use handles::{HandleTable, Object, Rights};

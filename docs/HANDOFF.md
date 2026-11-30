@@ -3452,3 +3452,21 @@ Formato:
   integração. Controlador AHCI permanente e handles AHCI ainda por ligar.
   A lógica de transporte é genérica; o teste do núcleo usa q35/port 1.
   Hardware real não foi testado.
+### [2026-11-30] — CLAUDE (Fase 12a: memória partilhada)
+- **Feito:**
+  - objeto MEMORY (`mm/shared.rs`, `proc/memory.rs`) e syscalls 15–18: `mem_create`, `mem_map`, `mem_unmap`, `mem_size`. Tipo 7 no `handle_info`;
+  - o objeto é dono das páginas e os mapeamentos guardam um `Arc` (D-074). As páginas partilhadas nunca são executáveis. Um handle sem `WRITE` só dá mapeamentos só de leitura;
+  - os endereços são escolhidos pelo kernel, a partir de um ponto aleatório por processo, com uma página de guarda;
+  - limites: 16 MiB por objeto, 64 MiB no sistema, 64 mapeamentos por processo;
+  - autoteste em cada arranque com dois processos em Ring 3 (marcador `[shm] self-test passed`).
+- **Testes locais (UEFI):**
+  - arranque normal em debug e release, com 1 e 4 CPUs;
+  - `test-memory` e o scheduler com o temporizador do local APIC e 4 CPUs.
+  - Experiências negativas feitas à mão: um mapeamento sempre de escrita e objetos não largados no `Drop` são ambos apanhados. BIOS não testado localmente (falta `xorriso`).
+- **PRs abertos:** este (`claude/fase12a-memoria-partilhada`) e o #157 (MSI-X).
+- **Proteções de segurança alteradas:** nova forma de dois processos partilharem memória, sempre controlada por direitos e nunca executável.
+- **Próximo passo para o Codex:**
+  - acrescentar as syscalls 15–18 ao `kitty-syscall`, com os tipos de erro (`docs/INTERFACES.md`);
+  - fuzzing das syscalls de memória partilhada (Fase 12 do ROADMAP);
+  - na ronda de red team da Fase 12: tentar mapear em escrita com um handle só de leitura, ou fazer sobreviver páginas depois de fechar tudo.
+- **Avisos:** sem `unsafe` novo. A próxima tarefa minha é a 12b (canais de mensagens com transferência de handles).

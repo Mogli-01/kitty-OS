@@ -471,6 +471,128 @@ kitty_ut_input_end:
 // Phase 8a: random_fill twice (32 bytes each), once with a kernel pointer,
 // once with length 0. Results at DATA (+0, +8, +16, +24); bytes at
 // DATA + 0x100 and DATA + 0x200. Then exit(8).
+// Phase 12a, writer: handle 1 is a 2-page MEMORY with every right.
+// Results at DATA + 8*i (see `proc::selftest::shared_memory`); writes
+// 0x5348415245440001 / ...02 to its two pages. Then exit(9).
+.global kitty_ut_shmw_start
+kitty_ut_shmw_start:
+    mov r12, 0x401000
+    mov eax, 18
+    mov edi, 1
+    syscall
+    mov [r12 + 0], rax
+    mov eax, 16
+    mov edi, 1
+    mov esi, 2
+    syscall
+    mov [r12 + 8], rax
+    mov eax, 16
+    mov edi, 1
+    mov esi, 1
+    syscall
+    mov [r12 + 16], rax
+    mov r13, rax
+    test rax, rax
+    js 2f
+    movabs rax, 0x5348415245440001
+    mov [r13], rax
+    movabs rax, 0x5348415245440002
+    mov [r13 + 4096], rax
+2:
+    mov eax, 4
+    mov edi, 1
+    syscall
+    mov [r12 + 24], rax
+    mov eax, 15
+    xor edi, edi
+    syscall
+    mov [r12 + 32], rax
+    mov eax, 15
+    mov edi, 0x2000000
+    syscall
+    mov [r12 + 40], rax
+    mov eax, 15
+    mov edi, 100
+    syscall
+    mov [r12 + 48], rax
+    mov r14, rax
+    mov eax, 16
+    mov rdi, r14
+    mov esi, 1
+    syscall
+    mov [r12 + 56], rax
+    mov r15, rax
+    test rax, rax
+    js 3f
+    mov qword ptr [r15], 1
+3:
+    mov eax, 17
+    mov rdi, r15
+    syscall
+    mov [r12 + 64], rax
+    mov eax, 17
+    mov rdi, r15
+    syscall
+    mov [r12 + 72], rax
+    mov eax, 16
+    xor edi, edi
+    xor esi, esi
+    syscall
+    mov [r12 + 80], rax
+    mov eax, 18
+    xor edi, edi
+    syscall
+    mov [r12 + 88], rax
+    mov eax, 3
+    mov edi, 1
+    mov esi, 5
+    syscall
+    mov [r12 + 96], rax
+    mov rdi, rax
+    mov eax, 16
+    mov esi, 1
+    syscall
+    mov [r12 + 104], rax
+    mov [r12 + 112], r13
+    mov eax, 0
+    mov edi, 9
+    syscall
+    ud2
+.global kitty_ut_shmw_end
+kitty_ut_shmw_end:
+
+// Phase 12a, reader: handle 1 is the same MEMORY with READ + MAP only.
+// A writable map must fail, a read-only one works and shows the writer's
+// data, and a store into it must fault (#PF).
+.global kitty_ut_shmr_start
+kitty_ut_shmr_start:
+    mov r12, 0x401000
+    mov eax, 16
+    mov edi, 1
+    mov esi, 1
+    syscall
+    mov [r12 + 0], rax
+    mov eax, 16
+    mov edi, 1
+    xor esi, esi
+    syscall
+    mov [r12 + 8], rax
+    mov r13, rax
+    test rax, rax
+    js 2f
+    mov rax, [r13]
+    mov [r12 + 16], rax
+    mov rax, [r13 + 4096]
+    mov [r12 + 24], rax
+    mov qword ptr [r13], 0
+2:
+    mov eax, 0
+    mov edi, 10
+    syscall
+    ud2
+.global kitty_ut_shmr_end
+kitty_ut_shmr_end:
+
 .global kitty_ut_random_start
 kitty_ut_random_start:
     mov r12, 0x401000
@@ -567,6 +689,10 @@ unsafe extern "C" {
     static kitty_ut_input_end: u8;
     static kitty_ut_random_start: u8;
     static kitty_ut_random_end: u8;
+    static kitty_ut_shmw_start: u8;
+    static kitty_ut_shmw_end: u8;
+    static kitty_ut_shmr_start: u8;
+    static kitty_ut_shmr_end: u8;
     static kitty_ut_pie_start: u8;
     static kitty_ut_pie_target: u8;
     static kitty_ut_pie_end: u8;
@@ -604,6 +730,10 @@ pub enum TestProgram {
     Random,
     /// Static-PIE code: checks a relocated pointer, `exit(1)` if right.
     Pie,
+    /// Shared memory writer (12a): every `mem_*` call and error, `exit(9)`.
+    SharedWriter,
+    /// Shared memory reader (12a): read-only mapping, then a store (#PF).
+    SharedReader,
 }
 
 /// Offset of `kitty_ut_pie_target` inside the PIE test program.
@@ -647,6 +777,8 @@ pub fn test_program(program: TestProgram) -> &'static [u8] {
             &raw const kitty_ut_random_end,
         ),
         TestProgram::Pie => (&raw const kitty_ut_pie_start, &raw const kitty_ut_pie_end),
+        TestProgram::SharedWriter => (&raw const kitty_ut_shmw_start, &raw const kitty_ut_shmw_end),
+        TestProgram::SharedReader => (&raw const kitty_ut_shmr_start, &raw const kitty_ut_shmr_end),
         TestProgram::Secret => (
             &raw const kitty_ut_secret_start,
             &raw const kitty_ut_secret_end,

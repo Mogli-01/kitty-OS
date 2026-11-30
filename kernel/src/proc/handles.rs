@@ -76,6 +76,8 @@ pub enum Object {
     Input(Arc<crate::input::InputGrant>),
     /// Exclusive authority over the boot framebuffer (Phase 10).
     Display(Arc<super::display::DisplayGrant>),
+    /// Shared memory (Phase 12a, D-074).
+    Memory(Arc<crate::mm::shared::SharedMemory>),
 }
 
 impl Object {
@@ -89,12 +91,13 @@ impl Object {
             (Object::Process(a), Object::Process(b)) => Arc::ptr_eq(a, b),
             (Object::Input(a), Object::Input(b)) => Arc::ptr_eq(a, b),
             (Object::Display(a), Object::Display(b)) => Arc::ptr_eq(a, b),
+            (Object::Memory(a), Object::Memory(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
 
     /// Type code reported by `handle_info` (stable ABI, D-058):
-    /// 1 CONSOLE, 2 FILE, 3 DIR, 4 PROCESS, 5 INPUT, 6 DISPLAY.
+    /// 1 CONSOLE, 2 FILE, 3 DIR, 4 PROCESS, 5 INPUT, 6 DISPLAY, 7 MEMORY.
     pub fn kind(&self) -> u32 {
         match self {
             Object::Console => 1,
@@ -103,6 +106,7 @@ impl Object {
             Object::Process(_) => 4,
             Object::Input(_) => 5,
             Object::Display(_) => 6,
+            Object::Memory(_) => 7,
         }
     }
 }

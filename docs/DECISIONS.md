@@ -1681,3 +1681,24 @@ ports antigos ficam parados antes de ligar bus mastering. Erros e timeout
 inutilizam a fila; a memória só é devolvida após motores parados e PCI sem
 bus mastering. Um buffer temporário impede publicar dados parciais.
 O transporte não cria uma API de escrita, NCQ ou controlador global.
+
+### D-074 — Fase 12a: memória partilhada (objeto MEMORY) (2026-11-30, CLAUDE)
+- **Objeto:** `SharedMemory` (`mm/shared.rs`) é um conjunto de páginas físicas a zeros que vários espaços de endereços podem mapear. **O objeto é dono das páginas**; um mapeamento não é: as entradas da tabela de páginas não têm o bit `OWNED`, por isso destruir um espaço nunca as liberta. Cada mapeamento guarda um `Arc` do objeto. As páginas só voltam ao PMM quando não há handles **nem** mapeamentos.
+- **Porque não a contagem de referências das páginas (`PhysFrame::share`):** os limites de memória contam por objeto. Se as páginas pudessem viver mais do que o objeto (mapeadas depois de o handle ser fechado), um processo podia criar, mapear, fechar e repetir, sem limite.
+- **Syscalls 15–18:**
+  - `mem_create(len)` não recebe handle. É uma exceção à regra da D-058, como o `random_fill`: cria um objeto novo, só do chamador, sem autoridade sobre nada que já exista;
+  - `mem_map(h, flags)` exige `READ` + `MAP`, e `WRITE` para um mapeamento de escrita. Assim, um handle só de leitura (por `handle_dup`) nunca dá páginas de escrita;
+  - `mem_unmap(addr)` age só no próprio espaço;
+  - `mem_size(h)`.
+- **W^X:** as páginas partilhadas nunca são executáveis. Mapear código partilhado ficaria para uma decisão própria, com assinatura (Fase 16).
+- **Endereços:** o kernel escolhe-os, numa janela de 64 GiB em 0x5000_0000_0000, a partir de uma página aleatória nos primeiros 4 GiB, diferente por processo. Cada mapeamento tem uma página de guarda a seguir. No máximo 64 mapeamentos por processo.
+- **Limites** (sem quotas por utilizador até à Fase 15): 16 MiB por objeto, 64 MiB vivos no sistema inteiro, e o `can_commit` deixa sempre a reserva de páginas do kernel livre.
+- **Ordem dos locks:** espaço de endereços → tabela de handles, como no `display_map` e no `close_handle`. O `Arc` devolvido pelo `mem_unmap` é largado fora dos locks.
+- **Desmapear:** limpar as entradas e fazer o TLB shootdown do intervalo, antes de largar o `Arc` (a página pode ser libertada logo a seguir). Ao destruir um espaço, ninguém o tem carregado (está verificado no `destroy_user`), e só depois são largados os objetos.
+- **O conteúdo nunca é de confiança:** o kernel não lê memória partilhada. Os canais (12b) e o compositor (13) copiam antes de validar.
+- **Autoteste em cada arranque**, com dois processos em Ring 3:
+  - o escritor tem todos os direitos: mapeia, escreve e percorre os caminhos de erro;
+  - o leitor tem só `READ|MAP`: o mapeamento de escrita é recusado, o leitor vê os dados do escritor e uma escrita dá uma falta de página;
+  - no fim, todas as páginas partilhadas voltam ao PMM.
+  - Experiências negativas feitas à mão: com o mapeamento sempre de escrita, o teste falha ("did not fault"); sem largar os objetos no `Drop` do espaço, falha ("pages outlived").
+- **A seguir (12b):** canais de mensagens com transferência de handles (D-058).

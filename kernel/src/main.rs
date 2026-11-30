@@ -416,6 +416,9 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
             kprintln!(
                 "[aslr] self-test passed: static PIE relocated at a random base, random stacks, bad relocations refused"
             );
+            kprintln!(
+                "[shm] self-test passed: MEMORY shared between two processes, read-only handle cannot write, every page freed"
+            );
         }
         Err(why) => panic!("user-mode self-test failed: {}", why),
     }
