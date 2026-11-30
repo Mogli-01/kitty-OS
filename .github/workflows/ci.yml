@@ -417,17 +417,21 @@ jobs:
             storage_fixture="$RUNNER_TEMP/kitty-storage.tar"
             python3 tests/storage/make_fixture.py "$storage_fixture"
             run_case sector-storage-primary --features selftest-sector-storage --initrd "$storage_fixture" \
+              --expect '[vfs] filesystem interface verified: directory, file, length and EOF' \
               --expect '[storage] GPT/FAT32 sector read verified (Primary GPT)'
             python3 tests/storage/make_fixture.py "$storage_fixture" --backup-only
             run_case sector-storage-backup --features selftest-sector-storage --initrd "$storage_fixture" \
+              --expect '[vfs] filesystem interface verified: directory, file, length and EOF' \
               --expect '[storage] GPT/FAT32 sector read verified (Backup GPT)'
             python3 tests/storage/make_fixture.py --raw "$KITTY_TEST_DISK"
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
               run_case virtio-storage-primary --features selftest-virtio-storage \
+              --expect '[vfs] filesystem interface verified: directory, file, length and EOF' \
               --expect '[storage] virtio GPT/FAT32 read verified (Primary GPT), DMA freed after reset'
             python3 tests/storage/make_fixture.py --raw "$KITTY_TEST_DISK" --backup-only
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
               run_case virtio-storage-backup --features selftest-virtio-storage \
+              --expect '[vfs] filesystem interface verified: directory, file, length and EOF' \
               --expect '[storage] virtio GPT/FAT32 read verified (Backup GPT), DMA freed after reset'
             truncate -s 0 "$KITTY_TEST_DISK"
             truncate -s 2M "$KITTY_TEST_DISK"

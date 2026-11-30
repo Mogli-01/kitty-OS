@@ -6,3 +6,4 @@ repository.workspace = true
 
 [dependencies]
 kitty-initrd = { path = "../initrd" }
+kitty-fat32 = { path = "../fat32" }

@@ -736,6 +736,44 @@ continua o arranque sem a raiz. `selftest-initrd` verifica a listagem e
 os bytes de `/etc/kitty.txt` no arquivo de teste e emite
 `[vfs] initrd read verified (/etc/kitty.txt)` quando ambos coincidem.
 
+### Operações comuns do VFS (`kitty-vfs`) — INSTÁVEL
+
+Fornece: CODEX. `FileSystem` é uma interface só de leitura implementada
+por `InitrdFs` e `kitty_fat32::Fat32<R>` quando `R: ReadAt`. Usa tipos
+associados com o tempo de vida do mount para o ficheiro, a entrada e o
+iterador de diretório. Não exige alocação adicional no adaptador.
+
+- `FileSystem::open(&fs, path)` abre um ficheiro regular por caminho
+  absoluto canónico. `FileSystem::read_dir(&fs, path)` enumera filhos
+  diretos como `Result<Entry, kitty_vfs::Error>`.
+- `ReadOnlyFile` fornece comprimento em `u64`, `is_empty` e `read_at`.
+  A leitura devolve o número de bytes até ao EOF ou um erro; depois
+  de erro, o buffer pode conter dados parciais e não deve ser usado.
+- `EntryInfo::name` empresta o nome da própria entrada e `kind`
+  distingue ficheiro e diretório. A capitalização e a comparação
+  seguem as regras do backend; FAT32 continua a aceitar os seus
+  nomes longos e aliases 8.3.
+- Erros de caminho, ausência, tipo e I/O são `InvalidPath`, `NotFound`,
+  `NotDirectory`, `NotFile` e `Read`. Erros de integridade conservam
+  o diagnóstico em `Archive` ou `Fat32`. O iterador FAT32 termina
+  depois de devolver uma falha de leitura ou de integridade.
+
+As funções inerentes já existentes de `InitrdFs`, `File` e FAT32 mantêm
+as assinaturas anteriores. Usar os traits explicitamente ou uma função
+genérica com `F: FileSystem` para selecionar as operações comuns.
+O kernel tem de validar capacidades e direitos antes de chamar a
+interface. Para `open_at`, conserva a validação do caminho relativo e
+o confinamento ao diretório do handle antes de resolver o caminho no
+mount. O dispositivo, a geometria e os dados têm de permanecer
+estáveis enquanto o mount e as vistas existirem. A interface não instala
+por si um mount de disco permanente nem novos handles de processos.
+
+O autoteste GPT/FAT32 usa a interface comum para listar a raiz, abrir o
+ficheiro fragmentado, validar comprimento, ler dados e confirmar EOF.
+Emite `[vfs] filesystem interface verified: directory, file, length and EOF`.
+A CI exige o marcador tanto com imagem no initrd como com dispositivo
+virtio-blk, nas cópias GPT principal e de reserva.
+
 ### Ecrã de arranque: empréstimo do framebuffer, relógio e progresso (#87) — INSTÁVEL
 Fornece: CLAUDE (D-062). Usa: CODEX (`kernel/src/devices`, crate `kitty-pantufa`).
 ```rust
@@ -1083,7 +1121,7 @@ não instalam um novo mount permanente na raiz VFS.
 | Interface | Fornece | Usa | Fase |
 |---|---|---|---|
 | ABI das syscalls (números, registos, códigos de erro) | CLAUDE | CODEX (userland) | 6 |
-| `trait FileSystem` / `trait Inode` do VFS | CODEX | CLAUDE (syscalls) | 7 |
+| Mounts de disco e inodes acessíveis por handles de diretório | CODEX | CLAUDE (syscalls) | 9 |
 | Handles e direitos: `Handle`, `Rights` (bits 0–15 genéricos `READ, WRITE, MAP, TRANSFER, DUP, EXEC`; 16–31 por tipo), `handle_close`, `handle_dup(h, rights_menores)`, `handle_info(h)` (D-058) | CLAUDE | CODEX (userland) | 6 |
 | `process_spawn(imagem: Handle, handles: UserSlice<(Handle, Rights)>) -> Handle` — a única forma de dar autoridade a um processo novo (D-058) | CLAUDE | CODEX (init, shell) | 6 |
 | `open_at(dir: Handle, caminho, rights) -> Handle`, sem caminhos globais; o VFS recusa sair do diretório do handle (D-058) | CLAUDE (syscall) + CODEX (VFS) | ambos | 7 |

@@ -100,6 +100,7 @@ version = "0.1.0"
 name = "kitty-vfs"
 version = "0.1.0"
 dependencies = [
+ "kitty-fat32",
  "kitty-initrd",
 ]
 
