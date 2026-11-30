@@ -1083,6 +1083,7 @@ Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, ini
     - mensagens com pontas de canal não vão para um lado cuja ponta esteja dentro de outra mensagem ("em voo");
     - uma ponta com mensagens com pontas na fila não pode ser enviada.
     Na prática: passa-se primeiro a ponta e só depois se manda o que ela deve receber, ou espera-se que seja entregue.
+  - **Ao dar cópias de uma ponta (`handle_dup`), tira-se o `TRANSFER`:** quem tiver uma cópia com `TRANSFER` pode deixá-la numa fila que nunca é lida e assim bloquear esse lado para receber pontas.
 - **Filas:**
   - 16 mensagens por sentido. Com a fila cheia, `send` devolve `E_AGAIN` e nunca bloqueia;
   - as mensagens já enviadas continuam a poder ser lidas depois de o emissor fechar a sua ponta. Só quando a fila está vazia é que `recv` devolve `E_CLOSED`;

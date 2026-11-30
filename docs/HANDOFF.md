@@ -3567,6 +3567,7 @@ Formato:
   - **médio:** ciclos que prendiam objetos para sempre, agora impossíveis;
   - **baixos:** objetos largados com a tabela de handles presa, e o `wake_all` global.
   - Ativei `significant_drop_in_scrutinee` e marquei os guardas dos locks. O lint encontrou ainda o `WaitQueue::wake_all`, que segurava o lock da fila durante cada `wake`; também ficou corrigido.
+  - **2.ª revisão:** os 4 problemas confirmados como corrigidos. Encontrou mais 1 médio (um underflow na contagem `carrying`, que dava pânico em debug), já corrigido com contas exatas e saturadas, e 2 baixos de documentação (a ordem dos locks e tirar `TRANSFER` às cópias de pontas).
 - **PRs abertos:** este (`claude/fase12b-canais`).
 - **Proteções de segurança alteradas:** os handles passam a poder mudar de processo depois do arranque, sempre com `TRANSFER` e só para menos direitos.
 - **Próximo passo para o Codex:**

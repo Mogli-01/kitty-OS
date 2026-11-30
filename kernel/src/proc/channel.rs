@@ -158,8 +158,13 @@ impl Drop for Endpoint {
         let unread = {
             let mut state = self.channel.state.lock();
             state.open[self.side] = false;
-            state.carrying[self.side] = 0;
-            core::mem::take(&mut state.queues[self.side])
+            let unread = core::mem::take(&mut state.queues[self.side]);
+            // Exact count (second security review of 12b): only the buried
+            // messages leave it; a send still holding a reservation takes
+            // its own away.
+            let buried = unread.iter().filter(|m| m.carries).count();
+            state.carrying[self.side] = state.carrying[self.side].saturating_sub(buried);
+            unread
         };
         bury(unread);
         // A receiver blocked on the other side learns it is closed.
@@ -358,7 +363,7 @@ impl Process {
         state.reserved[peer] -= 1;
         if let Err(error) = taken {
             if carries {
-                state.carrying[peer] -= 1;
+                state.carrying[peer] = state.carrying[peer].saturating_sub(1);
             }
             return Err(error);
         }
