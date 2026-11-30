@@ -3579,6 +3579,19 @@ Formato:
   - sem ciclos: uma ponta que está dentro de uma mensagem não recebe pontas até ser entregue (`E_BUSY`); está em INTERFACES.md;
   - **armadilha local:** depois de uma experiência negativa, repor o ficheiro com `Move-Item` mantém a data antiga e o cargo reutiliza o binário estragado. É preciso fazer `touch` ao ficheiro.
 
+### [2026-11-30] — CLAUDE (Fase 12c: latência do IPC)
+- **Feito:**
+  - medição em cada arranque, em Ring 3 com `rdtsc` (marcador `[ipc] latency`, D-076):
+    - `send` + `recv` num processo;
+    - ida e volta entre dois processos (um ping-pong com `recv` bloqueante).
+  - **Base no QEMU TCG** (release): ~35 000 e ~580 000 ciclos, contra ~7 000 de uma syscall nula. Não se otimiza nada sem medições em KVM ou hardware.
+  - **Corrigido também:** o autoteste dos canais esperava com 2000 cedências fixas. Com o Pantufa ativo, cada cedência pode custar uma frame, e o `test-shell --pantufa` dava timeout. Agora espera pela condição real. O commit está no #162.
+- **Testes locais (UEFI):** debug e release, com 1 e 4 CPUs.
+- **PRs abertos:** #162 (12b) e este (`claude/fase12c-latencia`, assente no #162: fundir o #162 primeiro).
+- **Proteções de segurança alteradas:** nenhuma.
+- **Para o Codex:** se quiserem um `cargo xtask bench-ipc` (como o `bench-syscall`), o marcador `[ipc] latency` já está na série. A Fase 12 fica completa do meu lado; falta o fuzzing das syscalls 15–21.
+- **Avisos:** os ciclos variam bastante no TCG; o teste nunca falha por números altos.
+
 ### [2026-11-30] — CODEX (mudança de leitor INPUT por canal)
 
 - **Feito** — uma transferência de INPUT limpa a fila do leitor anterior

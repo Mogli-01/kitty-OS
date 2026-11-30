@@ -170,7 +170,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 |---|---|---|
 | Syscalls de buffers partilhados: criar, mapear, partilhar por handle, com direitos (READ/WRITE/MAP/TRANSFER) | CLAUDE | FEITO (12a, D-074, #159): `mem_create`, `mem_map`, `mem_unmap`, `mem_size`; handle só de leitura dá páginas só de leitura. Ring 3 com dois processos verificado localmente em BIOS/UEFI debug/release, 1/4 CPUs; reserva física atómica na integração (#160). Na Fase 15, a quota por utilizador tem de contar também os objetos mantidos vivos só por mapeamentos |
 | Canais de mensagens (mensagens pequenas copiadas + transferência de handles: o handle sai do emissor, exige `TRANSFER`, e os direitos só podem diminuir; D-058) | CLAUDE | FEITO (12b, D-075): `channel_create`, `channel_send`, `channel_recv`; verificado em Ring 3 com receptor bloqueado, transferência de um MEMORY e kill |
-| DESEMPENHO: medir a latência de ida e volta de uma mensagem em ciclos | CLAUDE | TODO |
+| DESEMPENHO: medir a latência de ida e volta de uma mensagem em ciclos | CLAUDE | FEITO (12c): medida em Ring 3 em cada arranque (`[ipc] latency`). Base no QEMU TCG, release: ~35 000 ciclos por send + recv no mesmo processo (≈ 5 syscalls nulas) e ~580 000 por ida e volta entre dois processos (≈ 80 syscalls nulas). O TCG não representa o hardware; otimizar só com medições em KVM ou hardware real |
 | Fuzzing das syscalls de memória partilhada e canais | CODEX | TODO |
 
 ## Fase 13 — Compositor / gestor de janelas (user space)

@@ -437,6 +437,14 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
             kprintln!(
                 "[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable"
             );
+            match r.ipc_cycles {
+                Some((local, round_trip)) => kprintln!(
+                    "[ipc] latency: ~{} cycles per send + receive in one process, ~{} cycles per round trip between two processes",
+                    local,
+                    round_trip
+                ),
+                None => kprintln!("[ipc] latency: not measured (boot screen running)"),
+            }
         }
         Err(why) => panic!("user-mode self-test failed: {}", why),
     }
