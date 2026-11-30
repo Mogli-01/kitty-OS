@@ -52,7 +52,10 @@ impl Process {
         let charge = self
             .quota
             .charge(Resource::MemoryPages, pages)
-            .ok_or(E_NOMEM)?;
+            .ok_or_else(|| {
+                self.audit(crate::audit::Kind::QuotaExceeded, 0, E_NOMEM);
+                E_NOMEM
+            })?;
         let memory = SharedMemory::new(pages, super::RESERVE_FRAMES)
             .map_err(|e| match e {
                 SharedError::Empty => E_INVAL,

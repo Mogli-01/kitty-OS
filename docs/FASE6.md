@@ -116,6 +116,7 @@ Princípios:
 | 19 | `channel_create()` | — (cria objetos próprios) | `h0 \| h1 << 32`: duas pontas CHANNEL com `READ\|WRITE\|TRANSFER\|DUP` (Fase 12b) |
 | 20 | `channel_send(h, buf, len, handles, n)` | `WRITE` no CHANNEL; `TRANSFER` em cada handle enviado | 0; até 512 B e 8 handles (`{u32 handle, u32 direitos}`); `E_AGAIN` com a fila cheia |
 | 22 | `object_wait(handles, n, timeout_ms)` | `READ` em cada handle (CHANNEL ou INPUT), até 32 handles | máscara dos prontos (bit i = handle i); 0 se o tempo acabou; `timeout_ms` 0 = só verificar, `u64::MAX` = sem limite (Fase 13, D-078) |
+| 23 | `audit_read(h, buf, max)` | `READ` num handle AUDIT | nº de registos de 40 bytes escritos (≤ `max`, ≤ 16); o primeiro pode ser LOST; 0 se não há nada novo; um buffer inválido não consome nada (Fase 15, D-080) |
 | 21 | `channel_recv(h, buf, len, handles, max, flags)` | `READ` no CHANNEL | `bytes \| n << 32`, números dos handles em `handles` (u32); bloqueia salvo `flags` = 1 |
 
 - **Grants do `process_spawn`:** `n` (≤ 64) registos de 16 bytes `{handle: u32, rights: u32, flags: u32, 0: u32}`, com `flags = 1` (`SPAWN_COPY`) ou `2` (`SPAWN_MOVE`). A lista é copiada **uma vez** para o kernel. O handle `i` do filho é o grant `i`.
