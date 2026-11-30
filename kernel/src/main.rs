@@ -530,6 +530,11 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     }
     // One CPU: nothing new to report (the screen has no room to spare).
 
+    #[cfg(feature = "selftest-virtio-persistent")]
+    if let Err(error) = devices::virtio_block::selftest_late() {
+        panic!("persistent virtio self-test failed: {error}");
+    }
+
     bootstage::mark_ready();
     kprintln!("[boot] boot complete, idling with interrupts enabled");
 

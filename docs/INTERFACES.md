@@ -502,6 +502,45 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   disponível e escreve no anel usado.
   [Virtio 1.2, secção 2.7](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)
 
+### Controlador virtio-blk persistente (`devices::virtio_block`) — INSTÁVEL
+
+Fornece: CODEX. A feature opt-in `virtio-block` instala o primeiro
+endpoint moderno com configuração válida. Conserva a função PCI, os
+BAR e a fila com posse DMA entre chamadas; não envia escritas e usa
+polling limitado. O caminho de arranque sem a feature mantém a enumeração
+anterior, e um dispositivo apenas legado não é reclamado por este driver.
+
+```rust
+pub fn disk() -> Option<Disk>;
+pub fn shutdown() -> Result<(), Error>;
+// Disk: Clone + Copy; impl kitty_storage::ReadSectors, sectores de 512 bytes.
+```
+
+`Disk` conserva a identidade da função e a capacidade observada. Valida
+pedidos inteiros e a soma LBA + contagem antes de I/O. As submissões são
+serializadas por `IrqSpinLock`, uma por sector; o guard é largado entre
+sectores para restaurar interrupções. Uma falha de transporte inutiliza
+a fila, impedindo novas submissões até ao encerramento. O dispositivo e
+os dados têm de permanecer estáveis durante a utilização da vista.
+
+`shutdown` retira o controlador publicado, confirma reset, desativa bus
+mastering e só depois liberta a concessão DMA. Os tokens antigos deixam
+de permitir I/O e nunca passam a representar silenciosamente outra
+função PCI. Se não for possível confirmar a paragem, a memória não é
+reutilizada pelo alocador. A identidade PCI continua reclamada para o
+resto do boot, conforme o contrato do núcleo. O token é para código
+confiável do kernel; capacidades e direitos de processos são verificados
+na camada de handles. Esta feature ainda não instala um mount VFS.
+
+`selftest-virtio-persistent` conserva o controlador até depois dos testes
+de processos e SMP. Lê o ficheiro GPT/FAT32 repetidamente, cria dois
+leitores, verifica limites sem modificar o destino e confirma que um
+token antigo falha após shutdown. A série identifica os dois leitores e
+`[storage] persistent virtio GPT/FAT32 verified after process self-tests`.
+A CI release exercita GPT principal e de reserva com quatro CPUs nos
+dois firmwares, e uma GPT inválida após a qual o teardown continua a ser
+obrigatório.
+
 ### Posse de funções PCI e BAR (`arch::x86_64::pci::claim`) — INSTÁVEL
 Fornece: CLAUDE (issue #70, D-072). Usa: CODEX (drivers de dispositivos PCI, por exemplo o virtio-blk).
 ```rust

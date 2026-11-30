@@ -26,7 +26,7 @@ pub fn enumerate() -> Result<usize, ConfigError> {
                 header.class,
                 header.subclass
             );
-            #[cfg(feature = "selftest-virtio-blk-pci")]
+            #[cfg(any(feature = "selftest-virtio-blk-pci", feature = "virtio-block"))]
             if header.is_virtio_block() {
                 crate::console::debug_print(format_args!(
                     "[pci] virtio-blk device ID {:04x}\n",
@@ -39,7 +39,7 @@ pub fn enumerate() -> Result<usize, ConfigError> {
     Ok(count)
 }
 
-#[cfg(feature = "selftest-virtio-blk-pci")]
+#[cfg(any(feature = "selftest-virtio-blk-pci", feature = "virtio-block"))]
 fn probe_virtio_block(address: kitty_pci::Address) {
     let mut snapshot = [0; crate::arch::x86_64::pci::CONVENTIONAL_LEN];
     let config = PciAddress::new(address.bus, address.device, address.function)
@@ -50,7 +50,16 @@ fn probe_virtio_block(address: kitty_pci::Address) {
         && let Ok(Some(layout)) = config.virtio_block_layout()
     {
         crate::kprintln!("[pci] virtio-blk modern configuration discovered");
-        #[cfg(feature = "selftest-virtio-blk-mmio")]
+        #[cfg(feature = "virtio-block")]
+        match super::virtio_block::install(address, layout) {
+            Ok(()) => crate::console::debug_print(format_args!(
+                "[storage] virtio-blk read-only controller ready\n"
+            )),
+            Err(error) => crate::console::debug_print(format_args!(
+                "[storage] virtio-blk controller unavailable ({error:?})\n"
+            )),
+        }
+        #[cfg(all(feature = "selftest-virtio-blk-mmio", not(feature = "virtio-block")))]
         assert!(
             probe_virtio_common(address, layout),
             "virtio-blk MMIO self-test failed"
@@ -61,7 +70,7 @@ fn probe_virtio_block(address: kitty_pci::Address) {
 }
 
 /// Opt-in QEMU test: claims only a discovered modern virtio-blk endpoint.
-#[cfg(feature = "selftest-virtio-blk-mmio")]
+#[cfg(all(feature = "selftest-virtio-blk-mmio", not(feature = "virtio-block")))]
 fn probe_virtio_common(address: kitty_pci::Address, layout: kitty_pci::VirtioBlockLayout) -> bool {
     use crate::arch::x86_64::pci::claim::{Bar, claim};
     use kitty_hal::RegisterBlock;
