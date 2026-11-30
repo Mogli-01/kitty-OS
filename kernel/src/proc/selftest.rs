@@ -37,6 +37,9 @@ pub fn run() -> Result<Report, &'static str> {
     // Warm-up: the first process allocates scheduler and heap structures
     // that stay allocated; measure leaks only after it.
     run_to_fault(TestProgram::NullRead).map_err(|_| "could not start a user process")?;
+    // Also part of the warm-up: its 16 MiB object and 64 channels grow
+    // the kernel heap, which keeps the pages for later allocations.
+    quotas()?;
     settle();
     let free_before = pmm::stats().free_frames;
     let (gs_ok_before, gs_bad_before) = crate::arch::x86_64::swapgs_checks();
@@ -1073,6 +1076,107 @@ pub fn object_waits() -> Result<(), &'static str> {
         return Err("a process blocked in object_wait could not be killed");
     }
     drop((x0, y0, z0, solo, waiter, sender, stuck));
+    Ok(())
+}
+
+// ---------------------------------------------------------------- 15 ---
+
+/// Quotas per group (D-079), on a real process of an application group
+/// (as `init`'s children get): it can fill its MEMORY and channel quotas,
+/// then is refused while the system still has room; an object keeps its
+/// charge after leaving the creator's table and gives it back when it
+/// dies; and a child spawned by `init` gets a group of its own.
+pub fn quotas() -> Result<(), &'static str> {
+    use crate::security::quota::{self, Quota, Resource};
+    use crate::syscall::errno::E_NOMEM;
+    quota::selftest()?;
+    let space = crate::mm::uspace::UserSpace::new().map_err(|_| "no address space")?;
+    let app = Process::new_for_test(
+        space,
+        super::handles::HandleTable::new(),
+        Quota::for_child(&Quota::root()),
+    )
+    .ok_or("could not create the application process")?;
+    let group = Arc::clone(app.quota());
+
+    // MEMORY: the whole quota in one object, then not one page more.
+    let full = quota::MEMORY_PAGES * crate::mm::addr::PAGE_SIZE;
+    let big = app
+        .mem_create(full)
+        .map_err(|_| "a MEMORY object of the whole quota was refused")?;
+    if crate::mm::shared::total_pages() >= crate::mm::shared::MAX_TOTAL_PAGES {
+        return Err("the system MEMORY limit was reached before the quota");
+    }
+    if app.mem_create(1) != Err(E_NOMEM) {
+        return Err("a MEMORY page past the quota was accepted");
+    }
+    // Out of the creator's table (as a transfer does), still charged.
+    let big = u32::try_from(big).map_err(|_| "bad MEMORY handle")?;
+    let moved = app
+        .handles()
+        .lock()
+        .take(big)
+        .map_err(|_| "no MEMORY handle")?;
+    if group.used(Resource::MemoryPages) != quota::MEMORY_PAGES {
+        return Err("a MEMORY object lost its charge when it left its creator");
+    }
+    drop(moved);
+    if group.used(Resource::MemoryPages) != 0 {
+        return Err("a dropped MEMORY object kept its quota");
+    }
+
+    // Channels: the whole quota, then one more is refused.
+    let mut pairs = alloc::vec::Vec::new();
+    pairs
+        .try_reserve_exact(quota::CHANNELS as usize)
+        .map_err(|_| "no memory for the test")?;
+    for _ in 0..quota::CHANNELS {
+        pairs.push(
+            app.channel_create()
+                .map_err(|_| "a channel within the quota was refused")?,
+        );
+    }
+    if super::channel::live() >= super::channel::MAX_CHANNELS {
+        return Err("the system channel limit was reached before the quota");
+    }
+    if app.channel_create() != Err(E_NOMEM) {
+        return Err("a channel past the quota was accepted");
+    }
+    // Closing one end keeps the channel (and its charge); both free it.
+    let mut closed = alloc::vec::Vec::new();
+    closed
+        .try_reserve_exact(pairs.len() * 2)
+        .map_err(|_| "no memory for the test")?;
+    {
+        let mut table = app.handles().lock();
+        for &pair in &pairs {
+            for h in [pair as u32, (pair >> 32) as u32] {
+                closed.push(table.take(h).map_err(|_| "no channel handle")?);
+            }
+        }
+    }
+    drop(closed);
+    if group.used(Resource::Channels) != 0 {
+        return Err("closed channels kept their quota");
+    }
+    drop(app);
+
+    // A child spawned by a kernel-started process (`init`) gets its own
+    // group, which cannot hand out new ones.
+    let parent = Process::from_test_image(test_program(TestProgram::NullRead))
+        .map_err(|_| "could not create the parent")?;
+    let image = build_test_elf(
+        &[(0x40_0000, RX, test_program(TestProgram::NullRead), 0x1000)],
+        0x40_0000,
+    );
+    let (_, child) =
+        super::spawn::spawn(&parent, &image, &[]).map_err(|_| "could not spawn the child")?;
+    let own = !Arc::ptr_eq(parent.quota(), child.quota()) && !child.quota().delegates();
+    wait_until(|| child.status() != Status::Running, 1_000_000);
+    drop((parent, child));
+    if !own {
+        return Err("a child of init shares init's quota group");
+    }
     Ok(())
 }
 
