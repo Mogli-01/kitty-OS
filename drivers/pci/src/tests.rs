@@ -611,3 +611,102 @@ fn bounds_the_16_bit_queue_notification_with_a_checked_offset() {
         Err(VirtioBoundsError::InvalidNotificationOffset)
     );
 }
+
+struct CommonRegisters {
+    bytes: [u8; 24],
+    length: usize,
+    reads: core::cell::Cell<usize>,
+}
+
+impl kitty_hal::RegisterBlock for CommonRegisters {
+    fn read8(&self, offset: u64) -> Option<u8> {
+        self.reads.set(self.reads.get() + 1);
+        let offset = usize::try_from(offset.checked_sub(0x1000)?).ok()?;
+        self.bytes.get(..self.length)?.get(offset).copied()
+    }
+
+    fn read16(&self, offset: u64) -> Option<u16> {
+        self.reads.set(self.reads.get() + 1);
+        if !offset.is_multiple_of(2) {
+            return None;
+        }
+        let offset = usize::try_from(offset.checked_sub(0x1000)?).ok()?;
+        let bytes = self
+            .bytes
+            .get(..self.length)?
+            .get(offset..offset.checked_add(2)?)?;
+        Some(u16::from_le_bytes(bytes.try_into().ok()?))
+    }
+
+    fn read32(&self, _: u64) -> Option<u32> {
+        panic!("common configuration must use byte and word reads")
+    }
+
+    fn read64(&self, _: u64) -> Option<u64> {
+        panic!("common configuration must use byte and word reads")
+    }
+
+    fn write32(&self, _: u64, _: u32) -> Option<()> {
+        panic!("reading common configuration must not write")
+    }
+
+    fn write64(&self, _: u64, _: u64) -> Option<()> {
+        panic!("reading common configuration must not write")
+    }
+}
+
+#[test]
+fn reads_virtio_common_registers_at_their_native_width() {
+    use kitty_hal::RegisterBlock;
+
+    let image = virtio_block_snapshot();
+    let layout = ConfigSpace::parse(&image)
+        .unwrap()
+        .virtio_block_layout()
+        .unwrap()
+        .unwrap();
+    let mut registers = CommonRegisters {
+        bytes: [0xA5; 24],
+        length: 24,
+        reads: core::cell::Cell::new(0),
+    };
+    registers.bytes[16..18].copy_from_slice(&u16::MAX.to_le_bytes());
+    registers.bytes[18..20].copy_from_slice(&257u16.to_le_bytes());
+    registers.bytes[20] = 0x0F;
+    assert_eq!(
+        layout.common_config(&registers),
+        Some(VirtioBlockCommon {
+            status: 0x0F,
+            num_queues: 257,
+            msix_config: u16::MAX,
+        })
+    );
+    assert_eq!(registers.reads.get(), 3);
+    // A capability that does not provide a write width refuses it.
+    assert_eq!(registers.write8(0x1014, 0), None);
+    assert_eq!(registers.write16(0x1010, 0), None);
+
+    registers.length = 20;
+    assert_eq!(layout.common_config(&registers), None);
+}
+
+#[test]
+fn refuses_an_invalid_common_region_before_reading_registers() {
+    let image = virtio_block_snapshot();
+    let mut layout = ConfigSpace::parse(&image)
+        .unwrap()
+        .virtio_block_layout()
+        .unwrap()
+        .unwrap();
+    let registers = CommonRegisters {
+        bytes: [0; 24],
+        length: 24,
+        reads: core::cell::Cell::new(0),
+    };
+    layout.common.length = 55;
+    assert_eq!(layout.common_config(&registers), None);
+    layout.common.length = 56;
+    layout.common.offset += 1;
+    assert_eq!(layout.common_config(&registers), None);
+    assert_eq!(registers.reads.get(), 0);
+}

@@ -25,6 +25,22 @@ pub trait PortBlock {
 /// A memory-mapped register window granted to one driver, addressed by byte
 /// offset. Accesses are volatile and naturally aligned.
 pub trait RegisterBlock {
+    /// Reads an 8-bit register, if this capability permits that width.
+    fn read8(&self, _offset: u64) -> Option<u8> {
+        None
+    }
+    /// Writes an 8-bit register, if this capability permits that width.
+    fn write8(&self, _offset: u64, _value: u8) -> Option<()> {
+        None
+    }
+    /// Reads a naturally aligned 16-bit register.
+    fn read16(&self, _offset: u64) -> Option<u16> {
+        None
+    }
+    /// Writes a naturally aligned 16-bit register.
+    fn write16(&self, _offset: u64, _value: u16) -> Option<()> {
+        None
+    }
     /// Reads a 32-bit register.
     fn read32(&self, offset: u64) -> Option<u32>;
     /// Writes a 32-bit register.

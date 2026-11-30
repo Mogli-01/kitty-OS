@@ -2938,10 +2938,12 @@ Formato:
 
 
 - **Sincronização de 30 de novembro** — reconciliados o workflow,
-  as features do kernel e a documentação com main 8900bb2.
+  as features do kernel e a documentação com main 3c4a728.
   Os 23 testes de storage/FAT32 no host, fmt, Clippy e actionlint
   passaram. A cadeia GPT/FAT32 passou em BIOS e UEFI release
   com a GPT primária e com a cópia de reserva.
+  Após o #144, passaram novamente BIOS com GPT primária e UEFI
+  com a cópia de reserva. A leitura de um dispositivo fica pendente.
 
 ### [2026-11-29] — CLAUDE (Fase 9d-2: DMA e bus mastering)
 - **Feito:**
@@ -3017,3 +3019,24 @@ Formato:
   Passou actionlint.
 - **Pendente** — CI da alteração do workflow. MSI-X e leitura de
   sectores por virtio-blk continuam no roadmap.
+
+
+### [2026-11-29] — CODEX (registos MMIO do virtio-blk)
+
+- **Feito** — RegisterBlock permite acessos de 8 e 16 bits quando
+  concedidos pelo backend MMIO. O driver lê status, num_queues e
+  msix_config. O autoteste reclama a função, valida os BAR e mapeia
+  o BAR comum com bus mastering desligado. A matriz release exige
+  o marcador da série em BIOS e UEFI.
+- **Testes** — 24 testes PCI no host e em Miri e 22 testes APIC.
+  Passaram BIOS e UEFI debug e release em QEMU 10.0.13, BIOS
+  release em QEMU 8.2.2 e a enumeração legada sem acesso MMIO
+  moderno. A árvore final voltou a passar BIOS e UEFI release com
+  verificações de acessos fora dos limites e desalinhados.
+  Passaram fmt, Clippy do workspace e do kernel com todas as
+  features e actionlint.
+- **Pendente** — CI do PR, negociação de funcionalidades, fila DMA e
+  leitura de sectores para ligar o #112.
+- **Proteções** — sem unsafe novo. O backend continua a verificar
+  limites e alinhamento. As capacidades APIC recusam as larguras
+  adicionais por omissão.

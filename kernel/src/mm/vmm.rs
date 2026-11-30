@@ -396,6 +396,18 @@ pub(crate) fn framebuffer_mapping_matches(start: u64, len: u64) -> bool {
 // ------------------------------------------------------------------ MMIO ---
 
 impl kitty_hal::RegisterBlock for MmioRegion {
+    fn read8(&self, offset: u64) -> Option<u8> {
+        self.read(offset)
+    }
+    fn write8(&self, offset: u64, value: u8) -> Option<()> {
+        self.write(offset, value)
+    }
+    fn read16(&self, offset: u64) -> Option<u16> {
+        self.read(offset)
+    }
+    fn write16(&self, offset: u64, value: u16) -> Option<()> {
+        self.write(offset, value)
+    }
     fn read32(&self, offset: u64) -> Option<u32> {
         self.read(offset)
     }

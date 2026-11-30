@@ -83,6 +83,8 @@ selftest-pci-enumeration = []
 # Reads a GPT/FAT32 image from the initrd through logical sectors.
 selftest-sector-storage = ["dep:kitty-fat32", "dep:kitty-storage"]
 selftest-virtio-blk-pci = ["selftest-pci-enumeration"]
+# Map modern virtio common registers through the PCI ownership API.
+selftest-virtio-blk-mmio = ["selftest-virtio-blk-pci"]
 
 [dependencies]
 kitty-pantufa = { path = "../art/pantufa", optional = true }
