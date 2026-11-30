@@ -78,11 +78,19 @@ fuzz_target!(|data: &[u8]| {
     }
 
     let Ok(fs) = Fat32::mount(volume) else { return };
+    let fs = std::sync::Arc::new(fs);
     if let Ok(mut file) = fs.open("/sample.bin") {
         let mut out = [0; 32];
         let offset = data.get(1).map_or(510, |byte| u64::from(*byte) * 4);
         let _ = file.read_at(offset, &mut out);
         let _ = file.read_at(0, &mut out);
+    }
+    if let Ok(file) = fs.open_shared("/sample.bin") {
+        let mut out = [0; 32];
+        let offset = data.get(1).map_or(510, |byte| u64::from(*byte) * 4);
+        let _ = file.read_at(offset, &mut out);
+        let _ = file.read_at(0, &mut out);
+        assert_eq!(file.read_at(u64::MAX, &mut out), Ok(0));
     }
     if let Ok(directory) = fs.read_dir("/") {
         for entry in directory.take(16).map_while(Result::ok) {

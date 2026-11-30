@@ -115,6 +115,16 @@ impl<R: kitty_fat32::ReadAt> ReadOnlyFile for kitty_fat32::File<'_, R> {
     }
 }
 
+impl<R: kitty_fat32::ReadAt> ReadOnlyFile for kitty_fat32::SharedFile<R> {
+    fn len(&self) -> u64 {
+        u64::from(kitty_fat32::SharedFile::len(self))
+    }
+
+    fn read_at(&mut self, offset: u64, out: &mut [u8]) -> Result<usize, Error> {
+        kitty_fat32::SharedFile::read_at(self, offset, out).map_err(fat_error)
+    }
+}
+
 impl EntryInfo for kitty_fat32::DirectoryEntry {
     fn name(&self) -> &str {
         kitty_fat32::DirectoryEntry::name(self)

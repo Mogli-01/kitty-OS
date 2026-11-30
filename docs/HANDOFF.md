@@ -3295,3 +3295,28 @@ Formato:
   e handles de processos continuam por implementar. Próximo passo:
   conservar a montagem FAT32 e validar o orçamento de stack antes
   de abrir o caminho de processos. Hardware real não foi testado.
+
+
+### [2026-11-30] — CODEX (ficheiros FAT32 com montagem partilhada)
+
+- **Feito** — `open_shared` conserva a montagem FAT32 através de Arc;
+  o ficheiro oferece leituras por offset com cursores independentes.
+  Partilha a validação de `open` e implementa `ReadOnlyFile`, sem
+  pesquisar novamente diretórios ou GPT. Implementação `f723f19`.
+- **Testes locais** — 27 testes host e os mesmos 27 em Miri para
+  FAT32/VFS, incluindo leituras concorrentes, montagem conservada
+  após largar a referência original, vazio, cadeia inválida e erro
+  de leitura. Fuzz FAT32: 311474 execuções em 16 s sem falhas.
+  QEMU 10.0.13 BIOS/UEFI release com GPT principal e de reserva,
+  controlador persistente, quatro CPUs e dois leitores; BIOS/UEFI
+  debug com GPT de reserva. O teste larga a montagem original e lê
+  dados e EOF pelo ficheiro partilhado. A CI exige o novo marcador.
+  Passaram fmt (incluindo fuzz), Clippy do workspace/all-targets e
+  do kernel/all-features, actionlint e diff.
+- **Proteções** — sem unsafe ou dependências novas. Dados e geometria
+  continuam estáveis; falhas de leitura não podem ser tratadas como
+  EOF. Cada chamada volta a percorrer a cadeia até ao offset pedido;
+  a API emprestada mantém o cursor sequencial anterior.
+- **Pendente** — depende da vista com posse do leitor (#151), ainda
+  em CI. Publicar este PR e verificar a CI. Montagem permanente no
+  VFS de processos e handles ainda por ligar. Sem hardware real.
