@@ -237,6 +237,30 @@ jobs:
               --expect '[sched] SMP self-test passed: 16 CPUs schedule'
           fi
 
+          bridge_qemu="$RUNNER_TEMP/kitty-qemu-pci-bridge"
+          export KITTY_TEST_DISK="$RUNNER_TEMP/kitty-virtio-blk.img"
+          python3 - "$KITTY_TEST_DISK" <<'EOF'
+          import sys
+          with open(sys.argv[1], "wb") as disk:
+            disk.truncate(2 * 1024 * 1024)
+            for sector in range(12):
+                disk.write(bytes((sector * 17 + offset) % 251 for offset in range(512)))
+          EOF
+          cat > "$bridge_qemu" <<'EOF'
+          #!/usr/bin/env bash
+          # The GPT data fixture has an MBR signature but contains no OS.
+          # SeaBIOS must boot the kitty-OS CD instead of executing its MBR.
+          boot_args=()
+          for arg in "$@"; do
+          if [[ "$arg" == -cdrom ]]; then boot_args=(-boot order=d); fi
+          done
+          exec qemu-system-x86_64 "$@" "${boot_args[@]}" -nic none \
+          -device pcie-root-port,id=rp1,chassis=1,slot=1 -device e1000e,bus=rp1,addr=0 \
+          -drive "if=none,format=raw,id=kittyblk,file=$KITTY_TEST_DISK,readonly=on" \
+          -device "virtio-blk-pci,drive=kittyblk,$KITTY_VIRTIO_PCI_MODE"
+          EOF
+          chmod +x "$bridge_qemu"
+
           if [[ "$PROFILE" == release ]]; then
             KITTY_QEMU_CPU=max,rdseed=off,rdrand=off run_case rng-weak \
               --expect '[rng] seeded (RDSEED 0 words, RDRAND 0 words,' \
@@ -246,29 +270,6 @@ jobs:
               --expect '[kaslr] kernel base randomized by the bootloader' \
               --expect '[kaslr] direct map (HHDM) base randomized'
 
-            bridge_qemu="$RUNNER_TEMP/kitty-qemu-pci-bridge"
-            export KITTY_TEST_DISK="$RUNNER_TEMP/kitty-virtio-blk.img"
-            python3 - "$KITTY_TEST_DISK" <<'EOF'
-          import sys
-          with open(sys.argv[1], "wb") as disk:
-              disk.truncate(2 * 1024 * 1024)
-              for sector in range(12):
-                  disk.write(bytes((sector * 17 + offset) % 251 for offset in range(512)))
-          EOF
-            cat > "$bridge_qemu" <<'EOF'
-          #!/usr/bin/env bash
-          # The GPT data fixture has an MBR signature but contains no OS.
-          # SeaBIOS must boot the kitty-OS CD instead of executing its MBR.
-          boot_args=()
-          for arg in "$@"; do
-            if [[ "$arg" == -cdrom ]]; then boot_args=(-boot order=d); fi
-          done
-          exec qemu-system-x86_64 "$@" "${boot_args[@]}" -nic none \
-            -device pcie-root-port,id=rp1,chassis=1,slot=1 -device e1000e,bus=rp1,addr=0 \
-            -drive "if=none,format=raw,id=kittyblk,file=$KITTY_TEST_DISK,readonly=on" \
-            -device "virtio-blk-pci,drive=kittyblk,$KITTY_VIRTIO_PCI_MODE"
-          EOF
-            chmod +x "$bridge_qemu"
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
               run_case pci-bridge --features selftest-virtio-blk-read \
               --expect '[pci] 00:00.0 class 06:00' \
@@ -476,6 +477,11 @@ jobs:
               --expect '[storage] persistent virtio readers completed: 2' \
               --expect '[vfs] shared FAT32 file retained its mount: contents and EOF verified' \
               --expect '[storage] persistent virtio GPT/FAT32 verified after process self-tests (Primary GPT), DMA freed after reset'
+            KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
+              run_case disk-handles-primary --cpus 4 --features selftest-disk-fs --initrd "$storage_fixture" \
+              --expect '[vfs] disk mounted read-only at /disk (Primary GPT)' \
+              --expect '[vfs] disk handles verified in ring 3: two processes, bounds, EOF, rights and paths' \
+              --expect '[vfs] revoked disk handle returned E_IO without copying data, DMA freed after reset'
             python3 tests/storage/make_fixture.py --raw "$KITTY_TEST_DISK" --backup-only
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
               run_case virtio-storage-backup --features selftest-virtio-storage \
@@ -488,6 +494,11 @@ jobs:
               --expect '[storage] persistent virtio readers completed: 2' \
               --expect '[vfs] shared FAT32 file retained its mount: contents and EOF verified' \
               --expect '[storage] persistent virtio GPT/FAT32 verified after process self-tests (Backup GPT), DMA freed after reset'
+            KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
+              run_case disk-handles-backup --cpus 4 --features selftest-disk-fs --initrd "$storage_fixture" \
+              --expect '[vfs] disk mounted read-only at /disk (Backup GPT)' \
+              --expect '[vfs] disk handles verified in ring 3: two processes, bounds, EOF, rights and paths' \
+              --expect '[vfs] revoked disk handle returned E_IO without copying data, DMA freed after reset'
             truncate -s 0 "$KITTY_TEST_DISK"
             truncate -s 2M "$KITTY_TEST_DISK"
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
@@ -496,6 +507,11 @@ jobs:
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
               run_case virtio-persistent-invalid --features selftest-virtio-persistent --expect-panic \
               --expect 'persistent virtio self-test failed: invalid GPT'
+            KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
+              run_case disk-mount-invalid --features disk-fs --initrd "$storage_fixture" \
+              --expect '[vfs] disk mount refused: invalid GPT'
+            run_case disk-mount-absent --features disk-fs --initrd "$storage_fixture" \
+              --expect '[vfs] disk mount refused: no block device'
             if grep -Fq '[storage] virtio GPT/FAT32 read verified' build/serial-logs/virtio-storage-invalid.log; then
               echo 'Invalid disk unexpectedly passed the GPT/FAT32 read test' >&2
               exit 1
@@ -504,6 +520,16 @@ jobs:
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
               run_case virtio-storage-empty --features selftest-virtio-storage --expect-panic \
               --expect '[pci] virtio-blk read test failed: queue initialization refused'
+          fi
+          if [[ "$PROFILE" == debug ]]; then
+            storage_fixture="$RUNNER_TEMP/kitty-disk-root.tar"
+            python3 tests/storage/make_fixture.py "$storage_fixture"
+            python3 tests/storage/make_fixture.py --raw "$KITTY_TEST_DISK"
+            KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
+              run_case disk-handles-debug --cpus 4 --features selftest-disk-fs --initrd "$storage_fixture" \
+              --expect '[vfs] disk mounted read-only at /disk (Primary GPT)' \
+              --expect '[vfs] disk handles verified in ring 3: two processes, bounds, EOF, rights and paths' \
+              --expect '[vfs] revoked disk handle returned E_IO without copying data, DMA freed after reset'
           fi
           shell_flags=(--cpus 1)
           if [[ "$PROFILE" == release ]]; then shell_flags=(--cpus 4 --pantufa); fi
