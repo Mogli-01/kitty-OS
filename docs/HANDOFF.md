@@ -3604,7 +3604,12 @@ Formato:
   - `test-shell --pantufa`, com 1 e 4 CPUs.
   - Experiência negativa: o kill sem acordar é apanhado.
 - **PRs abertos:** este (`claude/fase13-kernel`, assente no #163, que assenta no #162), mais #165 e #166.
-- **Proteções de segurança alteradas:** nenhuma nova. Os processos passam a poder dormir com prazo e em vários objetos, sempre com `READ` em cada um.
+- **Revisão de segurança:** sem problemas altos. Corrigidos:
+  - o tick só acorda quando passa o prazo mais próximo, com um limite de trabalho na interrupção;
+  - um objeto só pode ser mapeado uma vez em cada processo (`E_BUSY`), o que limita as tabelas de páginas;
+  - o prazo é arredondado para cima;
+  - `n = 0` sem limite dá `E_INVAL`.
+- **Proteções de segurança alteradas:** cada MEMORY só pode ser mapeado uma vez em cada processo. Os processos passam a poder dormir com prazo e em vários objetos, sempre com `READ` em cada um.
 - **Para o Codex:**
   - as syscalls 7 e 22 no `kitty-syscall`;
   - o compositor pode dormir com `object_wait([INPUT, clientes…], n, prazo_da_frame)`.

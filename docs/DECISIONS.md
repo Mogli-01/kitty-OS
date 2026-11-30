@@ -1789,6 +1789,12 @@ Pré-requisitos do compositor (D-077).
   - **Timeout:** o kernel não tinha forma de acordar uma thread num prazo (o `sleep_ms` só cedia o CPU). Agora há uma fila acordada em cada tick do scheduler; quem tem um prazo regista-se nela e verifica o relógio sozinho. Com poucos processos à espera é barato; se for preciso, uma lista ordenada por prazo vem depois de uma medição.
   - **Kill:** cada processo tem uma fila de `kill`, e o `Process::kill` acorda-a. Nenhum processo fica preso a esperar.
 - **Mapeamentos de MEMORY por processo:** passam de 64 para 128. O compositor mapeia até 24 × 4 buffers mais o DISPLAY (D-077).
+- Revisão de segurança (sem problemas altos; 2 baixo-médios e 3 pequenos, todos corrigidos):
+  - **o tick acordava toda a gente com prazo**, mesmo os prazos distantes, e sem limite de trabalho dentro da interrupção. Agora o kernel guarda o prazo mais próximo (`time::arm`, `fetch_min`), e o tick só acorda quando ele passa. Acorda só as threads que já estavam na fila quando começou (`WaitQueue::wake_snapshot`). As que ainda não acabaram voltam a armar o seu prazo, depois de estarem na fila, para nenhum wake-up se perder;
+  - **as tabelas de páginas dos mapeamentos não eram contadas**: com 128 mapeamentos do mesmo objeto, um processo prendia vários MiB de tabelas. Agora cada objeto só pode ser mapeado uma vez em cada espaço (`E_BUSY`), por isso o que um processo mapeia, e as suas tabelas, fica limitado pelos 64 MiB de MEMORY do sistema;
+  - o prazo ganha mais um tick (o relógio conta ticks inteiros), para nunca acabar antes do pedido;
+  - `n = 0` sem limite de tempo dá `E_INVAL`, porque só acabaria com `kill`;
+  - um comentário fora do sítio no `input.rs`.
 - **Autoteste em cada arranque**, em Ring 3:
   - verificação com timeout 0 antes e depois de um `send`;
   - a máscara com dois canais;

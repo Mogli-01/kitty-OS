@@ -160,6 +160,26 @@ impl WaitQueue {
         }
     }
 
+    /// Wakes the threads that were waiting **when the call started**, at
+    /// most. Threads that register meanwhile (woken ones re-arming on
+    /// another CPU) wait for the next call, so the work is bounded: used
+    /// from the timer interrupt (D-078).
+    pub fn wake_snapshot(&self) -> usize {
+        let mut left = self.waiters.lock().len();
+        let mut woken = 0;
+        while left > 0 {
+            left -= 1;
+            let next = self.waiters.lock().pop_front();
+            let Some(id) = next else {
+                break;
+            };
+            if super::wake(id) {
+                woken += 1;
+            }
+        }
+        woken
+    }
+
     /// Wakes every waiting thread. Returns how many were woken. Usable from
     /// interrupt handlers: entries are popped one at a time, so the queue
     /// keeps its buffer (nothing is freed or allocated here), and the queue

@@ -1055,7 +1055,7 @@ Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscall
 Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: CODEX (`kitty-syscall`, compositor e aplicações).
 - **Syscalls** (tabela em `docs/FASE6.md` §3):
   - `mem_create(len) -> h` (15): páginas a zeros, `len` arredondado para cima a 4 KiB. O handle tem `READ|WRITE|MAP|TRANSFER|DUP`. `E_INVAL` com 0, `E_TOOBIG` acima de 16 MiB, `E_NOMEM` sem memória ou acima do limite do sistema (64 MiB vivos ao todo);
-  - `mem_map(h, flags) -> endereço` (16): mapeia o objeto inteiro. Exige `READ` e `MAP`; com `flags = 1` o mapeamento é de escrita e exige também `WRITE`. Outros bits de `flags` dão `E_INVAL`. **Nunca é executável.** O endereço é escolhido pelo kernel, a partir de um ponto aleatório por processo, e há sempre uma página de guarda a seguir. No máximo 128 mapeamentos por processo (o compositor mapeia os buffers de todos os clientes, D-077);
+  - `mem_map(h, flags) -> endereço` (16): mapeia o objeto inteiro. Exige `READ` e `MAP`; com `flags = 1` o mapeamento é de escrita e exige também `WRITE`. Outros bits de `flags` dão `E_INVAL`. **Nunca é executável.** O endereço é escolhido pelo kernel, a partir de um ponto aleatório por processo, e há sempre uma página de guarda a seguir. No máximo 128 mapeamentos por processo (o compositor mapeia os buffers de todos os clientes, D-077), e cada objeto só pode estar mapeado uma vez em cada processo (`E_BUSY`);
   - `mem_unmap(addr) -> 0` (17): `addr` tem de ser o início de um mapeamento, senão `E_INVAL`;
   - `mem_size(h) -> bytes` (18): qualquer handle MEMORY.
 - `handle_info` dá o tipo **7** (MEMORY).
@@ -1103,7 +1103,8 @@ Fornece: CLAUDE (`kernel/src/time.rs`, `kernel/src/proc/wait.rs`, `sched::wait::
   - `handles` aponta para `n` (≤ 16) handles `u32`, cada um com `READ`, de um CHANNEL ou do INPUT. Outro tipo dá `E_INVAL`;
   - devolve a máscara dos que estão **prontos**: o bit `i` corresponde ao handle `i`. Um CHANNEL está pronto com uma mensagem na fila **ou** com a outra ponta fechada (o `recv` dá então `E_CLOSED`). O INPUT está pronto com eventos ou com o marcador de perda;
   - **não consome nada:** só diz quem ler a seguir. Ler continua a ser `channel_recv`/`input_read`;
-  - `timeout_ms = 0` só verifica; `u64::MAX` espera sem limite. Um valor finito precisa de temporizador (senão `E_INVAL`) e, quando acaba, a função devolve 0;
+  - `timeout_ms = 0` só verifica; `u64::MAX` espera sem limite. Um valor finito precisa de temporizador (senão `E_INVAL`) e, quando acaba, a função devolve 0. O prazo é arredondado para cima até ao tick seguinte, por isso nunca acaba antes do tempo (pode acabar até um tick depois);
+  - `n = 0` com um timeout finito funciona como um `sleep`; `n = 0` sem limite dá `E_INVAL`;
   - um processo morto enquanto espera acaba na mesma.
 - Com isto, o compositor dorme até haver input **ou** uma mensagem de qualquer cliente (D-077).
 - **Marcador:** `[wait] self-test passed: clock_now, object_wait masks and timeout, blocked waiter woken by another process and killable`, em cada arranque.

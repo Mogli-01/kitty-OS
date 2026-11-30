@@ -81,13 +81,21 @@ impl Process {
                 });
             }
         }
-        // A finite timeout needs a clock; 0 only polls.
+        // Waiting on nothing with no time limit would only end with kill.
+        if count == 0 && timeout_ms == FOREVER {
+            return Err(E_INVAL);
+        }
+        // A finite timeout needs a clock; 0 only polls. The clock counts
+        // whole ticks, so one more tick keeps the wait from ending early.
         let deadline = match timeout_ms {
             0 | FOREVER => None,
             ms => Some(
                 crate::time::monotonic_ms()
+                    .zip(crate::time::tick_ms())
                     .ok_or(E_INVAL)?
-                    .saturating_add(ms),
+                    .0
+                    .saturating_add(ms)
+                    .saturating_add(crate::time::tick_ms().unwrap_or(0)),
             ),
         };
         let mask = || {
@@ -101,8 +109,16 @@ impl Process {
         if ready != 0 || timeout_ms == 0 {
             return Ok(ready);
         }
-        let expired =
-            || deadline.is_some_and(|d| crate::time::monotonic_ms().is_none_or(|now| now >= d));
+        // Runs after the thread is on the timer queue (`wait_any` checks
+        // its condition last): re-arms the deadline while it is not over.
+        let expired = || match deadline {
+            None => false,
+            Some(d) if crate::time::monotonic_ms().is_none_or(|now| now >= d) => true,
+            Some(d) => {
+                crate::time::arm(d);
+                false
+            }
+        };
         let mut queues: Vec<&WaitQueue> = Vec::new();
         queues
             .try_reserve_exact(objects.len() + 2)

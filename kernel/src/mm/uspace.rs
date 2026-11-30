@@ -113,6 +113,12 @@ impl UserSpace {
         if self.shared.len() >= MAX_SHARED_MAPPINGS {
             return Err(MapError::TooLarge);
         }
+        // One mapping per object and space: what a space maps (and its
+        // page tables) stays bounded by the system's MEMORY limit
+        // (security review of D-078).
+        if self.shared.iter().any(|m| Arc::ptr_eq(&m.memory, &memory)) {
+            return Err(MapError::AlreadyMapped);
+        }
         self.shared
             .try_reserve(1)
             .map_err(|_| MapError::OutOfMemory)?;
