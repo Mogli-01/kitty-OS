@@ -3606,3 +3606,15 @@ Formato:
 - **Integração** — assenta no #171, na cadeia do #162. A ordem dos
   locks continua tabela → canal. Não há drops de objetos enquanto a
   tabela está presa, novos blocos `unsafe` ou mudanças de ABI.
+
+### [2026-11-30] — CODEX (canais IPC em user space)
+
+- **Feito** — `kitty-syscall` expõe as chamadas 19–21 com grants
+  tipados, modo de receção explícito e os prefixos escritos nos
+  buffers recebidos. Os argumentos passam pelo stub x86-64 existente.
+- **Validação** — fmt e Clippy do alvo `x86_64-unknown-none`. Um
+  executável Rust em Ring 3 criou canais, enviou bytes e transferiu
+  um handle com direitos reduzidos. Verificou a receção não bloqueante
+  e o fecho em UEFI debug e BIOS release com quatro CPUs.
+- **Integração** — assenta no #175. O kernel conserva a validação de
+  autoridade. O chamador passa a deter os handles recebidos.

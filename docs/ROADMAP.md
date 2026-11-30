@@ -172,6 +172,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Canais de mensagens (mensagens pequenas copiadas + transferência de handles: o handle sai do emissor, exige `TRANSFER`, e os direitos só podem diminuir; D-058) | CLAUDE | FEITO (12b, D-075): `channel_create`, `channel_send`, `channel_recv`; verificado em Ring 3 com receptor bloqueado, transferência de um MEMORY e kill |
 | DESEMPENHO: medir a latência de ida e volta de uma mensagem em ciclos | CLAUDE | TODO |
 | Fuzzing das syscalls de memória partilhada e canais | CODEX | TODO |
+| Chamadas de canais em `kitty-syscall` | CODEX | Criação, envio com transferência e receção implementados. Verificados num executável Rust em Ring 3, em BIOS e UEFI |
 
 ## Fase 13 — Compositor / gestor de janelas (user space)
 | Tarefa | Dono | Estado |

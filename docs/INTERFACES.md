@@ -1095,6 +1095,10 @@ Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, ini
   - se não houver lugar ou falhar a reserva de memória da tabela de handles, devolve `E_NOMEM` e a mensagem também fica;
   - se um ponteiro de user for inválido, a mensagem perde-se (`E_FAULT`), e os handles inseridos são fechados outra vez;
   - um processo morto enquanto espera em `recv` acaba na mesma.
+- Em `kitty-syscall`, `ChannelGrant` descreve os handles a transferir.
+  `channel_recv` aceita `ReceiveMode` e devolve um `ChannelMessage`
+  com os prefixos válidos dos buffers. O chamador passa a deter os
+  handles recebidos e fecha os que não guardar.
 - **Marcador:** `[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable`, em cada arranque.
 
 ### INPUT: `input::push` e `input_read` (Fase 6e) — INSTÁVEL
