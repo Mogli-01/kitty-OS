@@ -3562,8 +3562,12 @@ Formato:
 - **Diagnóstico** — em BIOS debug, a CI encontrou o timeout após os
   dois participantes concluírem os hand-offs no #170. O caso de leitura
   AHCI do #174 mostrou o mesmo padrão para as oito threads ocupadas.
+  Uma segunda falha no #174 mostrou poucos ticks entregues pelo QEMU
+  apesar de o TSC já ter ultrapassado o prazo. Com temporizador, a
+  espera acompanha o relógio do sistema e permite que a IRQ acorde
+  a thread de teste. Há um limite separado em ciclos TSC.
 - **Validação local** — QEMU BIOS debug passou com quatro CPUs, com
-  um AP recusado e no cenário AHCI com quatro CPUs. Fmt e Clippy do
-  kernel com todas as features passaram.
-- **Integração** — correção independente para main. Mantém o prazo,
-  as asserções de SMP e o scheduler usado em produção.
+  um AP recusado, sem temporizador e no cenário AHCI com quatro CPUs.
+  Fmt e Clippy do kernel com todas as features passaram.
+- **Integração** — correção independente para main. Mantém as asserções
+  de SMP e o scheduler usado em produção.
