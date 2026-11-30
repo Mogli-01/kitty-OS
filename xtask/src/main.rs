@@ -18,6 +18,7 @@
 //!   test-initrd [--release] [--bios]   check initrd mounting and rejection in QEMU
 //!
 //! Extra options:
+//!   --disk <path>     attach a raw image as a read-only modern virtio disk
 //!   --cpus <n>        set the number of virtual CPUs in QEMU
 //!   --features <a,b>   extra kernel cargo features (e.g. selftest-page-fault)
 //!   --initrd <path>    include a validated USTAR archive in the boot media
@@ -41,6 +42,7 @@ use std::time::Duration;
 
 mod boot_bench;
 mod boot_trace;
+mod disk;
 mod display_tests;
 mod elf_layout;
 mod guest_bench;
@@ -79,6 +81,7 @@ struct Opts {
     expect_panic: bool,
     expect: Vec<String>,
     initrd: Option<PathBuf>,
+    disk: Option<PathBuf>,
     splash: bool,
     pantufa: bool,
     cpus: Option<NonZeroU16>,
@@ -110,6 +113,19 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             },
+            "--disk" => match args.next() {
+                Some(path) if opts.disk.is_none() => match disk::validate(Path::new(&path)) {
+                    Ok(path) => opts.disk = Some(path),
+                    Err(error) => {
+                        eprintln!("xtask: {error}");
+                        return ExitCode::FAILURE;
+                    }
+                },
+                _ => {
+                    eprintln!("xtask: --disk requires exactly one raw image path");
+                    return ExitCode::FAILURE;
+                }
+            },
             "--initrd" => match args.next() {
                 Some(path) if opts.initrd.is_none() => opts.initrd = Some(PathBuf::from(path)),
                 _ => {
@@ -138,6 +154,11 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+    }
+
+    if opts.disk.is_some() && !matches!(cmd.as_str(), "run" | "test" | "test-shell") {
+        eprintln!("xtask: --disk is supported by run, test and test-shell");
+        return ExitCode::FAILURE;
     }
 
     if matches!(cmd.as_str(), "build" | "esp" | "iso") && opts.cpus.is_some() {
@@ -209,6 +230,9 @@ fn main() -> ExitCode {
             );
             eprintln!("       cargo xtask shell-initrd");
             eprintln!("       add --cpus <n> to specify the CPU count for QEMU commands");
+            eprintln!(
+                "       add --disk <raw-image> to run, test or test-shell (read-only virtio)"
+            );
             return ExitCode::FAILURE;
         }
     };
@@ -550,6 +574,12 @@ fn qemu_media_command(
             .arg(format!("format=raw,file=fat:rw:{}", esp.display()));
     }
 
+    if let Some(image) = &opts.disk {
+        disk::attach(&mut cmd, image)?;
+        if opts.bios {
+            cmd.args(["-boot", "order=d"]);
+        }
+    }
     Ok(cmd)
 }
 
