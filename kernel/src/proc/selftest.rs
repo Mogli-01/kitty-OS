@@ -109,6 +109,7 @@ pub fn run() -> Result<Report, &'static str> {
     let shared_before = shared_memory()?;
     let channels_before = channels()?;
     object_waits()?;
+    audit_log()?;
     // With the boot screen drawing, every round trip can wait a whole
     // frame: the numbers would mean nothing and `test-shell --pantufa`
     // would time out (security review of 12c).
@@ -1081,6 +1082,86 @@ pub fn object_waits() -> Result<(), &'static str> {
 
 // ---------------------------------------------------------------- 15 ---
 
+/// The audit log (D-080): the ring rules, then from ring 3 a refused call
+/// is recorded with the caller's pid and syscall number and read back
+/// through an AUDIT handle; `audit_read` refuses other objects, and a bad
+/// buffer consumes nothing.
+pub fn audit_log() -> Result<(), &'static str> {
+    use crate::audit::{Kind, RECORD_BYTES};
+    use crate::syscall::errno::{E_FAULT, E_INVAL, E_PERM};
+    crate::audit::selftest()?;
+    let reader = crate::audit::selftest_reader();
+    let process = super::spawn::spawn_test_from_kernel(
+        &build_test_elf(
+            &[
+                (0x40_0000, RX, test_program(TestProgram::Audit), 0x1000),
+                (0x40_1000, RW, &[], 0x1000),
+            ],
+            0x40_0000,
+        ),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Audit(Arc::clone(&reader)), crate::audit::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the audit process")?;
+    wait_until(|| process.status() != Status::Running, 1_000_000);
+    if process.status() != Status::Exited(15) {
+        return Err("the audit process did not exit(15)");
+    }
+    let w = |at: u64| process.peek_u64(DATA_BASE + at).unwrap_or(u64::MAX);
+    if w(8) as i64 != E_PERM {
+        return Err("a write through a read-only CONSOLE was not refused");
+    }
+    if w(24) as i64 != E_INVAL || w(32) as i64 != E_FAULT {
+        return Err("audit_read accepted a CONSOLE handle or a bad buffer");
+    }
+    let n = w(0);
+    if n == 0 || n > 16 {
+        return Err("audit_read returned nothing after a refused call");
+    }
+    let pid = process.pid();
+    let mut mine = (0..n).any(|i| {
+        let at = 0x200 + i * RECORD_BYTES as u64;
+        let ids = w(at + 16);
+        let what = w(at + 24);
+        ids as u32 == pid && what as u16 == Kind::CapDenied as u16 && (what >> 32) as u32 == 5
+    });
+    // Other CPUs may have recorded more than 16 events meanwhile: keep
+    // reading (the faulted read above must not have consumed it either).
+    let mut out = [crate::audit::Record {
+        seq: 0,
+        time_ns: 0,
+        pid: 0,
+        uid: 0,
+        kind: Kind::Lost,
+        object: 0,
+        result: 0,
+        count: 0,
+    }; crate::audit::MAX_READ];
+    let mut next_seq = w(0x200 + (n - 1) * RECORD_BYTES as u64) + 1;
+    for _ in 0..64 {
+        let (got, commit) = reader.peek(&mut out);
+        if got == 0 {
+            break;
+        }
+        if out[0].seq < next_seq {
+            return Err("audit_read returned records that were not consumed");
+        }
+        mine |= out
+            .iter()
+            .take(got)
+            .any(|r| r.pid == pid && r.kind == Kind::CapDenied && r.object == 5);
+        next_seq = out[got - 1].seq + 1;
+        reader.commit(commit);
+    }
+    if !mine {
+        return Err("the refused call was not in the audit log with its pid");
+    }
+    drop((process, reader));
+    Ok(())
+}
+
 /// Quotas per group (D-079), on a real process of an application group
 /// (as `init`'s children get): it can fill its MEMORY and channel quotas,
 /// then is refused while the system still has room; an object keeps its
@@ -1094,7 +1175,9 @@ pub fn quotas() -> Result<(), &'static str> {
     let app = Process::new_for_test(
         space,
         super::handles::HandleTable::new(),
-        Quota::for_child(&Quota::root()),
+        Quota::for_child(&Quota::root())
+            .charge(Resource::Processes, 1)
+            .ok_or("no process slot for the application")?,
     )
     .ok_or("could not create the application process")?;
     let group = Arc::clone(app.quota());

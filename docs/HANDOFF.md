@@ -3758,6 +3758,26 @@ Formato:
   - o gestor de sessão deve matar a árvore de processos de uma aplicação que sai. Os limites conhecidos estão na D-079;
   - a revisão de segurança encontrou 2 problemas médios e 3 baixos. Todos foram corrigidos ou documentados.
 
+### [2026-11-30] — CLAUDE (Fase 15: registo de auditoria)
+- **Feito** (D-080):
+  - `kernel/src/audit`: anel de 256 registos de 40 bytes, sem endereços do kernel, com LOST e repetições agrupadas;
+  - handle AUDIT (tipo 9) para o `init`;
+  - `audit_read` (syscall 23);
+  - eventos de `E_PERM` (no dispatcher, com limite de 32/s por grupo e SUPRIMIDOS), quota, spawn e falha;
+  - autoteste `[audit]` em Ring 3.
+  - Revisão de segurança: 1 problema médio, 4 baixos e 1 de documentação, todos corrigidos. O médio permitia esconder tentativas num registo já lido; um dos baixos permitia empurrar os registos dos outros para fora do anel.
+- **Testes locais (UEFI):**
+  - debug com 1 e 4 CPUs, release com 4;
+  - `test-shell` em debug e com `--pantufa --release`;
+  - experiência negativa feita.
+- **PRs abertos:** este (`claude/fase15-auditoria`, assente no #181 das quotas, que é preciso fundir primeiro).
+- **Proteções de segurança alteradas:** nova. As ações recusadas deixam rasto que só o administrador lê.
+- **Para o Codex:**
+  - a syscall 23 e o tipo 9 no `kitty-syscall`;
+  - o `init` encontra o AUDIT pelo tipo (o número muda com o DISPLAY);
+  - a aplicação que mostra o registo (Fase 15, vossa) lê com `audit_read` e mostra o LOST.
+- **Avisos:** os eventos de ficheiros protegidos, rede e autenticação chegam com essas funcionalidades. Os pontos de chamada são `Process::audit` e `audit::record`.
+
 ### [2026-11-30] — CLAUDE (Fase 16: Poly1305 e ChaCha20-Poly1305)
 - **Feito** (D-081):
   - `kitty-crypto::poly1305` e `kitty-crypto::aead` (RFC 8439), em tempo constante;

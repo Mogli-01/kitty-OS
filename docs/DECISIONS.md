@@ -1894,6 +1894,32 @@ Pré-requisitos do compositor (D-077).
   - os frames de imagem e de pilha de cada processo só têm o limite global (`can_commit`). Dentro de um grupo, são limitados pelos 32 processos.
 - **A seguir:** quando houver UIDs (Fase 15), passa a haver também um limite por utilizador, e o `init` pode matar o grupo inteiro de uma aplicação que sai.
 
+### D-080 — Fase 15: registo de auditoria no kernel (2026-11-30, CLAUDE)
+**Objetivo:** deixar rasto das ações relevantes para a segurança e permitir que só o administrador o leia.
+- **Onde fica:** `kernel/src/audit`, sem `unsafe`. É um anel fixo de 256 registos sob um `IrqSpinLock`. Registar nunca bloqueia nem aloca, por isso qualquer caminho do kernel pode registar.
+- **Quem lê:** só quem tem um handle **AUDIT** (tipo 9), lido com `audit_read` (syscall 23).
+  - O `init` recebe o único que existe, com `READ|TRANSFER` e sem `DUP`. Pode entregá-lo à aplicação do registo, mas não o pode copiar.
+  - Cada handle tem a sua posição de leitura. Ler não apaga nada do anel.
+- **Eventos desta versão:**
+  - uma syscall que dá `E_PERM` (verificação central no dispatcher, por isso nenhuma escapa);
+  - uma quota recusada (MEMORY, canais, processos). É registada onde a recusa acontece: o lugar do processo passou a ser cobrado no início do `spawn::build`, e assim não aparecem registos falsos nem faltam recusas. As recusas pelos limites globais (`MAX_*`) não são registadas, porque não são de nenhum grupo;
+  - um spawn bem-sucedido (pid do filho);
+  - um processo morto por uma falha (vetor).
+  - Os eventos de ficheiros protegidos, rede, permissões e autenticação entram quando essas funcionalidades existirem.
+- **Proteções:**
+  - **sem endereços do kernel:** o `object` é um número de syscall, um pid, um vetor ou um índice;
+  - **a perda nunca é silenciosa:** quando o anel está cheio, escreve por cima do mais antigo, e o leitor atrasado recebe primeiro um registo LOST com quantos perdeu;
+  - **repetições agrupadas, mas só antes de serem lidas:** um evento igual ao anterior só incrementa o `count` enquanto nenhum leitor recebeu esse registo. A primeira versão continuava a agrupar depois da leitura. Um atacante podia então fazer uma recusa, esperar que o `init` a lesse e esconder um milhão de tentativas iguais num registo já entregue (revisão de segurança);
+  - **limite de recusas por grupo de quota:** 32 registos de `E_PERM` por segundo. O excesso é contado e aparece num registo SUPRIMIDOS antes da recusa seguinte que fica registada. Na primeira versão, uma aplicação que alternasse duas recusas empurrava todos os registos dos outros para fora do anel. Agora precisa de pelo menos 8 s para encher o anel, e os filhos partilham o mesmo limite (D-079). Sem temporizador não há limite;
+  - **ler em duas fases:** o `audit_read` copia primeiro e só consome depois de a cópia ter sucesso. Um buffer inválido não faz perder registos.
+- **Autoteste em cada arranque** (`[audit]`):
+  - as regras do anel numa instância privada: ordem, `seq`, repetições, LOST depois de dar a volta e o formato dos 40 bytes;
+  - em Ring 3, um processo escreve por uma cópia só de leitura da CONSOLE (`E_PERM`) e lê o registo pelo seu handle AUDIT. O evento tem de lá estar, com o seu pid e a syscall 5;
+  - `audit_read` sobre a CONSOLE dá `E_INVAL`;
+  - um buffer do espaço de utilizador que não está mapeado falha a meio da cópia (`E_FAULT`) sem consumir nada. A leitura seguinte ainda vê o evento, e o kernel continua a ler até o encontrar;
+  - as regras do limite de recusas e de não agrupar num registo já entregue.
+  - Experiências negativas: sem o registo no dispatcher, o teste falha; com o `commit` antes da cópia, também falha.
+
 ### D-081 — Fase 16: Poly1305 e AEAD ChaCha20-Poly1305 (2026-11-30, CLAUDE)
 No `kitty-crypto` (D-066), educativos e não auditados (D-056). São a base do disco encriptado e da rede segura.
 - **Poly1305** (`crypto/src/poly1305.rs`, RFC 8439 §2.5):
