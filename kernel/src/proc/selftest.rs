@@ -25,6 +25,12 @@ pub struct Report {
     pub umip: bool,
     /// Average TSC cycles of a null system call, measured in ring 3.
     pub syscall_cycles: u64,
+    /// Average TSC cycles of a channel send + non-blocking receive in one
+    /// process (Phase 12c).
+    pub ipc_local_cycles: u64,
+    /// Average TSC cycles of a round trip between two processes (send,
+    /// the other blocks, wakes, answers; blocking receive).
+    pub ipc_round_trip_cycles: u64,
 }
 
 /// Runs the self-test. `Err` names the first check that failed.
@@ -101,6 +107,7 @@ pub fn run() -> Result<Report, &'static str> {
     aslr()?;
     let shared_before = shared_memory()?;
     let channels_before = channels()?;
+    let (ipc_local_cycles, ipc_round_trip_cycles) = ipc_latency()?;
     if !super::fs::selftest_paths() {
         return Err("open_at accepted a path that leaves its directory");
     }
@@ -130,6 +137,8 @@ pub fn run() -> Result<Report, &'static str> {
         preemption_tested,
         umip,
         syscall_cycles,
+        ipc_local_cycles,
+        ipc_round_trip_cycles,
     })
 }
 
@@ -928,6 +937,54 @@ pub fn channels() -> Result<usize, &'static str> {
     drop(c);
     drop((solo, sender, receiver, stuck));
     Ok(before)
+}
+
+// --------------------------------------------------------------- 12c ---
+
+/// IPC latency, measured in ring 3 with `rdtsc` (Phase 12c): 1000 send +
+/// non-blocking receive on one process's own channel, then 1000 round
+/// trips with a second process that blocks in `channel_recv` and answers.
+/// Returns the average cycles of each. On several CPUs the two processes
+/// may run on different CPUs (the wake-up then crosses CPUs).
+pub fn ipc_latency() -> Result<(u64, u64), &'static str> {
+    let image = |program| {
+        build_test_elf(
+            &[
+                (0x40_0000, RX, test_program(program), 0x1000),
+                (0x40_1000, RW, &[], 0x1000),
+            ],
+            0x40_0000,
+        )
+    };
+    let (a, b) = super::channel::selftest_pair().ok_or("no channel")?;
+    let pong = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::Pong),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(b), super::channel::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the pong process")?;
+    let ping = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::Ping),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(a), super::channel::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the ping process")?;
+    wait_until(
+        || ping.status() != Status::Running && pong.status() != Status::Running,
+        10_000_000,
+    );
+    if ping.status() != Status::Exited(20) {
+        return Err("the ping process failed a channel call");
+    }
+    if pong.status() != Status::Exited(22) {
+        return Err("the pong process did not end with E_CLOSED");
+    }
+    let cycles = |i: u64| ping.peek_u64(DATA_BASE + 8 * i).unwrap_or(0) / 1000;
+    Ok((cycles(0), cycles(1)))
 }
 
 // ---------------------------------------------------------------- 8b ---

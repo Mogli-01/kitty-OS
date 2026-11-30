@@ -892,6 +892,140 @@ kitty_ut_chanr_start:
 .global kitty_ut_chanr_end
 kitty_ut_chanr_end:
 
+// Phase 12c, ping: handle 1 is an endpoint whose peer runs the pong
+// program. [0] TSC cycles of 1000 send + non-blocking recv on a channel of
+// its own; [1] TSC cycles of 1000 round trips with the pong (blocking
+// recv); [2] the first error, if any. exit(20), or exit(21) on an error.
+.global kitty_ut_ping_start
+kitty_ut_ping_start:
+    mov r12, 0x401000
+    mov eax, 19
+    syscall
+    test rax, rax
+    js 9f
+    mov r13d, eax
+    shr rax, 32
+    mov rbx, rax
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    mov r14, rax
+    mov r15d, 1000
+2:
+    mov eax, 20
+    mov rdi, r13
+    lea rsi, [r12 + 0x200]
+    mov edx, 8
+    xor r10d, r10d
+    xor r8d, r8d
+    syscall
+    test rax, rax
+    js 9f
+    mov eax, 21
+    mov rdi, rbx
+    lea rsi, [r12 + 0x400]
+    mov edx, 64
+    lea r10, [r12 + 0x500]
+    xor r8d, r8d
+    mov r9d, 1
+    syscall
+    test rax, rax
+    js 9f
+    dec r15d
+    jnz 2b
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, r14
+    mov [r12 + 0], rax
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    mov r14, rax
+    mov r15d, 1000
+3:
+    mov eax, 20
+    mov edi, 1
+    lea rsi, [r12 + 0x200]
+    mov edx, 8
+    xor r10d, r10d
+    xor r8d, r8d
+    syscall
+    test rax, rax
+    js 9f
+    mov eax, 21
+    mov edi, 1
+    lea rsi, [r12 + 0x400]
+    mov edx, 64
+    lea r10, [r12 + 0x500]
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+    test rax, rax
+    js 9f
+    dec r15d
+    jnz 3b
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, r14
+    mov [r12 + 8], rax
+    mov eax, 0
+    mov edi, 20
+    syscall
+    ud2
+9:
+    mov [r12 + 16], rax
+    mov eax, 0
+    mov edi, 21
+    syscall
+    ud2
+.global kitty_ut_ping_end
+kitty_ut_ping_end:
+
+// Phase 12c, pong: answers every message on handle 1 until the ping
+// closes its end (E_CLOSED), then exit(22); any other error is exit(23).
+.global kitty_ut_pong_start
+kitty_ut_pong_start:
+    mov r12, 0x401000
+2:
+    mov eax, 21
+    mov edi, 1
+    lea rsi, [r12 + 0x400]
+    mov edx, 64
+    lea r10, [r12 + 0x500]
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+    cmp rax, -14
+    je 3f
+    test rax, rax
+    js 4f
+    mov eax, 20
+    mov edi, 1
+    lea rsi, [r12 + 0x400]
+    mov edx, 8
+    xor r10d, r10d
+    xor r8d, r8d
+    syscall
+    test rax, rax
+    jns 2b
+    cmp rax, -14
+    je 3f
+4:
+    mov [r12 + 0], rax
+    mov eax, 0
+    mov edi, 23
+    syscall
+    ud2
+3:
+    mov eax, 0
+    mov edi, 22
+    syscall
+    ud2
+.global kitty_ut_pong_end
+kitty_ut_pong_end:
+
 .global kitty_ut_random_start
 kitty_ut_random_start:
     mov r12, 0x401000
@@ -998,6 +1132,10 @@ unsafe extern "C" {
     static kitty_ut_chans_end: u8;
     static kitty_ut_chanr_start: u8;
     static kitty_ut_chanr_end: u8;
+    static kitty_ut_ping_start: u8;
+    static kitty_ut_ping_end: u8;
+    static kitty_ut_pong_start: u8;
+    static kitty_ut_pong_end: u8;
     static kitty_ut_pie_start: u8;
     static kitty_ut_pie_target: u8;
     static kitty_ut_pie_end: u8;
@@ -1045,6 +1183,10 @@ pub enum TestProgram {
     ChannelSender,
     /// Channel receiver (12b): blocks in `channel_recv`, `exit(12)`.
     ChannelReceiver,
+    /// IPC latency (12c): 1000 round trips alone and with the pong.
+    Ping,
+    /// IPC latency (12c): answers every message until the ping closes.
+    Pong,
 }
 
 /// Offset of `kitty_ut_pie_target` inside the PIE test program.
@@ -1099,6 +1241,8 @@ pub fn test_program(program: TestProgram) -> &'static [u8] {
             &raw const kitty_ut_chanr_start,
             &raw const kitty_ut_chanr_end,
         ),
+        TestProgram::Ping => (&raw const kitty_ut_ping_start, &raw const kitty_ut_ping_end),
+        TestProgram::Pong => (&raw const kitty_ut_pong_start, &raw const kitty_ut_pong_end),
         TestProgram::Secret => (
             &raw const kitty_ut_secret_start,
             &raw const kitty_ut_secret_end,
