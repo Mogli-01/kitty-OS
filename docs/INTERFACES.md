@@ -1334,6 +1334,107 @@ A CI liga uma cópia descartável da imagem ATA, com escritas recusadas, para
 os dois firmwares/perfis. Esta etapa ainda não executa leituras AHCI de
 sectores nem publica um segundo mount de disco.
 
+### Protocolo de janelas: compositor ↔ aplicações (Fase 13, D-077) — DESENHO
+Fornece: CLAUDE (especificação). Implementa: CODEX (compositor, biblioteca do cliente e um crate partilhado de codificação, por exemplo `kitty-wm-proto`, com fuzzing). Assenta em CHANNEL (12b) e MEMORY (12a). Põe em prática a tabela "Isolamento entre janelas" do `docs/SECURITY.md`.
+
+**Quem fala com quem:**
+- O `init` tem `DISPLAY` e `INPUT` e cria o compositor com `process_spawn`, dando-lhe esses dois handles e uma ponta de um **canal de controlo** (o `init` fica com a outra).
+- Uma aplicação **não se liga sozinha**: não há nomes globais. Para cada aplicação, o `init` faz `channel_create`, dá uma ponta à aplicação no `process_spawn` (como **handle 1**) e manda a outra ao compositor numa mensagem `NEW_CLIENT`, com o **nome confiável** da aplicação.
+- Por isso, só falam com o compositor as aplicações que o `init` lançou. O nome mostrado na decoração vem do `init`, nunca da aplicação.
+
+**Formato de cada mensagem** (uma mensagem do canal, little-endian, sem padding implícito):
+
+| Campo | Tipo | Regra |
+|---|---|---|
+| `op` | u16 | operação (tabelas abaixo) |
+| `len` | u16 | bytes da mensagem inteira, cabeçalho incluído; tem de ser **igual** ao que o `channel_recv` devolveu e ao tamanho fixo da operação (ou estar dentro do limite, nas que têm texto ou listas) |
+| `serial` | u32 | escolhido pelo cliente nos pedidos; as respostas repetem-no; os eventos espontâneos levam 0 |
+| corpo | — | campos da operação, pela ordem indicada |
+
+- **Handles:** cada operação leva um número **exato** de handles (0, salvo indicação). Uma mensagem com handles a mais ou a menos, com `op` desconhecido ou com `len` errado é uma **violação do protocolo**. Nesse caso o compositor fecha os handles recebidos e fecha o canal do cliente, e as janelas dele desaparecem. Não há "modo tolerante".
+- **Texto:** UTF-8 válido, sem caracteres de controlo, com tamanho explícito (`u16`). Títulos até 64 bytes; nomes do `init` até 32.
+- **Píxeis:** BGRA8888 com alfa direto (D-126), `stride = largura * 4`, sem padding entre linhas.
+
+**Controlo (`init` → compositor):**
+
+| op | Nome | Corpo | Handles |
+|---|---|---|---|
+| 0x40 | `NEW_CLIENT` | `u16 label_len`, `label` (≤ 32 B) | 1: CHANNEL do cliente, enviado com `READ\|WRITE` (sem `TRANSFER`: o compositor não o pode passar a ninguém) |
+
+**Pedidos (aplicação → compositor):**
+
+| op | Nome | Corpo | Handles | Resposta |
+|---|---|---|---|---|
+| 0x01 | `HELLO` | `u32 version` (= 1) | 0 | `WELCOME` ou fecho |
+| 0x02 | `CREATE_WINDOW` | `u32 width`, `u32 height`, `u16 title_len`, `title` | 0 | `WINDOW` ou `ERROR` |
+| 0x03 | `ATTACH_BUFFER` | `u32 window`, `u32 slot` (0 ou 1) | 1: MEMORY | `ERROR` só se falhar |
+| 0x04 | `COMMIT` | `u32 window`, `u32 slot`, `u16 count`, `u16 0`, `count` × {`u32 x, y, w, h`} (≤ 16; 0 = janela inteira) | 0 | `FRAME_DONE`, mais tarde `RELEASE` do slot anterior |
+| 0x05 | `SET_TITLE` | `u32 window`, `u16 title_len`, `title` | 0 | `ERROR` só se falhar |
+| 0x06 | `DESTROY_WINDOW` | `u32 window` | 0 | — |
+
+**Eventos (compositor → aplicação):**
+
+| op | Nome | Corpo |
+|---|---|---|
+| 0x81 | `WELCOME` | `u32 version`, `u32 max_windows`, `u32 max_side` |
+| 0x82 | `WINDOW` | `u32 window`, `u32 width`, `u32 height` (o tamanho **real**, que o compositor pode reduzir) |
+| 0x84 | `RELEASE` | `u32 window`, `u32 slot` (o compositor deixou de ler esse buffer: pode ser reescrito sem rasgar o ecrã) |
+| 0x85 | `FRAME_DONE` | `u32 window`, `u32 0`, `u64 time_ns` (o `COMMIT` apareceu no ecrã: desenhar o seguinte) |
+| 0x86 | `FOCUS` | `u32 window`, `u32 focused` (1 ganhou, 0 perdeu: tratar **todas** as teclas como largadas) |
+| 0x87 | `KEY` | `u32 window`, `u16 code`, `u16 state` (0 largada, 1 premida, 2 repetição), `u32 modifiers`, `u32 char` (escalar Unicode do layout ativo, 0 se nenhum), `u64 time_ns` |
+| 0x88 | `POINTER` | `u32 window`, `i32 x`, `i32 y` (coordenadas **locais** da janela), `u32 buttons`, `u64 time_ns` |
+| 0x89 | `POINTER_LEAVE` | `u32 window` |
+| 0x8A | `CLOSE_REQUEST` | `u32 window` (o utilizador pediu para fechar; a aplicação decide) |
+| 0xFF | `ERROR` | `u32 code`: 1 argumento inválido, 2 janela inexistente, 3 limite atingido, 4 buffer recusado |
+
+**Buffers:**
+- A aplicação cria o MEMORY (`mem_create`) e mapeia-o com escrita. Depois faz uma cópia para enviar, `handle_dup(h, READ|MAP|TRANSFER)`, e manda-a no `ATTACH_BUFFER` pedindo os direitos `READ|MAP`.
+  - A transferência tira a cópia à aplicação, que fica com o seu handle original.
+  - O compositor recebe o handle **sem `WRITE` e sem `TRANSFER`**: não pode escrever no buffer nem passá-lo a outro processo.
+- O compositor confirma com `handle_info` que é um MEMORY com `READ` e `MAP`, e com `mem_size` que tem pelo menos `width * height * 4` bytes. **O tamanho vem do kernel, nunca da mensagem.** Mapeia-o sempre só para leitura (`mem_map(h, 0)`), mesmo que receba `WRITE`.
+- Há dois slots por janela (double buffering). Um `ATTACH_BUFFER` num slot ocupado substitui-o: o compositor desmapeia e fecha o anterior.
+- Depois de um `COMMIT`, a aplicação só reescreve o outro slot até receber o `RELEASE` deste. Se não esperar, só a sua própria janela rasga no ecrã: os píxeis nunca são interpretados.
+
+**Limites** (o compositor recusa com `ERROR 3`):
+- 32 clientes;
+- 8 janelas por cliente e 2 buffers por janela;
+- lado de 1 a 4096 e `width * height * 4` ≤ 16 MiB (o máximo de um MEMORY);
+- 16 retângulos por `COMMIT`. Os retângulos são recortados à janela e, se ficarem vazios, ignorados.
+
+**Foco, input e confiança** (regras obrigatórias do compositor):
+- **Posição e ordem:** só o compositor posiciona, empilha e dimensiona janelas. Não há pedidos de posição, "sempre por cima" nem ecrã inteiro para aplicações.
+- **Foco:** só muda por ação do utilizador: um clique numa janela (sobe-a e dá-lhe foco) ou o atalho de trocar de janela do compositor. Não há pedido de foco.
+  - Uma janela nova recebe o foco só se o seu cliente já o tiver, ou se não houver nenhuma janela com foco.
+  - Caso contrário, aparece **por baixo** da janela com foco, com um indicador de atenção na decoração.
+- **Teclado:** cada `KEY` vai só para a janela com foco.
+  - Ao mudar o foco, a janela que o perde recebe `FOCUS 0`.
+  - As teclas que ainda estavam premidas não chegam à nova janela, nem quando são largadas.
+- **Rato:** cada `POINTER` vai para a janela por baixo do cursor. O teste é o **retângulo** da janela, incluindo os píxeis transparentes: uma janela transparente por cima recebe o clique, nunca o passa à de baixo.
+  - Enquanto um botão estiver premido, os eventos vão para a janela onde o clique começou, mesmo fora dela.
+  - Ao sair de uma janela, esta recebe `POINTER_LEAVE`.
+- **Secure attention key:** Ctrl+Alt+Del (por código físico) é **sempre** tratado pelo compositor e nunca é entregue (nem a tecla premida nem a largada). Abre a UI confiável (trocar de janela, fechar, mais tarde o login e o bloqueio).
+  - Enquanto a UI confiável estiver aberta, nenhuma aplicação recebe input.
+- **Zona confiável:**
+  - a barra de topo do ecrã é só do compositor, e nenhuma janela a pode cobrir;
+  - a barra mostra o **nome confiável** da aplicação com foco, que vem do `init`;
+  - as decorações (moldura, título, botões) também são desenhadas pelo compositor, no formato "nome confiável: título da aplicação";
+  - uma aplicação não consegue imitar a barra nem a UI confiável.
+- **Sem leitura do ecrã:** não há operação para ler o ecrã nem buffers de outros clientes. As capturas de ecrã e a área de transferência (Fase 14) são do compositor e só acontecem por ação explícita do utilizador.
+
+**O compositor nunca bloqueia num cliente:**
+- envia os eventos com `channel_send` e trata o `E_AGAIN` assim:
+  - os `POINTER` juntam-se num só, o mais recente;
+  - os `FRAME_DONE` e `RELEASE` ficam pendentes num bit por janela;
+  - os `KEY`, `FOCUS` e `CLOSE_REQUEST` vão para uma fila de 16 por cliente. Se essa fila encher, o cliente é desligado: uma aplicação que não lê os eventos não pode segurar o compositor;
+- lê os pedidos sem bloquear (`flags = 1`), no máximo 16 mensagens por cliente em cada volta, para um cliente rápido não deixar os outros à fome;
+- quando recebe `E_CLOSED` (o cliente morreu ou fechou o canal), destrói as janelas desse cliente, desmapeia os buffers e fecha os handles.
+
+**Pré-requisitos do kernel** (CLAUDE, antes do compositor final):
+- **esperar em vários objetos:** o compositor tem de dormir até haver input **ou** uma mensagem de qualquer cliente. Hoje só bloqueia num objeto de cada vez;
+- **`clock_now`** para o ritmo das frames (hoje é `E_NOSYS`).
+
+Até lá, um protótipo pode ler em ciclo, sem bloquear, e ceder o CPU com `yield`.
+
 ## Planeadas (assinaturas propostas, podem mudar)
 
 | Interface | Fornece | Usa | Fase |
@@ -1346,7 +1447,6 @@ sectores nem publica um segundo mount de disco.
 | `struct InputEvent` unificado (teclado + rato: tipo, código, valor, timestamp) e `input::push(InputEvent)` chamada pelos drivers | CODEX (formato) + CLAUDE (entrega) | ambos | 11 |
 | Syscalls de canais: `channel_create() -> (Handle, Handle)`, `channel_send(h, bytes, handles)`, `channel_recv(h, …)` (bloqueante e não bloqueante), tamanho máximo fixo por mensagem | CLAUDE | CODEX | 12 |
 | Objetos `DISPLAY` (`display_map(h, out) -> framebuffer WC + geometria`, exige `MAP`) e `INPUT` (`input_read(h, …)`); os handles são dados pelo kernel ao `init`, sem syscall de "abrir" (D-058) | CLAUDE | CODEX (compositor) | 10–11 |
-| Protocolo compositor ↔ aplicações (criar janela, anexar buffer, damage, eventos, foco) | CLAUDE (spec) | CODEX (implementação) | 13 |
 
 ## Esboços das Fases 15–17 (só desenho, vão mudar)
 

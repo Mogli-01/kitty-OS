@@ -3553,3 +3553,22 @@ Formato:
   head e merge em main autorizado pelo utilizador. Voltar a verificar
   main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
   por processo continuam nas etapas seguintes. Hardware real não testado.
+
+### [2026-11-30] — CLAUDE (Fase 13: especificação do protocolo de janelas)
+- **Feito:**
+  - o protocolo compositor ↔ aplicações em `docs/INTERFACES.md` ("Protocolo de janelas"), com o porquê das escolhas na D-077. Cobre:
+    - a ligação só através do `init`, com o nome confiável da aplicação (`NEW_CLIENT`);
+    - o formato das mensagens: cabeçalho `op/len/serial`, tamanho exato, número de handles fixo, e qualquer violação desliga o cliente;
+    - os pedidos (`HELLO`, `CREATE_WINDOW`, `ATTACH_BUFFER`, `COMMIT`, `SET_TITLE`, `DESTROY_WINDOW`) e os eventos (`WELCOME`, `WINDOW`, `RELEASE`, `FRAME_DONE`, `FOCUS`, `KEY`, `POINTER`, `POINTER_LEAVE`, `CLOSE_REQUEST`, `ERROR`);
+    - os buffers MEMORY: o compositor recebe-os sem `WRITE` e sem `TRANSFER`, e o tamanho vem do `mem_size`;
+    - os limites;
+    - as regras de foco, rato, Ctrl+Alt+Del e barra confiável;
+    - o compositor que nunca bloqueia num cliente;
+  - SECURITY.md (isolamento entre janelas → DESENHO) e ROADMAP.
+- **PRs abertos:** este (`claude/fase13-protocolo`), mais #162, #163 e #165.
+- **Proteções de segurança alteradas:** nenhuma ainda (só especificação).
+- **Para o Codex:**
+  - implementar o protocolo, de preferência num crate partilhado de codificação e descodificação (`kitty-wm-proto`, por exemplo) usado pelo compositor e pela biblioteca do cliente, com fuzzing do descodificador;
+  - ligar a pilha de janelas, o damage e o cursor (D-125, D-127, D-139) às regras de foco e de input da especificação;
+  - até haver espera em vários objetos, o protótipo pode ler sem bloquear e ceder com `yield`.
+- **Próximo passo meu:** no kernel, esperar em vários objetos (input + canais) e `clock_now`; depois a revisão de segurança do compositor.

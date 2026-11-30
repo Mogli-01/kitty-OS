@@ -132,7 +132,7 @@ Estados: **ATIVA** · **PARCIAL** · **PLANEADA**.
 | Filas de IPC limitadas | DoS da memória do kernel por user space | PLANEADA | 12 |
 | Objetos MEMORY: páginas a zeros, direitos READ/MAP/WRITE, NX, limites 16 MiB/objeto e 64 MiB/sistema; reserva física verificada sob o lock da alocação | partilha sem autoridade, escrita por handle só de leitura, consumo concorrente da reserva por objetos partilhados | ATIVA (D-074; quotas por processo pendentes) | 12 |
 | Compositor em user space (D-017) | bug no compositor comprometer o kernel | PLANEADA | 13 |
-| Isolamento entre janelas (ver secção abaixo) | ler o ecrã, o input ou os buffers de outra aplicação | PLANEADA | 10–13 |
+| Isolamento entre janelas (ver secção abaixo) | ler o ecrã, o input ou os buffers de outra aplicação | DESENHO (protocolo especificado em INTERFACES.md, D-077; implementação no compositor pendente) | 10–13 |
 | UIDs/GIDs e permissões em ficheiros e processos; sem "root" que salte as verificações (o admin é um conjunto de handles, D-055) | um utilizador ler ou alterar dados de outro; utilizador → admin | PLANEADA | 15 |
 | Registo de auditoria no kernel: só acrescentar, lido só com o handle `AUDIT`, limite por processo, contador de eventos perdidos, sem endereços do kernel | apagar rastos; encher o registo para esconder um ataque | PLANEADA | 15 |
 | Login: passwords guardadas só como Argon2id com sal; tentativas limitadas e auditadas | roubo de passwords; força bruta | PLANEADA | 15 |
@@ -148,15 +148,20 @@ Estados: **ATIVA** · **PARCIAL** · **PLANEADA**.
 ## Isolamento entre janelas (Fases 10–13)
 
 Objetivo: uma aplicação gráfica maliciosa não consegue ver nem influenciar
-outra aplicação, nem enganar o utilizador.
+outra aplicação, nem enganar o utilizador. O protocolo que põe estas regras
+em prática está em `docs/INTERFACES.md` ("Protocolo de janelas", D-077):
+ligações só através do `init`, com o nome confiável dado pelo `init`;
+buffers MEMORY sem `WRITE` do lado do compositor; mensagens de tamanho exato,
+em que uma violação desliga o cliente; foco e posição só do compositor;
+Ctrl+Alt+Del como secure attention key.
 
 | Regra | Como é garantida |
 |---|---|
 | Cada aplicação desenha só no **seu** buffer | o buffer é um objeto do kernel; a aplicação tem o handle com `WRITE`, o compositor recebe uma cópia do handle só com `READ`/`MAP`. Mais ninguém tem handle. |
 | Nenhuma aplicação lê o ecrã nem buffers de outras | só o compositor tem a capacidade `DISPLAY` (mapear o framebuffer); não existe syscall de "ler o ecrã". Capturas de ecrã só pelo compositor, com ação explícita do utilizador. |
 | Input só chega à janela com foco | só o compositor tem `INPUT` (D-019) e encaminha cada evento para uma única janela. Não há input global para aplicações (anti-keylogger). |
-| O foco não pode ser roubado | só o compositor muda o foco, como resposta a ações do utilizador (clique, atalho), nunca a pedido livre de uma aplicação. |
-| Secure attention key | uma combinação de teclas é sempre tratada pelo compositor e nunca entregue a aplicações: o utilizador tem sempre forma de chegar a UI confiável. |
+| O foco não pode ser roubado | só o compositor muda o foco, como resposta a ações do utilizador (clique, atalho), nunca a pedido livre de uma aplicação. Uma janela nova de um cliente sem foco aparece por baixo da janela com foco; as teclas premidas antes de uma troca de foco não chegam à nova janela. |
+| Secure attention key | Ctrl+Alt+Del (código físico) é sempre tratado pelo compositor e nunca entregue a aplicações: o utilizador tem sempre forma de chegar a UI confiável. A barra de topo é só do compositor e mostra o nome confiável (dado pelo `init`) da aplicação com foco. |
 | Sem janelas impostoras / clickjacking | decorações (título, botões) desenhadas pelo compositor, não pela aplicação; janelas transparentes/sobrepostas não recebem cliques destinados a outras. |
 | O compositor trata buffers como não confiáveis | os píxeis são só copiados/compostos, nunca interpretados; estruturas lidas de memória partilhada são copiadas primeiro e validadas (contra double fetch/TOCTOU); tamanhos vêm do kernel, não da aplicação. |
 | Recursos libertados ao morrer | quando um processo morre o kernel fecha os seus handles; os frames só são reutilizados (e limpos a zero) quando a última referência desaparece. |

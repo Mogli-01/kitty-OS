@@ -1728,3 +1728,33 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
   - também fica uma página de guarda **antes** de um mapeamento que siga outra coisa já mapeada;
   - **fica para a Fase 15:** um processo pode ocupar sozinho os 64 MiB do sistema (por handles ou por mapeamentos que mantêm os objetos vivos). A quota por processo/utilizador tem de contar também os objetos que só os mapeamentos mantêm vivos.
 - **A seguir (12b):** canais de mensagens com transferência de handles (D-058).
+
+### D-077 — Fase 13: protocolo de janelas entre o compositor e as aplicações (2026-11-30, CLAUDE)
+A especificação completa está em `docs/INTERFACES.md` ("Protocolo de janelas"). Aqui ficam as escolhas e o porquê.
+- **Ligação só através do `init`:** cada aplicação recebe do `init` uma ponta de canal (handle 1), e o compositor recebe a outra num `NEW_CLIENT`, com o nome da aplicação. Não há um "socket" global onde qualquer processo se ligue. Assim, só quem foi lançado fala com o compositor, e o nome na decoração é **confiável**: vem do `init`, não da aplicação (contra janelas impostoras). A Fase 15 troca o `init` por um gestor de sessão, com a mesma regra.
+- **Mensagens de tamanho exato, e violações fecham o canal:**
+  - o kernel já copia cada mensagem para o compositor (12b), por isso não há double fetch;
+  - cada `op` tem um tamanho e um número de handles fixos, e o que não bater certo desliga o cliente;
+  - um parser tolerante seria mais superfície de ataque num processo com `DISPLAY` e `INPUT`.
+- **Buffers são MEMORY sem `WRITE` nem `TRANSFER` do lado do compositor:**
+  - o tamanho vem de `mem_size` (o kernel), nunca da mensagem;
+  - o compositor mapeia sempre só para leitura;
+  - uma aplicação que reescreve o buffer durante a composição só estraga a sua própria janela.
+- **Dois slots por janela com `RELEASE` e `FRAME_DONE`:** double buffering sem cópias. A aplicação sabe quando pode reescrever e quando desenhar a frame seguinte.
+- **O compositor nunca bloqueia num cliente:**
+  - tudo é não bloqueante;
+  - o ponteiro junta-se num só evento;
+  - os eventos que não se podem perder (teclas, foco) têm uma fila limitada por cliente, e se encher o cliente é desligado;
+  - a leitura dos pedidos tem um limite por volta.
+  - Uma aplicação lenta ou maliciosa não congela o ambiente gráfico.
+- **Foco e posição só do compositor:**
+  - o foco muda por clique ou atalho, nunca a pedido de uma aplicação;
+  - uma janela nova de um cliente sem foco aparece por baixo;
+  - não há "sempre por cima" nem ecrã inteiro para aplicações.
+  - Isto impede roubar teclas, por exemplo abrindo uma janela no momento em que se escreve uma password.
+- **Rato pelo retângulo, com captura durante o clique:** uma janela transparente por cima recebe o clique (não o passa à de baixo). O clique que começa numa janela pertence-lhe até o botão ser largado.
+- **Secure attention key = Ctrl+Alt+Del**, por código físico. Nunca é entregue a aplicações e abre a UI confiável. A barra de topo é só do compositor e mostra o nome confiável da aplicação com foco.
+- **Pré-requisitos no kernel**, a fazer por mim a seguir:
+  - esperar em vários objetos (o compositor dorme até haver input **ou** uma mensagem de qualquer cliente);
+  - `clock_now` para o ritmo das frames.
+- **Fora desta versão:** redimensionar pelo utilizador (`CONFIGURE`), área de transferência e arrastar/largar (Fase 14, sempre pelo compositor e por ação explícita), vários ecrãs, cursor definido pela aplicação.
