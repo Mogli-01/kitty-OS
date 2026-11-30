@@ -3554,6 +3554,24 @@ Formato:
   main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
   por processo continuam nas etapas seguintes. Hardware real não testado.
 
+### [2026-11-30] — CODEX (prazo do autoteste SMP)
+
+- **Feito** — antes de declarar timeout, o autoteste volta a ler a
+  condição. Uma thread pode concluir entre a leitura da condição e
+  a verificação do prazo.
+- **Diagnóstico** — em BIOS debug, a CI encontrou o timeout após os
+  dois participantes concluírem os hand-offs no #170. O caso de leitura
+  AHCI do #174 mostrou o mesmo padrão para as oito threads ocupadas.
+  Uma segunda falha no #174 mostrou poucos ticks entregues pelo QEMU
+  apesar de o TSC já ter ultrapassado o prazo. Com temporizador, a
+  espera acompanha o relógio do sistema e permite que a IRQ acorde
+  a thread de teste. Há um limite separado em ciclos TSC.
+- **Validação local** — QEMU BIOS debug passou com quatro CPUs, com
+  um AP recusado, sem temporizador e no cenário AHCI com quatro CPUs.
+  Fmt e Clippy do kernel com todas as features passaram.
+- **Integração** — correção independente para main. Mantém as asserções
+  de SMP e o scheduler usado em produção.
+
 ### [2026-11-30] — CLAUDE (Fase 13: especificação do protocolo de janelas)
 - **Feito:**
   - o protocolo compositor ↔ aplicações em `docs/INTERFACES.md` ("Protocolo de janelas"), com o porquê das escolhas na D-077. Cobre:
