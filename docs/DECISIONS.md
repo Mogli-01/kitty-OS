@@ -1653,8 +1653,9 @@ Pedido na issue #70: para ligar o virtio-blk, um driver precisa dos registos do 
 
 - **Estado:** em implementação, 2026-11-30 (CODEX; autorização do
   utilizador para desenvolver e integrar com revisão/CI verde).
-- `kitty-ahci` é um crate local no_std sem dependências, alocação ou
-  unsafe. Separa a validação do IDENTIFY DEVICE e a codificação da FIS
+- `kitty-ahci` é um crate local no_std sem dependências externas,
+  alocação ou unsafe. Usa apenas os traits de `kitty-hal` na fila DMA.
+  Separa a validação do IDENTIFY DEVICE e a codificação da FIS
   dos futuros acessos MMIO/DMA. Não introduz crates externos.
 - O primeiro transporte usa READ DMA EXT: exige DMA, LBA e LBA48;
   valida capacidade e sectores lógicos de 512 a 4096 bytes. Dispositivos
@@ -1667,6 +1668,16 @@ Pedido na issue #70: para ligar o virtio-blk, um driver precisa dos registos do 
 - O ensaio de DMA existente copia IDENTIFY após parar o motor e desligar
   bus mastering, liberta a concessão, e só depois verifica a geometria
   e os comandos. O modo normal do kernel não é alterado nesta etapa.
-- A imagem ATA sintética do QEMU usa uma snapshot descartável, porque a
-  emulação IDE exige um front end gravável. O teste só emite IDENTIFY;
-  a imagem backing não recebe escritas. Hardware real ainda por validar.
+- A emulação IDE exige um front end gravável. A CI usa cópia descartável
+  da imagem ATA e erros blkdebug limitados a escritas. Isto impede que o
+  OVMF repare a GPT principal antes do ensaio da cópia de reserva, mantendo
+  leituras disponíveis. A imagem fonte permanece intacta. O driver só
+  emite IDENTIFY e leituras. Hardware real ainda por validar.
+
+
+**Transporte de leitura (mesma decisão):** uma concessão de 8 KiB abaixo
+de 4 GiB, um slot/PRDT e um sector por comando, até 4096 bytes. Todos os
+ports antigos ficam parados antes de ligar bus mastering. Erros e timeout
+inutilizam a fila; a memória só é devolvida após motores parados e PCI sem
+bus mastering. Um buffer temporário impede publicar dados parciais.
+O transporte não cria uma API de escrita, NCQ ou controlador global.
