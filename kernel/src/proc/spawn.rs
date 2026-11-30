@@ -211,7 +211,19 @@ pub fn spawn(
     // 2. Build the child, parked (the only step that allocates a lot).
     // A child of `init` gets a group of its own; any other joins its
     // parent's, so spawning never multiplies a quota (D-079).
-    let (child, thread) = build(image, objects, false, Quota::for_child(parent.quota()))?;
+    let quota = Quota::for_child(parent.quota());
+    let full = !quota.delegates()
+        && quota.used(crate::security::quota::Resource::Processes)
+            >= crate::security::quota::PROCESSES;
+    let (child, thread) = build(image, objects, false, quota).inspect_err(|_| {
+        if full {
+            parent.audit(
+                crate::audit::Kind::QuotaExceeded,
+                2,
+                crate::syscall::errno::E_NOMEM,
+            );
+        }
+    })?;
     // 3. Commit under the parent's lock: re-check the moved handles, give
     //    the parent its PROCESS handle, take the moved handles.
     let committed = {

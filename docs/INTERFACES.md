@@ -1098,6 +1098,35 @@ Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, ini
 - **Marcador:** `[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable`, em cada arranque.
 - **Latência (12c, D-076):** `[ipc] latency: ~N cycles per send + receive in one process, ~M cycles per round trip between two processes`, em cada arranque. É uma medida, não um limite: o teste não falha por valores altos. Com o ecrã de arranque ativo, aparece `[ipc] latency: not measured (boot screen running)`.
 
+### Registo de auditoria (Fase 15, D-080) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/audit`). Usa: CODEX (`kitty-syscall`, `init`, a aplicação que mostra o registo).
+- **Handle AUDIT** (tipo **9** no `handle_info`): o `init` recebe um no arranque, com `READ|TRANSFER` (sem `DUP`). Vem depois do DISPLAY, por isso o número muda conforme haja ecrã: procurar pelo tipo 9. Só há um por arranque. Cada handle tem a sua posição de leitura e começa no primeiro registo.
+- **`audit_read(h, buf, max) -> n`** (23): escreve até `max` registos (≤ 16), cada um com 40 bytes, e devolve quantos escreveu (0 = nada novo). Precisa de `READ`. Outro tipo de handle dá `E_INVAL`. Valida o buffer inteiro primeiro; se a cópia falhar, nada é consumido.
+- **Registo** (little-endian):
+
+  | Offset | Tipo | Campo |
+  |---|---|---|
+  | 0 | u64 | `seq` |
+  | 8 | u64 | `time_ns` |
+  | 16 | u32 | `pid` |
+  | 20 | u32 | `uid` |
+  | 24 | u16 | `kind` |
+  | 26 | u16 | reservado (0) |
+  | 28 | u32 | `object` |
+  | 32 | i32 | `result` |
+  | 36 | u32 | `count` |
+- **`kind`:**
+  - 0 LOST: `object` registos perdidos;
+  - 1 CAPACIDADE RECUSADA: `object` = número da syscall que deu `E_PERM`;
+  - 2 QUOTA: `object` = 0 MEMORY, 1 canais, 2 processos;
+  - 3 SPAWN: `object` = pid do filho;
+  - 4 FALHA: `object` = vetor da CPU.
+- **Regras:**
+  - o anel guarda 256 registos e, quando está cheio, escreve por cima do mais antigo. Um leitor atrasado recebe primeiro um LOST;
+  - um evento igual ao último (mesmo processo, tipo, `object` e resultado) só incrementa o `count` desse registo. Quem já o leu não vê o aumento;
+  - nunca há endereços do kernel.
+- **Marcador:** `[audit] self-test passed: …`, em cada arranque.
+
 ### Relógio e espera em vários objetos (Fase 13, D-078) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/time.rs`, `kernel/src/proc/wait.rs`, `sched::wait::wait_any`). Usa: CODEX (compositor, `kitty-syscall`).
 - **`clock_now() -> ns`** (7): nanossegundos desde que o temporizador do scheduler arrancou, com a resolução de um tick (10 ms a 100 Hz). Sem temporizador dá `E_NOENT`. Não recebe handle, porque não dá autoridade sobre nada. Mais tarde (TSC calibrado) a resolução melhora, sem mudar a ABI.

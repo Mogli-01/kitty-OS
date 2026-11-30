@@ -1168,6 +1168,52 @@ kitty_ut_waiter_start:
 .global kitty_ut_waiter_end
 kitty_ut_waiter_end:
 
+// Phase 15: audit_read (see `proc::selftest::audit_log`). Handle 0 is
+// CONSOLE, 1 an AUDIT reader. Results at DATA + 8*i, records at DATA +
+// 0x200, then exit(15).
+.global kitty_ut_audit_start
+kitty_ut_audit_start:
+    mov r12, 0x401000
+    // A read-only copy of CONSOLE, then a write through it: E_PERM.
+    mov eax, 3
+    xor edi, edi
+    mov esi, 1
+    syscall
+    mov [r12 + 16], rax
+    mov eax, 5
+    mov rdi, [r12 + 16]
+    lea rsi, [r12 + 0x100]
+    mov edx, 1
+    syscall
+    mov [r12 + 8], rax
+    // The log through AUDIT: our refused write must be there.
+    mov eax, 23
+    mov edi, 1
+    lea rsi, [r12 + 0x200]
+    mov edx, 16
+    syscall
+    mov [r12 + 0], rax
+    // audit_read on CONSOLE: E_INVAL.
+    mov eax, 23
+    xor edi, edi
+    lea rsi, [r12 + 0x600]
+    mov edx, 1
+    syscall
+    mov [r12 + 24], rax
+    // A bad buffer: E_FAULT, and nothing consumed.
+    mov eax, 23
+    mov edi, 1
+    mov rsi, -4096
+    mov edx, 16
+    syscall
+    mov [r12 + 32], rax
+    mov eax, 0
+    mov edi, 15
+    syscall
+    ud2
+.global kitty_ut_audit_end
+kitty_ut_audit_end:
+
 .global kitty_ut_random_start
 kitty_ut_random_start:
     mov r12, 0x401000
@@ -1278,6 +1324,8 @@ unsafe extern "C" {
     static kitty_ut_ping_end: u8;
     static kitty_ut_pong_start: u8;
     static kitty_ut_pong_end: u8;
+    static kitty_ut_audit_start: u8;
+    static kitty_ut_audit_end: u8;
     static kitty_ut_wait_start: u8;
     static kitty_ut_wait_end: u8;
     static kitty_ut_waiter_start: u8;
@@ -1335,6 +1383,8 @@ pub enum TestProgram {
     Pong,
     /// `clock_now` and `object_wait` rules in one process, `exit(14)`.
     Wait,
+    /// `audit_read` sees the process's own refused call, `exit(15)`.
+    Audit,
     /// Blocks in `object_wait` on handles 1 and 2, `exit(30 + mask)`.
     Waiter,
 }
@@ -1394,6 +1444,10 @@ pub fn test_program(program: TestProgram) -> &'static [u8] {
         TestProgram::Ping => (&raw const kitty_ut_ping_start, &raw const kitty_ut_ping_end),
         TestProgram::Pong => (&raw const kitty_ut_pong_start, &raw const kitty_ut_pong_end),
         TestProgram::Wait => (&raw const kitty_ut_wait_start, &raw const kitty_ut_wait_end),
+        TestProgram::Audit => (
+            &raw const kitty_ut_audit_start,
+            &raw const kitty_ut_audit_end,
+        ),
         TestProgram::Waiter => (
             &raw const kitty_ut_waiter_start,
             &raw const kitty_ut_waiter_end,

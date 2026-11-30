@@ -248,6 +248,12 @@ impl Process {
         self.pid
     }
 
+    /// Records an audit event caused by this process (D-080).
+    pub fn audit(&self, kind: crate::audit::Kind, object: u32, result: i64) {
+        let result = i32::try_from(result).unwrap_or(i32::MIN);
+        crate::audit::record(self.pid, self.uid, kind, object, result);
+    }
+
     /// `(uid, gid)`; both 0 until Phase 15.
     pub fn identity(&self) -> (u32, u32) {
         (self.uid, self.gid)
@@ -339,6 +345,7 @@ pub fn start(process: &Arc<Process>, name: &'static str) -> Result<sched::Thread
 /// the current thread and records why. Never returns.
 pub fn exit_current_on_fault(vector: u8) -> ! {
     if let Some(process) = sched::current_process() {
+        process.audit(crate::audit::Kind::ProcessFault, u32::from(vector), 0);
         process.release_handles();
         process.end(STATUS_FAULT | u32::from(vector));
         // Drop our reference *before* leaving: `exit` never returns.
@@ -394,6 +401,11 @@ pub fn start_init() -> Result<Arc<Process>, &'static str> {
     ];
     if let Some(grant) = display::grant() {
         objects.push((Object::Display(grant), display::RIGHTS));
+    }
+    // The administrator's session reads the audit log (D-080). Its number
+    // depends on DISPLAY: `init` finds it by kind (9) with `handle_info`.
+    if let Some(reader) = crate::audit::grant() {
+        objects.push((Object::Audit(reader), crate::audit::RIGHTS));
     }
     spawn::spawn_from_kernel(&image, objects).map_err(|e| match e {
         spawn::SpawnFailure::Elf(_) => "invalid ELF image",

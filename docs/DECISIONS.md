@@ -1893,3 +1893,26 @@ Pré-requisitos do compositor (D-077).
   - quem cria paga: os canais que o `init` cria para os clientes contam para o grupo raiz. Por isso o gestor de sessão deve matar a árvore de uma aplicação desligada;
   - os frames de imagem e de pilha de cada processo só têm o limite global (`can_commit`). Dentro de um grupo, são limitados pelos 32 processos.
 - **A seguir:** quando houver UIDs (Fase 15), passa a haver também um limite por utilizador, e o `init` pode matar o grupo inteiro de uma aplicação que sai.
+
+### D-080 — Fase 15: registo de auditoria no kernel (2026-11-30, CLAUDE)
+**Objetivo:** deixar rasto das ações relevantes para a segurança e permitir que só o administrador o leia.
+- **Onde fica:** `kernel/src/audit`, sem `unsafe`. É um anel fixo de 256 registos sob um `IrqSpinLock`. Registar nunca bloqueia nem aloca, por isso qualquer caminho do kernel pode registar.
+- **Quem lê:** só quem tem um handle **AUDIT** (tipo 9), lido com `audit_read` (syscall 23).
+  - O `init` recebe o único que existe, com `READ|TRANSFER` e sem `DUP`. Pode entregá-lo à aplicação do registo, mas não o pode copiar.
+  - Cada handle tem a sua posição de leitura. Ler não apaga nada do anel.
+- **Eventos desta versão:**
+  - uma syscall que dá `E_PERM` (verificação central no dispatcher, por isso nenhuma escapa);
+  - uma quota recusada (MEMORY, canais, processos);
+  - um spawn bem-sucedido (pid do filho);
+  - um processo morto por uma falha (vetor).
+  - Os eventos de ficheiros protegidos, rede, permissões e autenticação entram quando essas funcionalidades existirem.
+- **Proteções:**
+  - **sem endereços do kernel:** o `object` é um número de syscall, um pid, um vetor ou um índice;
+  - **a perda nunca é silenciosa:** quando o anel está cheio, escreve por cima do mais antigo, e o leitor atrasado recebe primeiro um registo LOST com quantos perdeu;
+  - **repetições agrupadas:** um evento igual ao anterior só incrementa o `count`, por isso um ciclo de chamadas recusadas de um só processo não enche o anel sozinho. Um processo que alterne eventos diferentes ainda consegue empurrar os antigos para fora. Isso fica **visível** (LOST), mas não é impedido. Um limite por processo pode vir depois, com uma medição;
+  - **ler em duas fases:** o `audit_read` copia primeiro e só consome depois de a cópia ter sucesso. Um buffer inválido não faz perder registos.
+- **Autoteste em cada arranque** (`[audit]`):
+  - as regras do anel numa instância privada: ordem, `seq`, repetições, LOST depois de dar a volta e o formato dos 40 bytes;
+  - em Ring 3, um processo escreve por uma cópia só de leitura da CONSOLE (`E_PERM`) e lê o registo pelo seu handle AUDIT. O evento tem de lá estar, com o seu pid e a syscall 5;
+  - `audit_read` sobre a CONSOLE dá `E_INVAL`, e um buffer inválido dá `E_FAULT` sem consumir nada.
+  - Experiência negativa: sem o registo no dispatcher, o teste falha.

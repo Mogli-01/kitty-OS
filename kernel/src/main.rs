@@ -29,6 +29,7 @@ extern crate alloc;
 
 #[allow(unsafe_code)]
 pub mod arch;
+pub mod audit;
 pub mod boot_info;
 pub mod bootstage;
 pub mod console;
@@ -447,6 +448,9 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
             }
             kprintln!(
                 "[wait] self-test passed: clock_now, object_wait masks and timeout, blocked waiter woken by another process and killable"
+            );
+            kprintln!(
+                "[audit] self-test passed: ring order, repeats folded, LOST for a reader left behind, a refused call read back from ring 3 with its pid"
             );
             kprintln!(
                 "[quota] self-test passed: MEMORY, channel and process quotas per group, application pool keeps a reserve for init, given back when objects die, children of init get their own group"

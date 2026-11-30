@@ -277,7 +277,10 @@ impl Process {
         if self.handles.lock().room() < 2 {
             return Err(E_NOMEM);
         }
-        let charge = self.quota.charge(Resource::Channels, 1).ok_or(E_NOMEM)?;
+        let charge = self.quota.charge(Resource::Channels, 1).ok_or_else(|| {
+            self.audit(crate::audit::Kind::QuotaExceeded, 1, E_NOMEM);
+            E_NOMEM
+        })?;
         let (a, b) = create(Some(charge))?;
         // Anything refused is dropped after the table lock (security review
         // of 12b: never drop an endpoint under it).
