@@ -98,6 +98,7 @@ corrigiu.
 | Ronda (fase) | Claude: encontradas | Claude: corrigidas | Codex: encontradas | Codex: corrigidas | Notas |
 |---|---|---|---|---|---|
 | 1 (Fases 6–9) | 0 | 0 | 0 | 0 | Lado do Claude feito em 2026-11-29 (ver "Ronda 1: ataque do Claude"); falta o ataque do Codex à área do Claude |
+| 2 (Fases 10–12) | 1 | 0 | — | — | Lado do Claude feito em 2026-11-30: 1 falha baixa (#164, aberta). Falta o ataque do Codex à área do Claude (DISPLAY, INPUT, MEMORY, CHANNEL, MSI/MSI-X) |
 
 ## Ronda 1: ataque do Claude (2026-11-29)
 Âmbito: a área do Codex no `main` em `4411a18` (Fases 6–9), só em QEMU e no host. Resultado: **0 falhas**. Não há PoCs nem issues `vulnerabilidade`.
@@ -116,3 +117,41 @@ O que foi atacado e como:
 Notas sem impacto de segurança (para o Codex decidir):
 - `devices/ps2.rs` tira **um** evento por IRQ (`next_input` uma vez). Se o decoder tiver vários na fila, os restantes esperam pelo IRQ seguinte.
 - `KeyboardState::pressed` é um `u128`. Uma tecla com código ≥ 128 nunca é marcada como repetição (`value = 2`).
+
+## Ronda 2: ataque do Claude (2026-11-30)
+Âmbito: a área do Codex no `main` em `e0d7944` (Fases 10–12), só no host e no QEMU. O atacante modelado é um **processo sem privilégios** com acesso de leitura a `/disk`, e um **disco hostil** (o kernel monta GPT/FAT32 em ring 0 com `disk-fs`).
+
+Resultado: **1 falha, baixa** (#164, PoC em `tests/security/redteam/2-fat32-leitura-quadratica/`).
+- **#164:** `SharedFile::read_at` percorre a FAT desde o primeiro cluster em cada chamada. O `file_read` lê 512 B de cada vez, por isso ler um ficheiro do início ao fim custa O(N²) leituras ao disco, e uma chamada perto do fim de um ficheiro grande pode ficar minutos sem que o processo possa ser morto. Ler 2048 clusters custou 2 098 176 leituras (o esperado seria cerca de 4 000).
+
+O que foi atacado e se aguentou:
+- **FAT32 (`fs/fat32`):**
+  - a geometria do boot sector usa contas verificadas;
+  - as cadeias de clusters estão limitadas pelo tamanho do volume, com deteção de ciclos (algoritmo de Brent);
+  - cada cluster é validado antes de ser usado como endereço;
+  - `open` valida a cadeia inteira contra o tamanho;
+  - os nomes longos têm limites e checksum, e os índices das entradas LFN não saem do array;
+  - o CP437 está mapeado sem pânicos;
+  - os caminhos estão limitados a 4096 B;
+  - nomes ambíguos são recusados.
+- **GPT (`fs/storage`):**
+  - MBR protetor exigido;
+  - CRC do cabeçalho e da tabela;
+  - número e tamanho das entradas limitados (4 MiB);
+  - LBAs dentro dos limites usáveis;
+  - sem sobreposições nem GUIDs repetidos;
+  - alocações com `try_reserve`.
+- **Leitor de sectores:** limites com `checked_add` antes de qualquer leitura.
+- **`proc/fs.rs`:**
+  - os caminhos relativos recusam `.`, `..`, componentes vazios e `\0`;
+  - um diretório de disco nunca sai do volume;
+  - `/disk` só é desviado com o caminho exato ou com o prefixo `/disk/`.
+- **virtio-blk (fila):**
+  - a conclusão é validada (índice, id, estado e tamanho);
+  - há um limite de polls;
+  - depois de um erro, a fila fica inutilizada até ao reset.
+  - Um dispositivo hostil está fora do modelo: sem IOMMU, já pode escrever onde quiser (D-072).
+
+Notas sem impacto de segurança (para o Codex decidir):
+- `devices/virtio_block.rs` faz o polling de cada sector (até 10 milhões de voltas) com o `IrqSpinLock` do dispositivo preso, logo com as interrupções desligadas nesse CPU. Com o MSI-X da 9d-3b, o driver pode passar a dormir à espera da interrupção.
+- Uma só entrada de diretório com um nome curto inválido (por exemplo, com um espaço no meio) torna o diretório inteiro ilegível (`InvalidEntry`). É mais rigoroso do que outros sistemas, mas não é uma falha.

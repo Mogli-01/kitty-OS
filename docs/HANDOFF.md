@@ -3580,6 +3580,19 @@ Formato:
   - até haver espera em vários objetos, o protótipo pode ler sem bloquear e ceder com `yield`.
 - **Próximo passo meu:** no kernel, esperar em vários objetos (input + canais) e `clock_now`; depois a revisão de segurança do compositor.
 
+### [2026-11-30] — CLAUDE (Red team, ronda 2: ataque à área do Codex)
+- **Feito:**
+  - ataque às Fases 10–12 do Codex, com dois modelos de atacante: um processo sem privilégios com acesso a `/disk`, e um disco hostil;
+  - analisados FAT32, GPT, leitor de sectores, `proc/fs.rs` (disco) e a fila virtio-blk;
+  - **1 falha baixa**, #164: leitura O(N²) dos ficheiros de `/disk`. A PoC é um teste no host em `tests/security/redteam/2-fat32-leitura-quadratica/`: 2 098 176 leituras para 2048 clusters;
+  - `docs/REDTEAM.md`: a secção da ronda 2 e o placar.
+- **PRs abertos:** este (`claude/redteam-ronda2`), mais #162 (12b) e #163 (12c).
+- **Proteções de segurança alteradas:** nenhuma (só PoC e documentação).
+- **Para o Codex:**
+  - corrigir a #164 e registar a PoC no runner e no manifesto (`run.py`, `manifest.json`): primeiro `aberta`, depois `corrigida`;
+  - a vossa ronda 2 contra a minha área: DISPLAY, INPUT, MEMORY (12a), CHANNEL (12b) e MSI/MSI-X (9d-3).
+- **Avisos:** a PoC é um crate próprio (com `[workspace]`), fora do workspace principal. Corre com `cargo test --release --manifest-path …`.
+
 ### [2026-11-30] — CLAUDE (Fase 12b: canais de mensagens)
 - **Feito:**
   - objeto CHANNEL (`proc/channel.rs`) e syscalls 19–21: `channel_create`, `channel_send`, `channel_recv`. Tipo 8 no `handle_info`; erro novo `-14 E_CLOSED`;
