@@ -175,3 +175,39 @@ interpretador externo ou peçam uma pilha executável. Indica se a imagem
 `--expect-pie` para exigir `ET_DYN`. A verificação lê o ficheiro
 compilado. A confirmação do deslocamento efetivo exige arrancar o
 kernel com o Limine.
+
+
+## Ler uma imagem de disco na shell
+
+O xtask pode ligar uma imagem raw ao QEMU como disco virtio só de leitura.
+A opção aceita um ficheiro regular não vazio, com sectores completos de
+512 bytes. A feature `disk-fs` monta a partição GPT número 1, em FAT32, no
+diretório `disk` da raiz do initrd. Uma entrada initrd já chamada `disk`
+impede a montagem; uma imagem inválida é recusada sem impedir o arranque.
+
+Para experimentar com uma imagem sintética do projeto:
+
+```sh
+cargo xtask shell-initrd
+python3 tests/storage/make_fixture.py --raw build/kitty-disk.img
+cargo xtask run --release --pantufa --cpus 4 --features disk-fs \
+  --initrd build/shell/shell.tar --disk build/kitty-disk.img
+```
+
+Na shell, escreve `cat disk/KITTY.TXT`. O ficheiro contém uma sequência
+de A, B e C em clusters separados. A imagem não recebe escritas.
+Acrescenta `--bios` para usar SeaBIOS. Sem `--disk` e `disk-fs`, podes
+continuar a usar o comando anterior com apenas o initrd.
+
+O ensaio automático envia o comando pelo teclado e confirma todos os
+bytes e o regresso ao prompt, depois da animação do Pantufa:
+
+```sh
+cargo xtask test-shell --release --pantufa --cpus 4 --features disk-fs \
+  --disk build/kitty-disk.img
+```
+
+`--disk` está disponível em `run`, `test` e `test-shell`. Os comandos que
+só produzem ISO/ESP não incorporam a imagem de dados. A opção usa formato
+raw explícito, sem deteção automática, e abre o disco só de leitura no
+QEMU. Só a partição 1 é montada nesta etapa; não há escrita nem hotplug.
