@@ -2,21 +2,25 @@
 //!
 //! Written from the specifications to learn how these primitives work,
 //! and checked against the **official test vectors** (FIPS 180-4 / NIST
-//! examples for SHA-256, RFC 8439 for ChaCha20). Do not use it to protect
+//! examples for SHA-256, RFC 8439 for ChaCha20, Poly1305 and the
+//! ChaCha20-Poly1305 AEAD). Do not use it to protect
 //! anything that matters: audited implementations exist for that.
 //!
 //! Rules (D-056):
 //! - no `unsafe`, no allocation, `no_std` (the kernel and host tests use
 //!   the same code);
-//! - no branches or table lookups that depend on secret data: both
-//!   primitives here are add-rotate-xor / bit operations only;
+//! - no branches or table lookups that depend on secret data: every
+//!   primitive here is add-rotate-xor, multiply or mask operations only
+//!   (Poly1305's final reduction selects with a mask);
 //! - secrets are wiped with [`wipe`] when no longer needed.
 
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+pub mod aead;
 pub mod chacha20;
+pub mod poly1305;
 pub mod sha256;
 
 /// Overwrites `secret` with zeros in a way the compiler should not remove

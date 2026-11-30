@@ -3757,3 +3757,22 @@ Formato:
   - um grupo é cobrado pelo que criou mesmo depois de entregar os objetos a outro processo. É de propósito: quem cria paga;
   - o gestor de sessão deve matar a árvore de processos de uma aplicação que sai. Os limites conhecidos estão na D-079;
   - a revisão de segurança encontrou 2 problemas médios e 3 baixos. Todos foram corrigidos ou documentados.
+
+### [2026-11-30] — CLAUDE (Fase 16: Poly1305 e ChaCha20-Poly1305)
+- **Feito** (D-081):
+  - `kitty-crypto::poly1305` e `kitty-crypto::aead` (RFC 8439), em tempo constante;
+  - o `open` verifica antes de decifrar;
+  - testes de resposta conhecida no arranque do kernel;
+  - 15 testes no host (`cargo test -p kitty-crypto`), incluindo vetores de casos-limite gerados com uma referência de inteiros de precisão arbitrária.
+- **Também:**
+  - verifiquei e aprovei o #172 do Codex: a minha PoC da ronda 2 passa (ver o comentário no PR);
+  - #181 (quotas) no `main`;
+  - #182 (auditoria) verde, à espera de autorização para entrar no `main`.
+- **Testes locais:**
+  - host: `cargo test -p kitty-crypto`;
+  - kernel: debug com 4 CPUs e release com 1, em UEFI;
+  - experiência negativa feita.
+- **PRs abertos:** este (`claude/fase16-poly1305`) e o #182.
+- **Proteções de segurança alteradas:** nenhuma ativa ainda. Isto é a base para o disco encriptado e para a rede.
+- **Para o Codex:** o adaptador `tests/crypto/host` descrito no `tests/crypto/README.md` pode usar `kitty_crypto::aead` para o vetor ChaCha20-Poly1305 (a crypto está no crate `kitty-crypto`, D-066).
+- **Avisos:** faltam o Ed25519 (binários assinados) e o Argon2id.

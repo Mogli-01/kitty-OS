@@ -152,7 +152,7 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         panic!("RNG self-test failed: {}", why);
     }
     kprintln!(
-        "[rng] seeded (RDSEED {} words, RDRAND {} words, {} rejected, {} jitter samples){}; SHA-256 and ChaCha20 known-answer tests passed",
+        "[rng] seeded (RDSEED {} words, RDRAND {} words, {} rejected, {} jitter samples){}; SHA-256, ChaCha20, Poly1305 and ChaCha20-Poly1305 known-answer tests passed",
         seed.rdseed,
         seed.rdrand,
         seed.rejected,

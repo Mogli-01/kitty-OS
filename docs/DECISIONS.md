@@ -1893,3 +1893,22 @@ Pré-requisitos do compositor (D-077).
   - quem cria paga: os canais que o `init` cria para os clientes contam para o grupo raiz. Por isso o gestor de sessão deve matar a árvore de uma aplicação desligada;
   - os frames de imagem e de pilha de cada processo só têm o limite global (`can_commit`). Dentro de um grupo, são limitados pelos 32 processos.
 - **A seguir:** quando houver UIDs (Fase 15), passa a haver também um limite por utilizador, e o `init` pode matar o grupo inteiro de uma aplicação que sai.
+
+### D-081 — Fase 16: Poly1305 e AEAD ChaCha20-Poly1305 (2026-11-30, CLAUDE)
+No `kitty-crypto` (D-066), educativos e não auditados (D-056). São a base do disco encriptado e da rede segura.
+- **Poly1305** (`crypto/src/poly1305.rs`, RFC 8439 §2.5):
+  - o acumulador e `r` em cinco limbs de 26 bits, por isso cada produto cabe num `u64`;
+  - a redução final, "subtrair p ou não", escolhe com uma máscara e não com um `if`. Não há ramos nem acessos que dependam da chave, da mensagem ou do acumulador;
+  - API incremental (`update`, `pad16`, `finish`). O estado guarda a chave e é apagado no `finish` e no `drop`.
+- **AEAD ChaCha20-Poly1305** (`crypto/src/aead.rs`, RFC 8439 §2.8):
+  - cifra em place;
+  - o `open` calcula a tag sobre o texto cifrado, compara-a em tempo constante (`ct_eq`) e **só depois** decifra. Com uma tag errada o buffer não muda: nunca sai texto não autenticado;
+  - a chave de uso único do Poly1305 é o bloco 0 do ChaCha20 e é apagada logo a seguir.
+- **Testes:**
+  - os vetores da RFC 8439 (§2.5.2, e §2.8.2 completo a partir de `tests/crypto/vectors`);
+  - 8 vetores de casos-limite gerados com uma referência em Python com inteiros de precisão arbitrária (`acc = (acc + n) · r mod 2¹³⁰−5`): mensagem vazia e blocos parciais, `r` e `s` no máximo, `h` a chegar a `p` e o transporte final para `s`;
+  - a mesma tag com qualquer forma de partir a mensagem;
+  - recusa de AAD, nonce, tag ou tamanho alterados, com o buffer intacto.
+  - O kernel corre os testes de resposta conhecida de ambos no arranque (`[rng] … known-answer tests passed`).
+  - **Experiência negativa:** sem a seleção final, só os vetores de casos-limite apanham o erro; o vetor da RFC passa na mesma. Por isso os vetores próprios são obrigatórios.
+- **Erro apanhado ao escrever:** na redução parcial, `c · 5` pode passar os 32 bits nos piores valores. Fica em 64 bits.
