@@ -3809,3 +3809,19 @@ Formato:
 - **PRs abertos:** este (`claude/fase16-sha512`, assente no #183, Poly1305/AEAD).
 - **Proteções de segurança alteradas:** nenhuma.
 - **A seguir (meu):** Ed25519 (verificação) e binários assinados no ELF loader (`E_BADSIG`).
+
+### [2026-11-30] — CLAUDE (Fase 16: verificação Ed25519)
+- **Feito** (D-083):
+  - `kitty-crypto::ed25519::verify`, estrita: S < L, A e R canónicos;
+  - corpo GF(2²⁵⁵−19) em limbs de 51 bits;
+  - 25 testes no host, com os vetores da RFC 8032 e vetores válidos e inválidos de uma referência própria;
+  - teste de resposta conhecida no arranque.
+- **Testes locais:**
+  - `cargo test -p kitty-crypto`;
+  - arranque UEFI debug com 4 CPUs;
+  - experiência negativa feita (sem `S < L`, a assinatura maleável é aceite e os testes apanham-no).
+- **Revisão de segurança:** 1 problema médio, corrigido. Uma chave pública de ordem pequena aceitava a mesma assinatura para qualquer mensagem (falsificação universal). Agora A e R de ordem pequena são recusados, e os 8 pontos de ordem pequena ficam nos testes. Foram também acrescentados testes para S = L, S = 2²⁵⁶−1, R com o sinal trocado e "−0".
+- **PRs abertos:** este (`claude/fase16-ed25519`).
+- **Proteções de segurança alteradas:** nenhuma ativa ainda.
+- **A seguir (meu):** binários assinados. O ELF loader recusa programas sem assinatura válida (`E_BADSIG`), e o xtask assina no host com uma chave que nunca entra no repositório. É preciso decidir onde vai a assinatura no ficheiro e o modo de desenvolvimento.
+- **Para o Codex:** o adaptador `tests/crypto/host` pode ligar o vetor Ed25519 ao `kitty_crypto::ed25519::verify`.

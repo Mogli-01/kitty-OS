@@ -265,6 +265,9 @@ pub fn selftest() -> Result<(), &'static str> {
     if !kitty_crypto::sha512::self_test() {
         return Err("SHA-512 known-answer test failed");
     }
+    if !kitty_crypto::ed25519::self_test() {
+        return Err("Ed25519 known-answer test failed");
+    }
     if !kitty_crypto::chacha20::self_test() {
         return Err("ChaCha20 known-answer test failed");
     }
