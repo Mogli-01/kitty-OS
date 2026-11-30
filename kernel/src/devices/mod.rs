@@ -24,7 +24,8 @@ mod ps2;
 mod splash;
 #[cfg(any(
     feature = "selftest-sector-storage",
-    feature = "selftest-virtio-storage"
+    feature = "selftest-virtio-storage",
+    feature = "selftest-virtio-persistent"
 ))]
 mod storage_test;
 #[cfg(all(
@@ -33,9 +34,14 @@ mod storage_test;
 ))]
 mod timer_probe;
 pub mod uart;
-#[cfg(any(
-    feature = "selftest-virtio-blk-read",
-    feature = "selftest-virtio-storage"
+#[cfg(feature = "virtio-block")]
+pub mod virtio_block;
+#[cfg(all(
+    not(feature = "virtio-block"),
+    any(
+        feature = "selftest-virtio-blk-read",
+        feature = "selftest-virtio-storage"
+    )
 ))]
 mod virtio_block_test;
 

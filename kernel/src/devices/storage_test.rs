@@ -1,8 +1,13 @@
 //! Read a known fragmented file through GPT and the logical-sector adapter.
 
 use kitty_fat32::Fat32;
+#[cfg(any(
+    feature = "selftest-sector-storage",
+    all(feature = "selftest-virtio-storage", not(feature = "virtio-block"))
+))]
+use kitty_storage::ReadError;
 use kitty_storage::{
-    ReadError, ReadSectors, SectorReader,
+    ReadSectors, SectorReader,
     gpt::{Gpt, HeaderCopy},
 };
 #[cfg(feature = "selftest-sector-storage")]
@@ -59,7 +64,7 @@ fn read_fixture(root: &InitrdFs<'_>) -> Result<HeaderCopy, &'static str> {
     verify(Image(image))
 }
 
-fn verify(device: impl ReadSectors) -> Result<HeaderCopy, &'static str> {
+pub(super) fn verify(device: impl ReadSectors) -> Result<HeaderCopy, &'static str> {
     let disk = SectorReader::new(device).map_err(|_| "invalid sector geometry")?;
     let sector_bytes = disk.sector_bytes();
     let gpt = Gpt::read(disk, sector_bytes).map_err(|_| "invalid GPT")?;
@@ -107,7 +112,7 @@ fn verify_file(fs: &impl kitty_vfs::FileSystem) -> Result<(), &'static str> {
     Ok(())
 }
 
-#[cfg(feature = "selftest-virtio-storage")]
+#[cfg(all(feature = "selftest-virtio-storage", not(feature = "virtio-block")))]
 pub(super) fn read_disk<M: kitty_hal::DmaMemory>(
     queue: &mut kitty_pci::OwnedVirtioBlockQueue<M>,
     notify: &impl kitty_hal::RegisterBlock,
