@@ -1145,6 +1145,16 @@ O controlador tem de manter os dados e a geometria estáveis durante a
 utilização da vista. Se uma leitura falhar, o destino pode conter dados
 parciais. O consumidor só deve usar o resultado se a leitura tiver sucesso.
 
+`Gpt::into_partition(number)` consome a tabela validada e transfere o
+leitor para `OwnedPartitionView<R>`, uma vista `ReadAt` limitada à
+partição. Não relê dados nem aloca. Se o número não existir, devolve
+`Err(Gpt<R>)` com o leitor e a tabela intactos, para permitir nova escolha.
+`PartitionView<'a, R>` continua disponível como vista emprestada;
+`Gpt::partition` mantém a assinatura. As duas vistas validam os limites
+antes de tocar no destino. O leitor tem de conservar a geometria e os
+dados estáveis. Isto permite conservar um `Fat32<OwnedPartitionView<R>>`
+depois de libertar os metadados GPT, sem referências à tabela temporária.
+
 O ensaio QEMU `selftest-sector-storage` abre `/test/storage.img` no
 initrd. Expõe a imagem imutável em sectores de 512 bytes e confirma
 a leitura de um ficheiro fragmentado no FAT32 dentro de uma partição
