@@ -12,15 +12,20 @@ pub(super) fn validate(path: &Path) -> Result<PathBuf> {
     let metadata = path
         .metadata()
         .map_err(|error| format!("checking disk image: {error}"))?;
-    if !metadata.is_file() || metadata.len() == 0 || !metadata.len().is_multiple_of(512) {
-        return Err(
-            "--disk requires a non-empty regular raw image with whole 512-byte sectors".into(),
-        );
-    }
+    validate_geometry(metadata.is_file(), metadata.len())?;
     if path.to_str().is_none() {
         return Err("--disk requires a UTF-8 image path".into());
     }
     Ok(path)
+}
+
+fn validate_geometry(regular: bool, bytes: u64) -> Result<()> {
+    if !regular || bytes == 0 || !bytes.is_multiple_of(512) {
+        return Err(
+            "--disk requires a non-empty regular raw image with whole 512-byte sectors".into(),
+        );
+    }
+    Ok(())
 }
 
 fn quoted(value: &str) -> String {
@@ -69,8 +74,19 @@ mod tests {
     }
 
     #[test]
-    fn missing_images_and_directories_are_refused() {
-        assert!(validate(Path::new("/kitty-os-missing-disk-image-for-xtask")).is_err());
-        assert!(validate(&std::env::temp_dir()).is_err());
+    fn only_nonempty_regular_images_with_whole_sectors_are_accepted() {
+        for (regular, bytes) in [
+            (false, 512),
+            (true, 0),
+            (true, 1),
+            (true, 511),
+            (true, 513),
+            (true, u64::MAX),
+        ] {
+            assert!(validate_geometry(regular, bytes).is_err());
+        }
+        for bytes in [512, 1024, 4096, u64::MAX - 511] {
+            assert_eq!(validate_geometry(true, bytes), Ok(()));
+        }
     }
 }
