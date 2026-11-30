@@ -445,6 +445,9 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
                 ),
                 None => kprintln!("[ipc] latency: not measured (boot screen running)"),
             }
+            kprintln!(
+                "[wait] self-test passed: clock_now, object_wait masks and timeout, blocked waiter woken by another process and killable"
+            );
         }
         Err(why) => panic!("user-mode self-test failed: {}", why),
     }

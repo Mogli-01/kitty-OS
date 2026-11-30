@@ -30,6 +30,7 @@ pub mod fs;
 pub mod handles;
 mod memory;
 pub mod spawn;
+pub mod wait;
 
 use handles::{HandleTable, Object, Rights};
 
@@ -101,6 +102,8 @@ pub struct Process {
     /// The channel its thread is blocked on in `channel_recv`, so `kill`
     /// can wake it (Phase 12b).
     channel_wait: crate::sync::IrqSpinLock<Option<Arc<channel::Channel>>>,
+    /// Woken by `kill`, so a thread in `object_wait` gives up.
+    kill_wait: crate::sched::wait::WaitQueue,
 }
 
 static NEXT_PID: AtomicU32 = AtomicU32::new(1);
@@ -186,6 +189,7 @@ impl Process {
             exit_code: AtomicI32::new(0),
             handles: SpinLock::new(handles),
             channel_wait: crate::sync::IrqSpinLock::new(None),
+            kill_wait: crate::sched::wait::WaitQueue::new(),
         }))
     }
 
@@ -270,6 +274,7 @@ impl Process {
         self.kill.store(true, Ordering::Release);
         crate::console::wake_input_readers();
         crate::input::wake_readers();
+        self.kill_wait.wake_all();
         // Cloned out of the lock: waking takes the scheduler's lock.
         let waiting = self.channel_wait.lock().clone();
         if let Some(channel) = waiting {

@@ -1026,6 +1026,148 @@ kitty_ut_pong_start:
 .global kitty_ut_pong_end
 kitty_ut_pong_end:
 
+// Phase 13 kernel: clock_now and object_wait in one process (see
+// `proc::selftest::object_waits`). Results at DATA + 8*i, then exit(14).
+.global kitty_ut_wait_start
+kitty_ut_wait_start:
+    mov r12, 0x401000
+    mov eax, 7
+    syscall
+    mov [r12 + 0], rax
+    mov eax, 19
+    syscall
+    mov [r12 + 1536], eax
+    shr rax, 32
+    mov [r12 + 1544], eax
+    mov eax, [r12 + 1544]
+    mov [r12 + 1792], eax
+    mov eax, 22
+    lea rdi, [r12 + 1792]
+    mov esi, 1
+    xor edx, edx
+    syscall
+    mov [r12 + 8], rax
+    mov eax, 20
+    mov edi, [r12 + 0x600]
+    lea rsi, [r12 + 0x200]
+    mov edx, 1
+    xor r10d, r10d
+    xor r8d, r8d
+    syscall
+    mov eax, 22
+    lea rdi, [r12 + 1792]
+    mov esi, 1
+    xor edx, edx
+    syscall
+    mov [r12 + 16], rax
+    mov eax, [r12 + 1536]
+    mov [r12 + 1808], eax
+    mov eax, [r12 + 1544]
+    mov [r12 + 1812], eax
+    mov eax, 22
+    lea rdi, [r12 + 1808]
+    mov esi, 2
+    xor edx, edx
+    syscall
+    mov [r12 + 24], rax
+    mov eax, 19
+    syscall
+    mov [r12 + 1552], eax
+    shr rax, 32
+    mov [r12 + 1560], eax
+    mov eax, [r12 + 1560]
+    mov [r12 + 1824], eax
+    mov eax, 7
+    syscall
+    mov r14, rax
+    mov eax, 22
+    lea rdi, [r12 + 1824]
+    mov esi, 1
+    mov rdx, 50
+    syscall
+    mov [r12 + 32], rax
+    mov eax, 7
+    syscall
+    sub rax, r14
+    mov [r12 + 40], rax
+    mov dword ptr [r12 + 0x730], 0
+    mov eax, 22
+    lea rdi, [r12 + 1840]
+    mov esi, 1
+    xor edx, edx
+    syscall
+    mov [r12 + 48], rax
+    mov eax, 22
+    lea rdi, [r12 + 1792]
+    mov esi, 33
+    xor edx, edx
+    syscall
+    mov [r12 + 56], rax
+    mov dword ptr [r12 + 0x740], 0x7fff
+    mov eax, 22
+    lea rdi, [r12 + 1856]
+    mov esi, 1
+    xor edx, edx
+    syscall
+    mov [r12 + 64], rax
+    mov eax, 2
+    mov edi, [r12 + 0x610]
+    syscall
+    mov eax, 22
+    lea rdi, [r12 + 1824]
+    mov esi, 1
+    xor edx, edx
+    syscall
+    mov [r12 + 72], rax
+    // The highest supported bit must survive the syscall return. Fill
+    // the first 31 entries with the unready endpoint, then the ready one.
+    cld
+    lea rdi, [r12 + 0x800]
+    mov eax, [r12 + 1536]
+    mov ecx, 31
+    rep stosd
+    mov eax, [r12 + 1544]
+    stosd
+    mov eax, 22
+    lea rdi, [r12 + 0x800]
+    mov esi, 32
+    xor edx, edx
+    syscall
+    mov [r12 + 80], rax
+    mov eax, 0
+    mov edi, 14
+    syscall
+    ud2
+.global kitty_ut_wait_end
+kitty_ut_wait_end:
+
+// Phase 13 kernel: blocks in object_wait on handles 1 and 2 forever, then
+// exit(30 + mask), or exit(29) on an error.
+.global kitty_ut_waiter_start
+kitty_ut_waiter_start:
+    mov r12, 0x401000
+    mov dword ptr [r12 + 0x700], 1
+    mov dword ptr [r12 + 0x704], 2
+    mov eax, 22
+    lea rdi, [r12 + 0x700]
+    mov esi, 2
+    mov rdx, -1
+    syscall
+    mov [r12 + 0], rax
+    test rax, rax
+    js 2f
+    lea edi, [eax + 30]
+    mov eax, 0
+    syscall
+    ud2
+2:
+    mov eax, 0
+    mov edi, 29
+    syscall
+    ud2
+.global kitty_ut_waiter_end
+kitty_ut_waiter_end:
+
 .global kitty_ut_random_start
 kitty_ut_random_start:
     mov r12, 0x401000
@@ -1136,6 +1278,10 @@ unsafe extern "C" {
     static kitty_ut_ping_end: u8;
     static kitty_ut_pong_start: u8;
     static kitty_ut_pong_end: u8;
+    static kitty_ut_wait_start: u8;
+    static kitty_ut_wait_end: u8;
+    static kitty_ut_waiter_start: u8;
+    static kitty_ut_waiter_end: u8;
     static kitty_ut_pie_start: u8;
     static kitty_ut_pie_target: u8;
     static kitty_ut_pie_end: u8;
@@ -1187,6 +1333,10 @@ pub enum TestProgram {
     Ping,
     /// IPC latency (12c): answers every message until the ping closes.
     Pong,
+    /// `clock_now` and `object_wait` rules in one process, `exit(14)`.
+    Wait,
+    /// Blocks in `object_wait` on handles 1 and 2, `exit(30 + mask)`.
+    Waiter,
 }
 
 /// Offset of `kitty_ut_pie_target` inside the PIE test program.
@@ -1243,6 +1393,11 @@ pub fn test_program(program: TestProgram) -> &'static [u8] {
         ),
         TestProgram::Ping => (&raw const kitty_ut_ping_start, &raw const kitty_ut_ping_end),
         TestProgram::Pong => (&raw const kitty_ut_pong_start, &raw const kitty_ut_pong_end),
+        TestProgram::Wait => (&raw const kitty_ut_wait_start, &raw const kitty_ut_wait_end),
+        TestProgram::Waiter => (
+            &raw const kitty_ut_waiter_start,
+            &raw const kitty_ut_waiter_end,
+        ),
         TestProgram::Secret => (
             &raw const kitty_ut_secret_start,
             &raw const kitty_ut_secret_end,

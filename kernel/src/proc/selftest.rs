@@ -105,6 +105,7 @@ pub fn run() -> Result<Report, &'static str> {
     aslr()?;
     let shared_before = shared_memory()?;
     let channels_before = channels()?;
+    object_waits()?;
     // With the boot screen drawing, every round trip can wait a whole
     // frame: the numbers would mean nothing and `test-shell --pantufa`
     // would time out (security review of 12c).
@@ -941,6 +942,138 @@ pub fn channels() -> Result<usize, &'static str> {
     drop(c);
     drop((solo, sender, receiver, stuck));
     Ok(before)
+}
+
+// ------------------------------------------------- 13 (kernel side) ---
+
+/// `clock_now` and `object_wait` from ring 3 (D-078): polling, masks over
+/// two channels, a closed peer counts as readable, a 50 ms timeout that
+/// really waits (with a timer), the error paths; then a process blocked on
+/// two channels is woken by a send from another process with the right
+/// mask, and a process blocked forever can be killed.
+pub fn object_waits() -> Result<(), &'static str> {
+    use crate::syscall::errno::{E_BADHANDLE, E_INVAL, E_TOOBIG};
+    let image = |program| {
+        build_test_elf(
+            &[
+                (0x40_0000, RX, test_program(program), 0x1000),
+                (0x40_1000, RW, &[], 0x1000),
+            ],
+            0x40_0000,
+        )
+    };
+    let solo = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::Wait),
+        alloc::vec![(Object::Console, super::CONSOLE_RIGHTS)],
+    )
+    .map_err(|_| "could not start the object_wait process")?;
+    let timer = crate::time::tick_rate().is_some();
+    if timer {
+        // The user test waits for PIT/APIC ticks. A fixed number of
+        // cooperative yields can run out before those ticks are delivered.
+        // Let the timer interrupt an idle CPU between checks and retain a
+        // separate TSC budget, as in the multi-process PIE self-test.
+        let start = cpu::rdtsc();
+        while solo.status() == Status::Running {
+            if cpu::rdtsc().wrapping_sub(start) >= 20_000_000_000 {
+                return Err("the timed object_wait process never finished");
+            }
+            sched::yield_now();
+            if solo.status() == Status::Running {
+                cpu::enable_interrupts_and_halt();
+            }
+        }
+    } else if !wait_until(|| solo.status() != Status::Running, 1_000_000) {
+        return Err("the object_wait process never finished without a timer");
+    }
+    if solo.status() != Status::Exited(14) {
+        return Err("the object_wait process did not exit(14)");
+    }
+    let w = |i: u64| solo.peek_u64(DATA_BASE + 8 * i).unwrap_or(u64::MAX) as i64;
+    if timer && w(0) < 0 {
+        return Err("clock_now failed with a timer running");
+    }
+    let checks: [(u64, i64, &str); 8] = [
+        (1, 0, "object_wait reported an empty channel as ready"),
+        (2, 1, "object_wait missed a queued message"),
+        (3, 0b10, "object_wait gave the wrong mask for two channels"),
+        (6, E_INVAL, "object_wait accepted a CONSOLE handle"),
+        (7, E_TOOBIG, "object_wait accepted 33 objects"),
+        (8, E_BADHANDLE, "object_wait accepted a bad handle"),
+        (9, 1, "a closed peer was not reported as readable"),
+        (10, 1 << 31, "object_wait missed the last of 32 handles"),
+    ];
+    for (slot, want, why) in checks {
+        if w(slot) != want {
+            return Err(why);
+        }
+    }
+    if timer {
+        if w(4) != 0 || w(5) < 40_000_000 {
+            return Err("a 50 ms object_wait did not wait for its timeout");
+        }
+    } else if w(4) != E_INVAL {
+        return Err("a finite timeout was accepted without a timer");
+    }
+
+    // Blocked on two channels; a send on the second wakes it.
+    let (x0, x1) = super::channel::selftest_pair().ok_or("no channel")?;
+    let (a, b) = super::channel::selftest_pair().ok_or("no channel")?;
+    let waiter = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::Waiter),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(x1), super::channel::RIGHTS),
+            (Object::Channel(b), super::channel::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the waiter")?;
+    // Registered on its process's kill queue = blocked in object_wait.
+    if !wait_until(|| !waiter.kill_wait.is_empty(), 1_000_000) {
+        return Err("the waiter did not block in object_wait");
+    }
+    let memory = Arc::new(
+        crate::mm::shared::SharedMemory::new(1, super::RESERVE_FRAMES)
+            .map_err(|_| "no shared memory object")?,
+    );
+    let sender = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::ChannelSender),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(a), super::channel::RIGHTS),
+            (Object::Memory(memory), super::memory::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the sender")?;
+    wait_until(
+        || waiter.status() != Status::Running && sender.status() != Status::Running,
+        1_000_000,
+    );
+    if waiter.status() != Status::Exited(32) {
+        return Err("object_wait was not woken with the second channel's bit");
+    }
+
+    // Blocked forever on channels nobody writes: kill must end it.
+    let (y0, y1) = super::channel::selftest_pair().ok_or("no channel")?;
+    let (z0, z1) = super::channel::selftest_pair().ok_or("no channel")?;
+    let stuck = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::Waiter),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(y1), super::channel::RIGHTS),
+            (Object::Channel(z1), super::channel::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the stuck waiter")?;
+    if !wait_until(|| !stuck.kill_wait.is_empty(), 1_000_000) {
+        return Err("the stuck waiter did not block in object_wait");
+    }
+    stuck.kill();
+    if !wait_until(|| stuck.status() == Status::Killed, 1_000_000) {
+        return Err("a process blocked in object_wait could not be killed");
+    }
+    drop((x0, y0, z0, solo, waiter, sender, stuck));
+    Ok(())
 }
 
 // --------------------------------------------------------------- 12c ---
