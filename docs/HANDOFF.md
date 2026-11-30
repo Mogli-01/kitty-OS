@@ -3144,3 +3144,60 @@ Formato:
   com AddressSanitizer passou durante 15 segundos por alvo (43 725 e
   287 537 execuções, respetivamente). A primeira CI teve ainda um
   timeout no ensaio IRQ0/PIT em BIOS release; diagnóstico em curso.
+
+
+### [2026-11-30] — CODEX (diagnóstico do bloqueio com Pantufa)
+
+- **Estado** — #147 integrado em `4b68e9e` depois de 21 checks
+  verdes no head `82de7ea`. Os workflows de segurança, memória e
+  parsers de main passaram, mas a matriz BIOS release teve timeout
+  no arranque com Pantufa. O #148 (`a10124e`) está aberto e tem a
+  mesma falha; permanece por integrar.
+- **Correção do diagnóstico anterior** — os registos atribuíram
+  inicialmente o timeout ao IRQ0/PIT. A ordem do runner e a
+  compilação do crate Pantufa identificam o cenário `pantufa`,
+  imediatamente depois de `double-fault`. A última mensagem é a
+  validação das entradas de user mode, antes dos testes de processos.
+  Os três ensaios PIT locais passaram, mas não reproduzem este caso.
+- **Validação** — cinco arranques Pantufa BIOS release com os mesmos
+  pacotes QEMU 8.2.2/SeaBIOS da CI passaram localmente. O ensaio com
+  marcadores da primeira frame e do warmup de processos também passou.
+  Clippy do workspace e fmt passaram. Ainda não há correção confirmada.
+- **Progresso guardado** — o controlador virtio persistente está no
+  commit local `b363d9c`, ramo `codex/virtio-controlador`, worktree
+  `/dev/shm/kitty-virtio-controlador`. A primeira leitura GPT de
+  reserva após os testes de processos passou em UEFI release.
+  Falta concluir a matriz, a documentação e criar o PR.
+- **Próximo passo** — recolher o ponto de paragem com os marcadores
+  na CI, corrigir o bloqueio de arranque e repetir a matriz afetada.
+  Retomar a integração do #148 só depois de validação verde.
+
+
+### [2026-11-30] — CODEX (cedência de CPU nas frames de arranque)
+
+- **Causa e correção** — desenhar uma frame pode ultrapassar os 40 ms
+  previstos. A espera passa então a zero; `sleep_ms(0)` retorna sem
+  ceder. Como os guards de desenho impedem preempção, o renderer
+  podia ocupar o CPU até uma interrupção cair fora desses guards,
+  deixando o arranque preso antes do warmup de processos. Pantufa
+  e o splash simples cedem agora explicitamente após cada frame,
+  com os guards já largados.
+- **Regressão** — `selftest-pantufa-overrun` força intervalo zero.
+  Antes da correção, em `458bce3`, BIOS release no QEMU 8.2.2 com
+  relógio por instruções ficou no warmup e terminou por timeout de
+  60 s. Com a cedência, o mesmo ensaio completou o arranque e a
+  animação. A CI conserva o cenário normal e acrescenta a regressão
+  nos dois firmwares; em BIOS usa `-icount shift=3,align=off,sleep=off`.
+- **Testes locais** — Pantufa normal e intervalo zero passaram em
+  BIOS/UEFI debug/release no QEMU 10.0.13; intervalo zero em BIOS
+  release no QEMU 8.2.2. Passaram a shell release com Pantufa e
+  quatro CPUs em BIOS e UEFI, incluindo teclado e ficheiro initrd.
+  A árvore final repetiu o ensaio com relógio por instruções.
+  Passaram fmt, Clippy do workspace com todos os alvos, Clippy do
+  kernel com todas as features, actionlint e diff.
+- **Estado** — correção local concluída para atualizar o #149;
+  CI do novo head e integração ainda pendentes. O #148 será
+  atualizado com a correção antes de repetir os checks afetados.
+- **Proteções** — sem unsafe ou dependências novas. Marcadores
+  provisórios de diagnóstico removidos. O contrato do worker em
+  INTERFACES.md exige cedência também quando não resta tempo de espera.

@@ -9,12 +9,17 @@ use crate::sync::SpinLock;
 use crate::{bootstage, time};
 
 const SCENE_PIXELS: usize = SCENE_WIDTH * SCENE_HEIGHT;
+#[cfg(not(feature = "selftest-pantufa-overrun"))]
 const FRAME_MS: u64 = 40;
+#[cfg(feature = "selftest-pantufa-overrun")]
+const FRAME_MS: u64 = 0;
 
 // The renderer's scratch state is larger than a comfortable stack local.
 static SPLASH: SpinLock<BootSplash> = SpinLock::new(BootSplash::new());
 
 pub(super) fn show() {
+    #[cfg(feature = "selftest-pantufa-overrun")]
+    console::debug_print(format_args!("[pantufa] overrun pacing self-test enabled\n"));
     if time::tick_rate().is_none() {
         return;
     }
@@ -62,6 +67,10 @@ fn play(fb: &mut FramebufferLease) -> Option<(u64, u64)> {
         if frame.finished {
             return Some((frames, max_cycles));
         }
+        // Drawing holds preemption guards. When a frame overruns its
+        // budget, sleep_ms(0) does not yield; a busy renderer could then
+        // starve the boot thread waiting to mark the animation ready.
+        crate::sched::yield_now();
         let next_frame = now.saturating_add(FRAME_MS);
         if !time::sleep_ms(next_frame.saturating_sub(time::monotonic_ms()?)) {
             return None;

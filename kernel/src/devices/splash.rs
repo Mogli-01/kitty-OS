@@ -45,6 +45,8 @@ fn play(fb: &mut FramebufferLease) -> Option<u64> {
             paint_eyes(fb, x, y, blink);
         }
         fb.fill_rect(x + 278, y + 328, 84 * (frame + 1) / FRAMES, 4, accent);
+        // A late frame still gives foreground boot work a turn.
+        crate::sched::yield_now();
         let deadline = start.saturating_add(FRAME_MS * (frame + 1) as u64);
         if !time::sleep_ms(deadline.saturating_sub(time::monotonic_ms()?)) {
             return None;
