@@ -485,6 +485,11 @@ jobs:
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
               run_case virtio-persistent-invalid --features selftest-virtio-persistent --expect-panic \
               --expect 'persistent virtio self-test failed: invalid GPT'
+            KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
+              run_case disk-mount-invalid --features disk-fs --initrd "$storage_fixture" \
+              --expect '[vfs] disk mount refused: invalid GPT'
+            run_case disk-mount-absent --features disk-fs --initrd "$storage_fixture" \
+              --expect '[vfs] disk mount refused: no block device'
             if grep -Fq '[storage] virtio GPT/FAT32 read verified' build/serial-logs/virtio-storage-invalid.log; then
               echo 'Invalid disk unexpectedly passed the GPT/FAT32 read test' >&2
               exit 1

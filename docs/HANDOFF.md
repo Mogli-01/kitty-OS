@@ -3320,3 +3320,35 @@ Formato:
 - **Pendente** — depende da vista com posse do leitor (#151), ainda
   em CI. Publicar este PR e verificar a CI. Montagem permanente no
   VFS de processos e handles ainda por ligar. Sem hardware real.
+
+
+### [2026-11-30] — CODEX (montagem FAT32 nos processos)
+
+- **Feito** — feature opcional `disk-fs`: monta a partição GPT 1 uma
+  vez na stack de arranque e conserva o FAT32 em `/disk`, só de leitura.
+  Recusa colisões com o initrd e mantém os mesmos slots de handles do
+  init. Os DIR/FILE retêm a montagem; direitos, limites de caminhos e
+  gerações continuam verificados. Implementação em `063d5ad`.
+- **Erros** — `file_read` só copia para user space após sucesso.
+  `E_IO` (-13) distingue falhas de armazenamento/corrupção de EOF.
+  `process_spawn` só passa ao loader uma imagem completamente lida;
+  distingue I/O, tamanho e memória, mantendo o validador ELF.
+- **Testes locais** — 267 testes do workspace; Clippy workspace com
+  todos os alvos e kernel com todas as features, fmt, actionlint e diff.
+  QEMU 10.0.13: GPT principal/reserva × BIOS/UEFI × debug/release,
+  quatro CPUs e dois processos Ring 3 em cada caso. Verificados dados
+  fragmentados, EOF, fecho/duplicação, direitos, caminhos e ELF inválido.
+  Após parar o dispositivo, leitura e execução pelo handle devolvem
+  E_IO sem copiar dados. Passou também BIOS release no QEMU 8.2.2 da CI.
+  No caminho normal, colisão `/disk`, GPT inválida e dispositivo ausente
+  foram recusados e o arranque completou com o initrd.
+- **CI** — novos cenários Ring 3 em debug/release nos dois firmwares,
+  reserva em release, GPT inválida e ausência de dispositivo. Falta
+  correr a CI deste PR. #151 integrado em `969bc94`; #152 integrado
+  em `2774a36` após CI verde. Os workflows de main ainda estão em curso.
+- **Proteções** — sem unsafe ou dependências novas; montagem opcional,
+  nenhum pedido de escrita e sem substituição de mounts/dispositivos.
+  Orçamento de stack validado pelo caminho normal das syscalls (32 KiB),
+  sem remontar GPT nos processos. Hardware real não foi testado.
+- **Próximo passo** — verificar CI e integrar; acrescentar uma opção
+  normal de disco ao xtask e um ensaio da shell a ler `/disk`.
