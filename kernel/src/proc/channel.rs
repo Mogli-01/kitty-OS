@@ -379,13 +379,15 @@ impl Process {
             carries,
         };
         if !state.open[peer] {
-            // Closed meanwhile: the message (and its handles) is dropped.
+            // The queue accepted the send before the peer closed, and
+            // the handles have already moved. Report success, as for a
+            // queued send discarded by a later close.
             if carries {
                 state.carrying[peer] = state.carrying[peer].saturating_sub(1);
             }
             drop(state);
-            bury(VecDeque::from([message]));
-            return Err(E_CLOSED);
+            drop(message);
+            return Ok(0);
         }
         state.queues[peer].push_back(message);
         drop(state);
