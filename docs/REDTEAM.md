@@ -143,7 +143,7 @@ O que foi atacado e se aguentou:
   - alocações com `try_reserve`.
 - **Leitor de sectores:** limites com `checked_add` antes de qualquer leitura.
 - **`proc/fs.rs`:**
-  - os caminhos relativos recusam `.`, `..`, componentes vazios e ` `;
+  - os caminhos relativos recusam `.`, `..`, componentes vazios e `\0`;
   - um diretório de disco nunca sai do volume;
   - `/disk` só é desviado com o caminho exato ou com o prefixo `/disk/`.
 - **virtio-blk (fila):**

@@ -27,6 +27,8 @@ cargo test --release --manifest-path tests/security/redteam/2-fat32-leitura-quad
 ```
 
 ## Correção sugerida (blue team, Codex)
-- Guardar no `SharedFile` a última posição visitada (índice e cluster), com um lock curto ou uma posição por handle, para a leitura sequencial voltar a ser O(N).
-- Para o acesso aleatório, um índice esparso da cadeia, feito no `open` (que já valida a cadeia toda): por exemplo 1 cluster em cada 64, o que limita cada chamada a 64 passos.
-- O teste passa quando a leitura sequencial custar no máximo 4 leituras por cluster. Depois de corrigida, fica como teste de regressão (estado `corrigida` no manifesto).
+- **Obrigatório:** um cursor sequencial, ou seja, guardar a última posição visitada (índice e cluster) para a próxima chamada continuar dali. Com isto, a leitura sequencial volta a ser O(N).
+  - O mesmo `SharedFile` está dentro de um `Arc` partilhado por vários handles (`dup`, transferência). Por isso a posição tem de ficar atrás de um lock curto (ou em atomics), ou então num objeto por handle.
+- **Complemento:** um índice esparso da cadeia, feito no `open` (que já valida a cadeia toda). Por exemplo, 1 cluster em cada 64, o que limita cada chamada aleatória a 64 passos e resolve a syscall que não se consegue matar.
+  - Sozinho não chega para o teste: na leitura sequencial custaria em média ~32 leituras da FAT por chamada.
+- O teste mede só a leitura sequencial. Passa quando ela custar no máximo 4 leituras por cluster (um cursor dá ~2). Depois de corrigida, fica como teste de regressão (estado `corrigida` no manifesto).

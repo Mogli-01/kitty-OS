@@ -12,7 +12,7 @@
 //! file in 512-byte calls must cost O(N) source reads. It fails while the
 //! flaw exists (about 2.1 million reads instead of a few thousand).
 //!
-//! Run: `cargo test --manifest-path tests/security/redteam/2-fat32-leitura-quadratica/Cargo.toml`
+//! Run: `cargo test --release --manifest-path tests/security/redteam/2-fat32-leitura-quadratica/Cargo.toml`
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
