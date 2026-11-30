@@ -133,7 +133,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Cobertura de arranque SMP em QEMU | CODEX | FEITO (#119). A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
 | Descoberta de processadores xAPIC na MADT | CODEX | FEITO (#111). A CI verifica a contagem anunciada, a recusa de um CPU e o arranque sem MADT em BIOS e UEFI. |
 | Descoberta de dispositivos PCI | CODEX | Enumeração só de leitura (#110, #92), incluindo o barramento principal e uma placa atrás de uma ponte no QEMU. Validação em hardware real pendente |
-| Sistema de ficheiros em disco | CODEX | Leitura FAT32 e GPT integradas (#84 e #85). Adaptador de sectores integrado (#112). O ensaio QEMU lê um ficheiro fragmentado através de virtio-blk → sectores → GPT → FAT32, incluindo a GPT de reserva. Interface comum FileSystem para initrd e FAT32 em validação. Mount permanente do disco no VFS pendente |
+| Sistema de ficheiros em disco | CODEX | Leitura FAT32 e GPT integradas (#84 e #85). Adaptador de sectores integrado (#112). O ensaio QEMU lê um ficheiro fragmentado através de virtio-blk → sectores → GPT → FAT32, incluindo a GPT de reserva. Interface comum FileSystem para initrd e FAT32 integrada (#147). Mount permanente do disco no VFS pendente |
 | Descoberta x2APIC na MADT | CODEX | Parser integrado (#130) para registos tipo 9 com IDs e UIDs de 32 bits. Interrupções e arranque em modo x2APIC pendentes. |
 | Posse de funções PCI, BAR, DMA e bus mastering para drivers (D-072) | CLAUDE | FEITO (9d-1 posse e BAR; 9d-2 buffers de DMA e bus mastering, verificado com um IDENTIFY AHCI por DMA no QEMU; 9d-3a MSI de um vetor, verificado com a interrupção de fim do IDENTIFY). Depois: MSI-X (9d-3b), INTx |
 | Controlador virtio-blk | CODEX | Descoberta PCI, validação de registos e cálculo da fila dividida integrados (#113). A CI distingue os modos moderno e legado. A posse, os BAR e a DMA estão disponíveis (#137 e #138). Acesso MMIO (#144) e negociação de VERSION_1 e RO (#145) integrados. Fila DMA e leituras de sectores de 512 bytes integradas (#146), com polling e teardown após reset. Ligação ao leitor GPT/FAT32 integrada (#112). Em validação a fila que conserva a posse da concessão DMA entre leituras; controlador e mount permanentes no VFS pendentes. |
@@ -154,7 +154,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | FEITO (#88 e #93). Animação opcional de seis segundos, com o gato a piscar e uma barra de progresso |
 | Identidade "kitty": arte e animação de arranque do Pantufa (crate `kitty-pantufa`, D-157) | CLAUDE | FEITO (#89, #93). Arte de arranque ligada ao framebuffer |
 | Identidade "kitty": arte das restantes cenas (sala do wallpaper, desligar, kernel panic, poses e cabeça) em `kitty-pantufa` | CLAUDE | Arte e testes do crate integrados (#97). Ligação das cenas ao sistema pendente |
-| Identidade "kitty": mostrar o ecrã de arranque no framebuffer com `kitty-pantufa` (fases reais, sem espera no arranque) | CODEX | Validado em QEMU sobre a lease do #94 (#90, #93). Entrega ao login pendente da interface gráfica |
+| Identidade "kitty": mostrar o ecrã de arranque no framebuffer com `kitty-pantufa` (fases reais, sem espera no arranque) | CODEX | Ligado à lease do #94 (#90, #93). Em validação a correção da cedência de CPU quando o desenho ultrapassa o prazo da frame; regressão de intervalo zero no QEMU. Entrega ao login pendente da interface gráfica |
 
 ## Fase 11 — Input
 | Tarefa | Dono | Estado |
