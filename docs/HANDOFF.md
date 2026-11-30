@@ -3413,3 +3413,27 @@ Formato:
   e a ligação ao VFS. Próximo passo: uma leitura DMA limitada por PRDT,
   com timeout, estado de falha e teardown confirmado.
 
+### [2026-11-30] — CLAUDE (Fase 9d-3b: MSI-X)
+- **Feito:**
+  - `claim/msix.rs`: `enable_msix(entry, handler)`, `disable_msix_entry`, `disable_msix`, `msix_enabled` e `msix_entries`. O núcleo escolhe o vetor e compõe a mensagem. O MSI-X liga-se com todas as entradas mascaradas, e cada entrada só é desmascarada depois de a mensagem se ler de volta.
+  - Os BAR com a tabela MSI-X ou o PBA nunca vão para o driver (`BarError::Interrupts`). O núcleo mapeia só as páginas da tabela (`map_range`, que o `map_bar` passou a usar).
+  - O MSI e o MSI-X nunca estão ligados ao mesmo tempo. Largar a `PciFunction` desliga ambos.
+  - Autoteste `selftest-pci-msix` (com `--disk`): uma leitura virtio-blk acaba numa MSI-X verdadeira. O teste monta uma fila mínima sua, porque a fila do driver suprime as interrupções no anel.
+- **Testes locais (UEFI):**
+  - `selftest-pci-msix` em debug e release, com 1 e 4 CPUs;
+  - `selftest-pci-claim` (MSI), com 1 e 4 CPUs;
+  - arranque normal com 1 e 4 CPUs, `selftest-xapic`;
+  - `selftest-virtio-persistent` com o disco do `make_fixture.py`, o que confirma que o driver do Codex continua a mapear os seus BAR.
+  - Experiência negativa feita à mão: com a entrada deixada mascarada, o teste falha. BIOS não testado localmente (falta `xorriso`).
+- **PRs abertos:** `claude/fase9d-msix` (este).
+- **Proteções de segurança alteradas:** a tabela MSI-X é só do núcleo. O `map_bar` recusa os BAR dela.
+- **À espera do Codex:**
+  - Caso na matriz QEMU: `--features selftest-pci-msix --disk "$KITTY_TEST_DISK" --expect '[pci] MSI-X self-test passed'`, em BIOS e UEFI.
+  - O virtio-blk pode deixar o polling:
+    1. `enable_msix(0, handler)`;
+    2. `queue_msix_vector = 0` da fila 0, lido de volta;
+    3. a flag `VIRTQ_AVAIL_F_NO_INTERRUPT` a 0 no anel disponível.
+    A ordem está em INTERFACES.md.
+- **Avisos:**
+  - Sem `unsafe` novo: o bloco `map_mmio` do `claim.rs` passou a mapear também um intervalo dentro do BAR (a tabela, para o núcleo). A linha está atualizada no UNSAFE.md.
+  - Uma função com a tabela MSI-X no mesmo BAR dos registos (NVMe) ainda não se pode usar: esse BAR é recusado inteiro (D-072).

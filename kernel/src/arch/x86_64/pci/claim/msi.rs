@@ -65,7 +65,7 @@ pub type Message = (u32, u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Capabilities {
     pub(super) msi: Option<u8>,
-    msix: Option<u8>,
+    pub(super) msix: Option<u8>,
 }
 
 /// Why MSI could not be turned on or off.
@@ -84,6 +84,12 @@ pub enum MsiError {
     NotEnabled,
     /// The device did not take the configuration (read back differs).
     Config,
+    /// MSI-X: no such entry in the table.
+    NoEntry,
+    /// MSI-X: this function already has the most entries one may have.
+    TooMany,
+    /// MSI-X: the table is not inside a usable memory BAR.
+    Table,
 }
 
 /// Finds the MSI and MSI-X capabilities. Read-only.
@@ -176,7 +182,8 @@ impl PciFunction {
     /// (a message in flight from an earlier owner of the vector): it
     /// checks the device's status, never assumes.
     pub fn enable_msi(&mut self, handler: IrqHandler) -> Result<Vector, MsiError> {
-        if self.msi_vector.is_some() {
+        // MSI and MSI-X are never on together.
+        if self.msi_vector.is_some() || self.msix.as_ref().is_some_and(super::msix::Msix::active) {
             return Err(MsiError::AlreadyEnabled);
         }
         if self.interrupts_stuck {

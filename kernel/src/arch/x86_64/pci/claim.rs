@@ -22,13 +22,15 @@
 //! kept as firmware assigned them: the kernel never moves a BAR.
 //!
 //! DMA buffers and the bus mastering switch are in [`dma`] (9d-2),
-//! message signalled interrupts in [`msi`] (9d-3a). A claim turns MSI and
-//! MSI-X off, so nothing the firmware programmed can fire into a vector
-//! the kernel handed to someone else. Not here yet: I/O BARs, MSI-X and
-//! INTx.
+//! message signalled interrupts in [`msi`] (9d-3a) and [`msix`] (9d-3b).
+//! A claim turns MSI and MSI-X off, so nothing the firmware programmed can
+//! fire into a vector the kernel handed to someone else, and keeps the
+//! BARs holding the MSI-X table and PBA back from the driver. Not here
+//! yet: I/O BARs and INTx.
 
 pub mod dma;
 pub mod msi;
+pub mod msix;
 
 use crate::arch::x86_64::cpu;
 use crate::mm::addr::PhysAddr;
@@ -111,6 +113,9 @@ pub enum BarError {
     /// The range covers something the kernel protects (low memory, the
     /// APIC range, RAM or firmware memory, another mapped BAR).
     Protected,
+    /// The BAR holds the MSI-X table or its PBA: only the kernel writes
+    /// interrupt messages (`msix`).
+    Interrupts,
     /// This BAR was already handed out.
     AlreadyMapped,
     /// No room left (mapping table or MMIO window).
@@ -133,6 +138,10 @@ pub struct PciFunction {
     msi_cap: Option<u8>,
     /// Vector of the enabled MSI, if any (`msi::enable_msi`).
     msi_vector: Option<crate::arch::x86_64::irq::Vector>,
+    /// MSI-X table location and state, if the function has MSI-X.
+    msix: Option<msix::Msix>,
+    /// Bit per BAR holding the MSI-X table or PBA: never handed out.
+    interrupt_bars: u8,
     /// An MSI or MSI-X enable bit would not clear (at claim time, or after
     /// a failed `enable_msi`): the device may send messages nobody chose,
     /// so bus mastering and MSI are refused for good (`Config`).
@@ -196,9 +205,14 @@ pub fn claim(address: PciAddress) -> Result<PciFunction, ClaimError> {
         *slot = Some(address);
     }
 
-    let (quiet, bars) =
-        with_mechanism(|m| (msi::quiet(m, address, interrupts), size_bars(m, address)))
-            .map_err(ClaimError::Config)?;
+    let (quiet, bars, msix) = with_mechanism(|m| {
+        (
+            msi::quiet(m, address, interrupts),
+            size_bars(m, address),
+            interrupts.msix.map(|cap| msix::locate(m, address, cap)),
+        )
+    })
+    .map_err(ClaimError::Config)?;
     Ok(PciFunction {
         address,
         class,
@@ -207,6 +221,8 @@ pub fn claim(address: PciAddress) -> Result<PciFunction, ClaimError> {
         dma_retired: false,
         msi_cap: interrupts.msi,
         msi_vector: None,
+        interrupt_bars: msix.map_or(0, msix::Layout::reserved_bars),
+        msix: msix.map(msix::Msix::new),
         interrupts_stuck: !quiet,
     })
 }
@@ -358,8 +374,25 @@ impl PciFunction {
     }
 
     /// Maps memory BAR `index` uncached and turns memory decoding on.
-    /// Each BAR is handed out once.
+    /// Each BAR is handed out once. A BAR holding the MSI-X table or PBA
+    /// is never handed out (`Interrupts`).
     pub fn map_bar(&mut self, index: usize) -> Result<MmioRegion, BarError> {
+        let len = match self.bar(index) {
+            Bar::Memory { len, .. } => len,
+            Bar::Io { .. } => return Err(BarError::NotMemory),
+            Bar::None => return Err(BarError::NoSuchBar),
+        };
+        if index < 6 && self.interrupt_bars & (1 << index) != 0 {
+            return Err(BarError::Interrupts);
+        }
+        self.map_range(index, 0, len)
+    }
+
+    /// Maps `[offset, offset + size)` of memory BAR `index` and turns
+    /// memory decoding on; the whole BAR counts as mapped (once). Callers:
+    /// `map_bar` (the whole BAR, for the driver) and `msix` (only the
+    /// table, for the kernel).
+    fn map_range(&mut self, index: usize, offset: u64, size: u64) -> Result<MmioRegion, BarError> {
         let bit = 1u8.checked_shl(index as u32).filter(|_| index < 6);
         let bit = bit.ok_or(BarError::NoSuchBar)?;
         let (base, len) = match self.bar(index) {
@@ -369,6 +402,9 @@ impl PciFunction {
         };
         if self.mapped & bit != 0 {
             return Err(BarError::AlreadyMapped);
+        }
+        if size == 0 || offset.checked_add(size).is_none_or(|end| end > len) {
+            return Err(BarError::Invalid);
         }
         // Memory decoding is one switch for the whole function: it turns
         // on *every* memory BAR, not only this one. So every memory BAR
@@ -392,8 +428,9 @@ impl PciFunction {
             .iter_mut()
             .find(|m| m.is_none())
             .ok_or(BarError::NoRoom)?;
-        let phys = PhysAddr::new(base).ok_or(BarError::Invalid)?;
-        // SAFETY: `[base, base + len)` is a memory BAR of a function this
+        let phys = PhysAddr::new(base + offset).ok_or(BarError::Invalid)?;
+        // SAFETY: `[base + offset, base + offset + size)` lies inside
+        // `[base, base + len)` (checked above), a memory BAR of a function this
         // caller owns exclusively, as firmware assigned it, checked above
         // together with every other memory BAR of the function: naturally
         // aligned, at least 1 MiB up, outside the APIC/HPET range, the
@@ -404,11 +441,13 @@ impl PciFunction {
         // off since `claim`; only the owner turns it on (`dma`), and then
         // the registers can program DMA anywhere: there is no IOMMU, so
         // that rests on drivers being reviewed kernel code, never user
-        // space (D-072 limit, `map_mmio` contract). Another limit: a
-        // device that mirrors its configuration space in a BAR could turn
-        // bus mastering on by itself.
+        // space (D-072 limit, `map_mmio` contract). A BAR holding the
+        // MSI-X table reaches only `msix`, which writes there nothing but
+        // messages it composed (APIC window, kernel vector). Another
+        // limit: a device that mirrors its configuration space in a BAR
+        // could turn bus mastering on by itself.
         let region =
-            unsafe { vmm::map_mmio(phys, len, CacheType::Uncached) }.map_err(|e| match e {
+            unsafe { vmm::map_mmio(phys, size, CacheType::Uncached) }.map_err(|e| match e {
                 crate::mm::paging::MapError::AlreadyMapped => BarError::Protected,
                 _ => BarError::NoRoom,
             })?;
@@ -430,10 +469,11 @@ impl PciFunction {
 impl Drop for PciFunction {
     /// The claim is never given back, but the device stops DMA: bus
     /// mastering off. Its DMA buffers can no longer be freed (they need the
-    /// function) and stay leaked, which is safe. An enabled MSI goes off
-    /// first and its vector is released (`msi`).
+    /// function) and stay leaked, which is safe. An enabled MSI or MSI-X
+    /// goes off first and its vectors are released (`msi`, `msix`).
     fn drop(&mut self) {
         self.drop_msi();
+        self.drop_msix();
         let address = self.address;
         let _ = with_mechanism(|m| {
             let command = m.read32(address, COMMAND) & 0xFFFF;
@@ -565,6 +605,7 @@ pub fn validation_selftest() -> Result<(), &'static str> {
     }
     dma::validation_selftest()?;
     msi::validation_selftest()?;
+    msix::validation_selftest()?;
     // Read-only: `classify`, never `claim` (which writes the command
     // register), so a machine with an unusual 00:00.0 is not touched.
     let host = PciAddress::new(0, 0, 0).map_err(|_| "00:00.0 refused")?;

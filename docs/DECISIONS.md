@@ -1633,7 +1633,23 @@ Pedido na issue #70: para ligar o virtio-blk, um driver precisa dos registos do 
 - **EOI:** com o PIC ativo (o caso por omissão), um vetor 0x30–0xEF só pode vir do local APIC, por isso o `irq::dispatch` faz o EOI no local APIC. Antes ia para o PIC: terminaria outra interrupção do PIC e deixaria o bit ISR do vetor ligado no APIC, bloqueando esse vetor e todos os de prioridade abaixo. Isto também corrige o `register_local` com o PIC ativo.
 - Autoteste com `selftest-pci-claim`: o IDENTIFY do AHCI acaba numa MSI verdadeira no vetor escolhido, e o bit ISR do local APIC lê-se desligado depois. Experiência feita à mão: com o EOI enviado ao PIC, o teste falha ("MSI was not acknowledged at the local APIC").
 
-**A seguir:** MSI-X (9d-3b: o virtio-pci do QEMU só tem MSI-X, com a tabela e o PBA num BAR; essas páginas não podem ir para o driver no `map_bar`, porque senão ele escolheria o endereço e o vetor), INTx se algum dispositivo não tiver MSI, BAR de I/O se algum driver precisar, IOMMU (VT-d) numa fase de segurança.
+**Decidido (9d-3b, MSI-X):**
+- O MSI-X é o MSI com uma **tabela** de mensagens, uma por fonte de interrupção (no virtio: uma para mudanças de configuração e uma por fila). A tabela e o PBA (os bits de "pendente") estão na memória do dispositivo, dentro de um BAR, e não no espaço de configuração.
+- A tabela é do **núcleo**. Os BAR que contêm a tabela ou o PBA nunca vão para o driver: o `map_bar` devolve `BarError::Interrupts`. Se o driver pudesse escrever na tabela, escolheria o endereço e o vetor de cada mensagem, e uma mensagem com endereço na RAM é uma escrita DMA de 4 bytes onde ele quisesse. O núcleo mapeia só as páginas da tabela, para si, e o BAR conta como mapeado a partir daí (fica na tabela `MAPPED`, com as mesmas verificações de qualquer `map_bar`).
+- `enable_msix(entry, handler)`: o driver escolhe a **entrada** da tabela e o núcleo escolhe o **vetor** (0x30–0xEF) e compõe a mensagem, como no MSI (`msi::message`). No máximo 4 entradas ativas por função: os vetores são poucos (192 para a máquina toda).
+- Ligar o MSI-X segue a ordem da especificação. Primeiro liga-se com a "function mask", que impede a função inteira de enviar. Depois mascaram-se **todas** as entradas, confirmando cada uma lendo de volta. Só então se tira a function mask. Uma entrada só é desmascarada depois de o endereço (incluindo a metade alta, que tem de ser 0) e o dado se lerem de volta como escritos.
+- `disable_msix_entry` só liberta o vetor depois de ler a entrada mascarada. `disable_msix` desliga o MSI-X e só liberta os vetores depois de o ler desligado. Largar a `PciFunction` desliga-o. Se algo não se ler de volta, a função fica marcada como no MSI (`enable_bus_master` e `enable_msi`/`enable_msix` devolvem `Config` para sempre).
+- O MSI e o MSI-X nunca estão ligados ao mesmo tempo: cada um devolve `AlreadyEnabled` se o outro estiver ativo.
+- Autoteste com `selftest-pci-msix` (QEMU com `--disk`, no virtio-blk):
+  - o BAR da tabela é recusado ao driver;
+  - a entrada 0 recebe um vetor e a fila 0 é apontada para ela;
+  - uma leitura do sector 0 acaba numa mensagem MSI-X verdadeira, e o bit ISR do local APIC lê-se desligado depois;
+  - no fim, a entrada é mascarada, o MSI-X desliga-se e os vetores são libertados.
+  - O teste monta uma fila virtio mínima sua, porque a fila do driver desliga as interrupções no anel (é feita para polling).
+  - Experiência feita à mão: com a entrada deixada mascarada, o teste falha ("did not arrive as MSI-X").
+- **Limite:** uma função cuja tabela partilhe um BAR com os outros registos (é comum no NVMe) ainda não pode ser usada por um driver, porque esse BAR é recusado inteiro. Quando for preciso, a solução é dar ao driver só as páginas desse BAR fora da tabela e do PBA.
+
+**A seguir:** INTx se algum dispositivo não tiver MSI, BAR de I/O se algum driver precisar, IOMMU (VT-d) numa fase de segurança.
 
 **Limites conhecidos:**
 - Sem IOMMU (VT-d fica para uma fase de segurança posterior), um driver pode pôr qualquer endereço físico num descritor. Com o bus mastering ligado, o dispositivo lê e escreve onde o descritor mandar. Os drivers são código do núcleo, em Rust seguro e revisto, nunca user space. `free_dma` protege as páginas que o núcleo **dá**, não a memória que um driver com bugs aponte por engano.
