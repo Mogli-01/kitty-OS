@@ -560,13 +560,19 @@ impl PciFunction {
     pub fn enable_msi(&mut self, handler: IrqHandler) -> Result<Vector, MsiError>;
     pub fn disable_msi(&mut self) -> Result<(), MsiError>;   // lido de volta; só então liberta o vetor
     pub fn msi_enabled(&self) -> Result<bool, MsiError>;
+    // 9d-3b (claim::msix)
+    pub fn msix_entries(&self) -> Option<u16>;                // tamanho da tabela, se houver MSI-X
+    pub fn enable_msix(&mut self, entry: u16, handler: IrqHandler) -> Result<Vector, MsiError>;
+    pub fn disable_msix_entry(&mut self, entry: u16) -> Result<(), MsiError>; // máscara lida de volta; só então liberta o vetor
+    pub fn disable_msix(&mut self) -> Result<(), MsiError>;   // MSI-X desligado e lido de volta; liberta todos os vetores
+    pub fn msix_enabled(&self) -> Result<bool, MsiError>;
 }
 impl kitty_hal::DmaMemory for DmaBuffer { /* len, device_address, read8..64(&self), write8..64(&mut self) */ }
 // ClaimError: Config(ConfigError) | NotClaimable | AlreadyClaimed | TooMany
-// BarError:   NoSuchBar | NotMemory | Invalid | Protected | AlreadyMapped | NoRoom
+// BarError:   NoSuchBar | NotMemory | Invalid | Protected | Interrupts | AlreadyMapped | NoRoom
 // DmaReach:   Below4G | Anywhere
 // DmaError:   BadLength | NoMemory | Quota | BusMasterOn | Busy | WrongOwner | Retired | Config
-// MsiError:   NoCapability | NoLocalApic | NoVector | AlreadyEnabled | NotEnabled | Config
+// MsiError:   NoCapability | NoLocalApic | NoVector | AlreadyEnabled | NotEnabled | Config | NoEntry | TooMany | Table | BusMasterOn
 ```
 - **Posse:** uma função tem um só dono até ao fim do arranque. Não se reclamam pontes, controladores de ecrã nem periféricos de sistema (classes 03, 06 e 08).
 - **Bus mastering:** fica **desligado** desde o `claim`. Só o dono o liga, com `enable_bus_master`. O `map_bar` não lhe mexe. Largar a `PciFunction` desliga-o.
@@ -587,18 +593,29 @@ impl kitty_hal::DmaMemory for DmaBuffer { /* len, device_address, read8..64(&sel
   - Uma MSI é uma escrita do dispositivo na memória, por isso **só chega com o bus mastering ligado**.
   - O handler segue as regras de `irq` (curto, sem bloquear; o EOI é do núcleo). Tem de confirmar no estado do dispositivo se há trabalho: pode ser chamado uma vez sem nada para fazer, por uma mensagem atrasada de um dono anterior do vetor.
   - `disable_msi()` só liberta o vetor depois de ler o MSI como desligado. Largar a `PciFunction` desliga-o.
-  - Se o MSI ou o MSI-X não desligarem (no `claim` ou depois de um `enable_msi` falhado), `enable_bus_master` e `enable_msi` devolvem `Config` para sempre.
-  - `NoLocalApic` em máquinas em modo x2APIC, em que o CPU de arranque não serve IPIs, ou em que o seu APIC ID não cabe numa mensagem (> 0xFE). Ainda não há MSI-X (o virtio-pci do QEMU só tem MSI-X: vem na 9d-3b) nem INTx.
+  - Se o MSI ou o MSI-X não desligarem (no `claim` ou depois de um `enable_msi`/`enable_msix` falhado), o bus mastering é desligado logo e `enable_bus_master`, `enable_msi` e `enable_msix` devolvem `Config` para sempre.
+  - `NoLocalApic` em máquinas em modo x2APIC, em que o CPU de arranque não serve IPIs, ou em que o seu APIC ID não cabe numa mensagem (> 0xFE). Ainda não há INTx.
+- **Interrupções MSI-X (9d-3b):**
+  - A capability tem de ocupar doze bytes completos no espaço PCI convencional. Offsets truncados/desalinhados são recusados com `NotClaimable` durante a leitura inicial, antes de reservar a função ou escrever na configuração. Os três offsets usam aritmética verificada.
+  - Os BAR com a tabela MSI-X ou o PBA **nunca** vão para o driver: o `map_bar` devolve `Interrupts`. No virtio-pci do QEMU a tabela está no BAR 1 e os registos virtio no BAR 4, por isso o driver não perde nada. Uma função com a tabela no mesmo BAR dos registos (comum no NVMe) ainda não se pode usar.
+  - `enable_msix(entry, handler)`: o driver escolhe a entrada (`entry < msix_entries()`) e o **núcleo** escolhe o vetor e compõe a mensagem, como no MSI. O primeiro `enable_msix` liga o MSI-X com todas as entradas mascaradas e liga o INTx Disable, e exige o bus mastering **desligado** (`BusMasterOn`): a ordem é `enable_msix` → configurar o dispositivo → `enable_bus_master`. No máximo 4 entradas ativas por função (`TooMany`).
+  - Se a tabela ou o PBA não estiverem num BAR de memória válido, **todos** os BAR da função são recusados (`Interrupts`). Uma função com dois BAR de memória sobrepostos é recusada (`Protected`).
+  - Depois, o driver diz ao dispositivo que entrada usa cada fonte. No virtio: `queue_msix_vector` de cada fila e `config_msix_vector`, no common config. Deve ler o valor de volta: o dispositivo escreve 0xFFFF (`NO_VECTOR`) se recusar. Um reset do dispositivo virtio repõe 0xFFFF.
+  - Só chega com o bus mastering ligado, e só se o anel não pedir para suprimir as interrupções (no virtio, a flag `VIRTQ_AVAIL_F_NO_INTERRUPT` do anel disponível tem de estar a 0).
+  - O handler segue as mesmas regras do MSI: curto, e confirma no dispositivo se há trabalho.
+  - `disable_msix_entry(entry)` mascara uma entrada. `disable_msix()` desliga o MSI-X e liberta todos os vetores. Largar a `PciFunction` também o desliga.
+  - O MSI e o MSI-X nunca estão ligados ao mesmo tempo (`AlreadyEnabled`). `Table` quando a tabela não cabe num BAR de memória válido.
 - **Decode:** o `claim` também desliga o decode de memória e de I/O. O de memória só volta com o primeiro `map_bar` bem-sucedido. Antes disso o dispositivo não responde nos seus BAR.
 - **BAR:** o tamanho é medido no `claim` (o driver lê-o com `bar(i)`). `map_bar` só aceita BAR de memória tal como o firmware os pôs; as recusas estão em D-072. Como o decode de memória liga todos os BAR da função, o `map_bar` recusa (`Protected`) se **qualquer** BAR de memória da função for inválido, mesmo que não seja o pedido. A `MmioRegion` está limitada ao tamanho do BAR: os acessos fora do intervalo ou desalinhados devolvem `None`.
 - **Endereços físicos:** `bar(i)` devolve bases físicas. Os drivers não as podem mostrar no ecrã (só na série).
-- **Ainda não há:** BAR de I/O, MSI-X, INTx nem escritas de configuração para drivers.
+- **Ainda não há:** BAR de I/O, INTx nem escritas de configuração para drivers.
 - **Marcadores:**
   - a validação das regras dos BAR (sem hardware) e a recusa do host bridge correm em cada arranque, dentro do autoteste de validação PCI;
   - a feature `selftest-pci-claim` (só QEMU q35) reclama o AHCI em 00:1f.2, recusa um segundo `claim`, recusa o BAR de I/O, mapeia o ABAR uma vez e lê o registo de versão. Escreve na série `[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR N bytes mapped once, version 0x...`;
   - a mesma feature envia depois um IDENTIFY por DMA ao primeiro porto AHCI com um dispositivo e escreve `[pci] DMA self-test passed: IDENTIFY written by the device on AHCI port N, page not freeable with bus mastering on, freed once off, then retired`;
   - com a mesma feature, o IDENTIFY acaba numa interrupção MSI verdadeira, e o EOI no local APIC é confirmado pelo registo ISR. Escreve `[pci] MSI self-test passed: IDENTIFY completion delivered as MSI on vector 0x.., MSI off and vector released`;
-  - as regras dos buffers de DMA e a composição das mensagens MSI correm em cada arranque, dentro do autoteste de validação PCI.
+  - a feature `selftest-pci-msix` (QEMU com `--disk`) recusa ao driver o BAR da tabela do virtio-blk e faz uma leitura de um sector acabar numa interrupção MSI-X verdadeira. Escreve `[pci] MSI-X self-test passed: table BAR kept back, virtio-blk read completed as MSI-X on vector 0x.., entry masked, MSI-X off and vectors released`;
+  - as regras dos buffers de DMA, a composição das mensagens MSI e a posição da tabela MSI-X correm em cada arranque, dentro do autoteste de validação PCI.
 
 ### UART para drivers: COM2 (`LegacyDevice::Com2`) — INSTÁVEL
 Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).
@@ -1042,6 +1059,7 @@ Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: C
   - `mem_unmap(addr) -> 0` (17): `addr` tem de ser o início de um mapeamento, senão `E_INVAL`;
   - `mem_size(h) -> bytes` (18): qualquer handle MEMORY.
 - `handle_info` dá o tipo **7** (MEMORY).
+- **Reserva física:** a triagem `can_commit` não é uma reserva. Para cada página do objeto, `alloc_frame_reserving(RESERVE_FRAMES)` verifica a contagem e aloca sob o mesmo lock PMM; devolve `None` se consumir a reserva. O autoteste do PMM verifica a recusa no limite e a devolução da página.
 - **Partilhar:** um handle MEMORY passa-se como qualquer outro, por `process_spawn` (COPY/MOVE) e, na 12b, por canais. Para dar acesso só de leitura: `handle_dup(h, READ|MAP|…)` sem `WRITE`. Quem recebe esse handle só consegue mapeamentos só de leitura; uma escrita é uma falta de página.
 - **Vida:** o mapeamento mantém o objeto vivo depois de o handle ser fechado (como num ficheiro mapeado). As páginas voltam ao kernel quando não há handles nem mapeamentos.
 - **Conteúdo não é de confiança:** dois processos podem escrever a mesma página ao mesmo tempo. Quem lê dados de outro processo copia-os primeiro e só depois os valida (nunca valida e depois lê de novo).

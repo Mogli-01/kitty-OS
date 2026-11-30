@@ -50,6 +50,9 @@ mod initrd;
 mod initrd_tests;
 mod input_tests;
 mod memory_tests;
+#[cfg(test)]
+#[path = "../../kernel/src/arch/x86_64/pci/claim/msix_layout.rs"]
+mod msix_layout_tests;
 mod shell_tests;
 mod uart_tests;
 mod visual_test;
@@ -73,7 +76,7 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 type Result<T> = std::result::Result<T, String>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Opts {
     release: bool,
     bios: bool,

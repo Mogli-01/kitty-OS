@@ -17,6 +17,9 @@ bench = false
 
 [features]
 selftest-uart-rx = []
+# Stop after the initial greeting so later boot logs cannot scroll the
+# reference banner away before xtask captures it through the QEMU monitor.
+selftest-boot-banner = []
 boot-splash = []
 pantufa = ["dep:kitty-pantufa"]
 # Stress the zero-delay pacing path without relying on host rendering speed.
@@ -41,6 +44,8 @@ selftest-irq-pit = []
 selftest-pci-topology = []
 # Phase 9d (QEMU q35 only): claim the AHCI controller and map its ABAR.
 selftest-pci-claim = []
+# Phase 9d-3b (QEMU, run with --disk): MSI-X on the virtio-blk function.
+selftest-pci-msix = []
 # Phase 9a: the first AP is given a wrong expected APIC ID and must refuse
 # to go online (run with several CPUs; expect "1 refused").
 selftest-smp-refuse = []

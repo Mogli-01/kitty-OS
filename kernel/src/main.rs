@@ -55,6 +55,10 @@ pub fn kmain(mut boot: BootInfo) -> ! {
     console::init(boot.framebuffer.take());
 
     kprintln!("Hello from kitty-OS");
+    if cfg!(feature = "selftest-boot-banner") {
+        console::debug_print(format_args!("[boot] banner capture ready\n"));
+        arch::halt_forever();
+    }
     if let Some(loader) = boot.bootloader {
         kprintln!("[boot] loaded by {} {}", loader.name, loader.version);
     }
@@ -272,6 +276,14 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
             ));
         }
         Err(why) => panic!("PCI claim self-test failed: {}", why),
+    }
+    #[cfg(feature = "selftest-pci-msix")]
+    match arch::x86_64::pci::claim::msix::qemu_selftest() {
+        Ok(vector) => console::debug_print(format_args!(
+            "[pci] MSI-X self-test passed: table BAR kept back, virtio-blk read completed as MSI-X on vector {:#04x}, entry masked, MSI-X off and vectors released\n",
+            vector
+        )),
+        Err(why) => panic!("PCI MSI-X self-test failed: {}", why),
     }
     // Keep inventory diagnostics on the developer's serial console.
     match devices::pci::enumerate() {

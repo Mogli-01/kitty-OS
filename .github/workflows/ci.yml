@@ -201,6 +201,7 @@ jobs:
           }
 
           run_case boot \
+            --expect '[shm] self-test passed: MEMORY shared between two processes, read-only handle cannot write, every page freed' \
             --expect '[sched] cooperative self-test passed' \
             --expect '[sched] wait queue self-test passed' \
             --expect '[pci] enumerated ' \
@@ -292,6 +293,13 @@ jobs:
             --expect '[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR 4096 bytes mapped once' \
             --expect '[pci] DMA self-test passed: IDENTIFY written by the device' \
             --expect '[pci] MSI self-test passed: IDENTIFY completion delivered as MSI'
+
+          msix_disk="$RUNNER_TEMP/kitty-msix.img"
+          python3 tests/storage/make_fixture.py --raw "$msix_disk"
+          for cpus in 1 4; do
+            run_case "pci-msix-$cpus" --features selftest-pci-msix --disk "$msix_disk" --cpus "$cpus" \
+              --expect '[pci] MSI-X self-test passed: table BAR kept back, virtio-blk read completed as MSI-X'
+          done
 
           ahci_qemu="$RUNNER_TEMP/kitty-qemu-ahci-identify"
           export KITTY_ATA_TEST_DISK="$RUNNER_TEMP/kitty-ahci-identify.img"

@@ -130,6 +130,7 @@ Estados: **ATIVA** · **PARCIAL** · **PLANEADA**.
 | Sem autoridade ambiente: syscalls "capability-first", sem nomes/caminhos globais, processo novo começa sem handles (D-055, D-058) | apps que acedem a tudo o que o utilizador pode; "confused deputy" | PLANEADA | 6 |
 | Direitos só diminuem (`dup`, transferência por canal); handles com geração | aumentar direitos; usar um handle reciclado | PLANEADA | 6/12 |
 | Filas de IPC limitadas | DoS da memória do kernel por user space | PLANEADA | 12 |
+| Objetos MEMORY: páginas a zeros, direitos READ/MAP/WRITE, NX, limites 16 MiB/objeto e 64 MiB/sistema; reserva física verificada sob o lock da alocação | partilha sem autoridade, escrita por handle só de leitura, consumo concorrente da reserva por objetos partilhados | ATIVA (D-074; quotas por processo pendentes) | 12 |
 | Compositor em user space (D-017) | bug no compositor comprometer o kernel | PLANEADA | 13 |
 | Isolamento entre janelas (ver secção abaixo) | ler o ecrã, o input ou os buffers de outra aplicação | PLANEADA | 10–13 |
 | UIDs/GIDs e permissões em ficheiros e processos; sem "root" que salte as verificações (o admin é um conjunto de handles, D-055) | um utilizador ler ou alterar dados de outro; utilizador → admin | PLANEADA | 15 |

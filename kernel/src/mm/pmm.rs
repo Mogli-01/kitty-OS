@@ -433,6 +433,18 @@ pub fn alloc_frame() -> Option<PhysFrame> {
     Some(PhysFrame { addr })
 }
 
+/// Allocates one zeroed frame only if `reserve` free frames remain.
+/// Checking the budget and removing the frame use the same PMM lock, so
+/// concurrent callers cannot spend a frame promised to the reserve.
+pub(crate) fn alloc_frame_reserving(reserve: u64) -> Option<PhysFrame> {
+    let mut guard = PMM.lock();
+    let pmm = guard.as_mut()?;
+    if pmm.free <= reserve {
+        return None;
+    }
+    Some(PhysFrame { addr: pmm.alloc()? })
+}
+
 /// Allocates `pages` (1..=[`MAX_CONTIGUOUS`]) physically contiguous, zeroed
 /// frames that all end at or below physical address `limit` (for devices
 /// that only reach the low 4 GiB). `None` if there is no such run. Scans
@@ -459,6 +471,25 @@ pub fn stats() -> PmmStats {
 /// Boot self-test: allocation, zeroing, sharing and release.
 pub fn selftest() {
     let before = stats().free_frames;
+    assert!(
+        alloc_frame_reserving(before).is_none() && alloc_frame_reserving(u64::MAX).is_none(),
+        "pmm selftest: kernel reserve spent"
+    );
+    let Some(reserve) = before.checked_sub(1) else {
+        panic!("pmm selftest: no free frame");
+    };
+    let Some(last) = alloc_frame_reserving(reserve) else {
+        panic!("pmm selftest: reserved allocation failed");
+    };
+    assert!(
+        stats().free_frames == reserve && alloc_frame_reserving(reserve).is_none(),
+        "pmm selftest: reservation boundary crossed"
+    );
+    drop(last);
+    assert!(
+        stats().free_frames == before,
+        "pmm selftest: reserved frame leaked"
+    );
     let a = alloc_frame();
     let b = alloc_frame();
     let (Some(a), Some(b)) = (a, b) else {
