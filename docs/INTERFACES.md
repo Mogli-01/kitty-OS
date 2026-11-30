@@ -1044,6 +1044,8 @@ Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscall
   handles, direitos e os registos de grant e de INPUT. As contagens
   são verificadas antes de indexar buffers. Os códigos negativos
   chegam ao chamador sem perder os valores desconhecidos.
+  Também expõe `display_map` (14) e as chamadas de memória partilhada
+  (15–18).
 - O processo começa com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`).
 - Um handle é um `u32` (índice + geração). Depois de `handle_close`, o número **nunca mais** é válido.
 - **`console_write`:** até 4096 B. Os caracteres de controlo (exceto `\n` e `\t`) e os invisíveis aparecem como `?`; o texto de user tem `[u] ` na série. **`console_read`:** devolve no máximo 512 B por chamada.
@@ -1059,6 +1061,9 @@ Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: C
   - `mem_unmap(addr) -> 0` (17): `addr` tem de ser o início de um mapeamento, senão `E_INVAL`;
   - `mem_size(h) -> bytes` (18): qualquer handle MEMORY.
 - `handle_info` dá o tipo **7** (MEMORY).
+- Em `kitty-syscall`, `MEMORY_KIND` identifica o objeto e `MemoryAccess`
+  seleciona a leitura ou a leitura/escrita. `mem_map` devolve o endereço
+  base, sem construir uma referência Rust sobre memória partilhada.
 - **Reserva física:** a triagem `can_commit` não é uma reserva. Para cada página do objeto, `alloc_frame_reserving(RESERVE_FRAMES)` verifica a contagem e aloca sob o mesmo lock PMM; devolve `None` se consumir a reserva. O autoteste do PMM verifica a recusa no limite e a devolução da página.
 - **Partilhar:** um handle MEMORY passa-se como qualquer outro, por `process_spawn` (COPY/MOVE) e, na 12b, por canais. Para dar acesso só de leitura: `handle_dup(h, READ|MAP|…)` sem `WRITE`. Quem recebe esse handle só consegue mapeamentos só de leitura; uma escrita é uma falta de página.
 - **Vida:** o mapeamento mantém o objeto vivo depois de o handle ser fechado (como num ficheiro mapeado). As páginas voltam ao kernel quando não há handles nem mapeamentos.

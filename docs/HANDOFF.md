@@ -3553,3 +3553,18 @@ Formato:
   head e merge em main autorizado pelo utilizador. Voltar a verificar
   main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
   por processo continuam nas etapas seguintes. Hardware real não testado.
+
+### [2026-11-30] — CODEX (API de memória partilhada em user space)
+
+- **Feito** — `kitty-syscall` expõe `mem_create`, `mem_map`, `mem_unmap`
+  e `mem_size`, com `MemoryAccess` e `MEMORY_KIND`. As assinaturas seguem
+  a D-074. O mapeamento devolve o endereço base e preserva a gestão
+  explícita do tempo de vida; a biblioteca não cria referências para
+  memória que pode ser modificada por outro processo.
+- **Validação local** — fmt e Clippy do workspace passaram. O Clippy
+  também verificou a biblioteca e a shell com `init-image` no alvo
+  `x86_64-unknown-none`. QEMU fica por validar na CI.
+- **Integração** — ramo `codex/memory-syscall-wrappers` baseado em main.
+  Seguem-se os wrappers de canais após estabilizar a interface do #162.
+- **Proteções de segurança alteradas** — zero alterações no kernel,
+  na ABI, nas permissões ou nos blocos `unsafe`.
