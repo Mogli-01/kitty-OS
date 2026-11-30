@@ -109,21 +109,21 @@ fn verify_file(fs: &impl kitty_vfs::FileSystem) -> Result<(), &'static str> {
 
 #[cfg(feature = "selftest-virtio-storage")]
 pub(super) fn read_disk<M: kitty_hal::DmaMemory>(
-    queue: &mut kitty_pci::VirtioBlockQueue<'_, M>,
+    queue: &mut kitty_pci::OwnedVirtioBlockQueue<M>,
     notify: &impl kitty_hal::RegisterBlock,
     notify_offset: u64,
     capacity: u64,
 ) -> Result<&'static str, &'static str> {
     use core::cell::RefCell;
 
-    struct Disk<'a, 'dma, M: kitty_hal::DmaMemory, N> {
-        queue: RefCell<&'a mut kitty_pci::VirtioBlockQueue<'dma, M>>,
+    struct Disk<'a, M: kitty_hal::DmaMemory, N> {
+        queue: RefCell<&'a mut kitty_pci::OwnedVirtioBlockQueue<M>>,
         notify: &'a N,
         offset: u64,
         capacity: u64,
     }
 
-    impl<M: kitty_hal::DmaMemory, N: kitty_hal::RegisterBlock> ReadSectors for Disk<'_, '_, M, N> {
+    impl<M: kitty_hal::DmaMemory, N: kitty_hal::RegisterBlock> ReadSectors for Disk<'_, M, N> {
         fn sector_bytes(&self) -> u32 {
             SECTOR_BYTES as u32
         }

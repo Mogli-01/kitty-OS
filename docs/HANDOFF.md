@@ -3146,6 +3146,38 @@ Formato:
   timeout no ensaio IRQ0/PIT em BIOS release; diagnóstico em curso.
 
 
+### [2026-11-30] — CODEX (posse da concessão DMA pela fila)
+
+- **Integração** — os quatro workflows de main `99bf73f` (#112)
+  passaram. O #147 está em validação no head `82de7ea`, que corrige
+  o lockfile de fuzzing. O timeout IRQ0/PIT da primeira CI não foi
+  reproduzido em três ensaios locais BIOS release com QEMU 8.2.2.
+- **Feito** — `OwnedVirtioBlockQueue` conserva a concessão DMA por
+  valor, preparando uma fila que pode permanecer num controlador.
+  `from_dma` devolve a concessão se a inicialização falhar;
+  `into_dma` recupera-a para o teardown. O alias emprestado
+  `VirtioBlockQueue` mantém o construtor anterior. `&mut M` delega
+  o trait `DmaMemory` na mesma concessão. O autoteste passa a usar
+  a fila com posse e devolve a memória apenas após reset confirmado
+  e bus mastering desligado. Implementação em `81a6a8f`.
+- **Testes locais** — 33 testes PCI no host e em Miri; fmt, Clippy
+  do workspace e kernel com todas as features, actionlint e diff.
+  Doze sectores sintéticos passaram em BIOS/UEFI debug/release no
+  QEMU 10.0.13 e BIOS release no QEMU 8.2.2. GPT principal e de
+  reserva passaram em BIOS e UEFI release. Capacidade zero foi
+  recusada em BIOS e UEFI release, devolvendo a concessão e
+  concluindo teardown antes da falha deliberada do autoteste.
+  Uma GPT inválida também seguiu esse caminho. Após juntar o #147,
+  repetiram-se Clippy, GPT de reserva com a interface VFS em BIOS
+  release e recusa de capacidade zero em UEFI release.
+- **Proteções** — sem unsafe ou dependências novas. Recuperar a
+  concessão não pára o dispositivo; só pode ser libertada/reutilizada
+  depois de reset e desativação de bus mastering. Os limites e o
+  estado de falha da fila são os mesmos nos modos com posse e
+  emprestado.
+- **Pendente** — CI e integração do novo PR, depois do #147. O
+  controlador permanente, o mount e os handles de processos são
+  os passos seguintes. Sem validação em hardware real.
 ### [2026-11-30] — CODEX (diagnóstico do bloqueio com Pantufa)
 
 - **Estado** — #147 integrado em `4b68e9e` depois de 21 checks

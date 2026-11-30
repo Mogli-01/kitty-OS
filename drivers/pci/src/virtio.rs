@@ -1,7 +1,9 @@
 //! Modern virtio-blk discovery, feature negotiation and read-only split queue.
 
 mod queue;
-pub use queue::{BLOCK_QUEUE_SIZE, BLOCK_SECTOR_BYTES, VirtioBlockQueue, VirtioQueueError};
+pub use queue::{
+    BLOCK_QUEUE_SIZE, BLOCK_SECTOR_BYTES, OwnedVirtioBlockQueue, VirtioBlockQueue, VirtioQueueError,
+};
 
 use crate::{CapabilityError, ConfigSpace, Header, Layout};
 

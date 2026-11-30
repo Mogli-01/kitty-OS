@@ -1,9 +1,9 @@
 //! QEMU-only synthetic sector or GPT/FAT32 reads through the virtio split queue.
 
 use crate::arch::x86_64::pci::claim::PciFunction;
-use crate::arch::x86_64::pci::claim::dma::DmaReach;
+use crate::arch::x86_64::pci::claim::dma::{DmaBuffer, DmaReach};
 use crate::mm::vmm::MmioRegion;
-use kitty_pci::{VirtioBlockLayout, VirtioBlockQueue};
+use kitty_pci::{OwnedVirtioBlockQueue, VirtioBlockLayout};
 
 const POLLS: u32 = 10_000_000;
 
@@ -35,12 +35,17 @@ pub(super) fn read_sector(
     let capacity = layout
         .read_capacity(common, device, 100)
         .ok_or("capacity unavailable or kept changing")?;
-    let mut memory = function
+    let memory = function
         .alloc_dma(4096, DmaReach::Anywhere)
         .map_err(|_| "DMA allocation refused")?;
+    let mut queue = match OwnedVirtioBlockQueue::from_dma(memory, capacity) {
+        Ok(queue) => queue,
+        Err((memory, _)) => {
+            stop_and_free(function, common, base, memory)?;
+            return Err("queue initialization refused");
+        }
+    };
     let tested = (|| {
-        let mut queue = VirtioBlockQueue::new(&mut memory, capacity)
-            .map_err(|_| "queue initialization refused")?;
         let offset = queue
             .configure(common, &layout)
             .map_err(|_| "queue configuration refused")?;
@@ -77,6 +82,27 @@ pub(super) fn read_sector(
         }
         Ok(result)
     })();
+    stop_and_free(function, common, base, queue.into_dma())?;
+    let result = tested?;
+    #[cfg(feature = "selftest-virtio-storage")]
+    crate::console::debug_print(format_args!(
+        "[storage] virtio GPT/FAT32 read verified ({result} GPT), DMA freed after reset\n"
+    ));
+    #[cfg(not(feature = "selftest-virtio-storage"))]
+    let _ = result;
+    #[cfg(not(feature = "selftest-virtio-storage"))]
+    crate::console::debug_print(format_args!(
+        "[pci] virtio-blk sector reads verified: 12 sectors, ring reused, DMA freed after reset\n"
+    ));
+    Ok(())
+}
+
+fn stop_and_free(
+    function: &mut PciFunction,
+    common: &MmioRegion,
+    base: u64,
+    memory: DmaBuffer,
+) -> Result<(), &'static str> {
     // Stop the device before returning any DMA page, even after a timeout.
     common
         .write::<u8>(base + 20, 0)
@@ -91,16 +117,5 @@ pub(super) fn read_sector(
     function
         .free_dma(memory)
         .map_err(|_| "DMA release refused")?;
-    let result = tested?;
-    #[cfg(feature = "selftest-virtio-storage")]
-    crate::console::debug_print(format_args!(
-        "[storage] virtio GPT/FAT32 read verified ({result} GPT), DMA freed after reset\n"
-    ));
-    #[cfg(not(feature = "selftest-virtio-storage"))]
-    let _ = result;
-    #[cfg(not(feature = "selftest-virtio-storage"))]
-    crate::console::debug_print(format_args!(
-        "[pci] virtio-blk sector reads verified: 12 sectors, ring reused, DMA freed after reset\n"
-    ));
     Ok(())
 }
