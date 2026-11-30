@@ -3647,3 +3647,31 @@ Formato:
 - **Integração** — assenta na correção do autoteste do #170.
   Mantém as verificações de tipos e direitos e a espera continua
   com um limite fixo. Sem código `unsafe` adicional.
+
+### [2026-11-30] — CODEX (mudança de leitor INPUT por canal)
+
+- **Feito** — uma transferência de INPUT limpa a fila do leitor anterior
+  antes de publicar a mensagem no canal, como no caminho de `process_spawn`.
+  A limpeza ocorre após a validação e a remoção dos handles, fora dos locks
+  da tabela e do espaço de endereços.
+- **Validação local** — autotestes de INPUT e IPC em QEMU 10.0.13, UEFI
+  debug e BIOS release com quatro CPUs. Fmt e Clippy do kernel com
+  todas as features passaram.
+- **Integração** — complemento ao #162. Sem alterações à ABI,
+  às permissões de transferência ou a código `unsafe`.
+
+### [2026-11-30] — CODEX (reservas nas filas IPC)
+
+- **Feito** — `channel_send` reserva espaço na fila antes de mover
+  handles. `channel_recv` reserva os slots na tabela antes de retirar
+  a mensagem e usa buffers fixos para instalar ou fechar handles.
+  Uma falha de reserva deixa a mensagem disponível para nova tentativa.
+  Um fecho da ponta só devolve `E_CLOSED` ao emissor enquanto os handles
+  ainda lhe pertencem. Se o fecho coincidir com um envio já aceite, a
+  mensagem pode ser descartada e o resultado do envio é sucesso.
+- **Validação local** — QEMU 10.0.13 em UEFI debug e BIOS release
+  com quatro CPUs. Fmt, Clippy do kernel com todas as features e os
+  autotestes de IPC passaram.
+- **Integração** — assenta no #171, na cadeia do #162. A ordem dos
+  locks continua tabela → canal. Não há drops de objetos enquanto a
+  tabela está presa, novos blocos `unsafe` ou mudanças de ABI.

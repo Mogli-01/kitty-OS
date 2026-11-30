@@ -238,8 +238,26 @@ impl HandleTable {
 
     /// How many more handles fit.
     pub fn room(&self) -> usize {
-        let free = self.slots.iter().filter(|s| s.entry.is_none()).count();
-        free + MAX_HANDLES.saturating_sub(self.slots.len())
+        self.vacant_slots() + MAX_HANDLES.saturating_sub(self.slots.len())
+    }
+
+    fn vacant_slots(&self) -> usize {
+        self.slots
+            .iter()
+            .filter(|slot| slot.entry.is_none())
+            .count()
+    }
+
+    /// Reserves enough space to insert `count` objects while this table
+    /// stays locked, including slots already available for reuse.
+    pub(super) fn reserve_entries(&mut self, count: usize) -> Result<(), HandleError> {
+        let new_slots = count.saturating_sub(self.vacant_slots());
+        if new_slots > MAX_HANDLES - self.slots.len() {
+            return Err(HandleError::Full);
+        }
+        self.slots
+            .try_reserve(new_slots)
+            .map_err(|_| HandleError::Full)
     }
 
     /// Whether one more handle fits.
