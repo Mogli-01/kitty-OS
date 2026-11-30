@@ -1942,3 +1942,14 @@ No `kitty-crypto` (D-066), educativos e não auditados (D-056). São a base do d
   - a chave de uso único deixou de ter um caminho para "chave a zeros", que tornaria a tag forjável, mesmo sendo inalcançável;
   - as cópias do acumulador na pilha são apagadas no fim do `finish`, com o mesmo cuidado de "best effort" da D-056;
   - o caminho `TooLong` do `open` (~256 GiB) não tem teste direto. Foi verificado analiticamente que o limite coincide com o do `xor_stream`.
+
+### D-082 — Fase 16: SHA-512 (2026-11-30, CLAUDE)
+É o hash dentro do Ed25519 (RFC 8032) e o primeiro passo para os binários assinados. Está em `crypto/src/sha512.rs` (FIPS 180-4 §6.4), é educativo e não foi auditado (D-056).
+- **Estrutura:** a mesma do SHA-256, com palavras de 64 bits, 80 rondas e blocos de 128 bytes. O comprimento vai em 128 bits no padding. Usa só somas, rotações e operações de bits, por isso corre em tempo constante.
+- **Constantes:** não foram copiadas de lado nenhum. Foram calculadas como a norma as define (§4.2.3 e §5.3.5): os primeiros 64 bits da parte fracionária das raízes cúbicas dos primeiros 80 primos e das raízes quadradas dos primeiros 8, com raízes inteiras exatas. Um SHA-512 de referência em Python, feito com essas constantes, coincidiu com o `hashlib` em 302 comprimentos.
+- **Testes:**
+  - os exemplos NIST: vazio, "abc", a mensagem de 896 bits e um milhão de "a";
+  - 11 comprimentos nas fronteiras do padding (111/112 bytes, 1 e 2 blocos), com resultados do `hashlib`;
+  - o mesmo digest com qualquer forma de partir a mensagem.
+  - O kernel corre o teste de resposta conhecida no arranque.
+  - Experiência negativa: com uma constante alterada, 4 testes falham.

@@ -2,7 +2,7 @@
 //!
 //! Written from the specifications to learn how these primitives work,
 //! and checked against the **official test vectors** (FIPS 180-4 / NIST
-//! examples for SHA-256, RFC 8439 for ChaCha20, Poly1305 and the
+//! examples for SHA-256 and SHA-512, RFC 8439 for ChaCha20, Poly1305 and the
 //! ChaCha20-Poly1305 AEAD). Do not use it to protect
 //! anything that matters: audited implementations exist for that.
 //!
@@ -22,6 +22,7 @@ pub mod aead;
 pub mod chacha20;
 pub mod poly1305;
 pub mod sha256;
+pub mod sha512;
 
 /// Overwrites `secret` with zeros in a way the compiler should not remove
 /// (best effort without `unsafe`: the zeros are passed to `black_box`, so

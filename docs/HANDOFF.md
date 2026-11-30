@@ -3796,3 +3796,16 @@ Formato:
 - **Proteções de segurança alteradas:** nenhuma ativa ainda. Isto é a base para o disco encriptado e para a rede.
 - **Para o Codex:** o adaptador `tests/crypto/host` descrito no `tests/crypto/README.md` pode usar `kitty_crypto::aead` para o vetor ChaCha20-Poly1305 (a crypto está no crate `kitty-crypto`, D-066).
 - **Avisos:** faltam o Ed25519 (binários assinados) e o Argon2id.
+
+### [2026-11-30] — CLAUDE (Fase 16: SHA-512)
+- **Feito** (D-082):
+  - `kitty-crypto::sha512` (FIPS 180-4), com as constantes calculadas a partir da definição;
+  - 19 testes no host (vetores NIST, fronteiras do padding, divisões);
+  - teste de resposta conhecida no arranque.
+- **Testes locais:**
+  - `cargo test -p kitty-crypto`;
+  - arranque UEFI debug com 4 CPUs;
+  - experiência negativa feita.
+- **PRs abertos:** este (`claude/fase16-sha512`, assente no #183, Poly1305/AEAD).
+- **Proteções de segurança alteradas:** nenhuma.
+- **A seguir (meu):** Ed25519 (verificação) e binários assinados no ELF loader (`E_BADSIG`).
