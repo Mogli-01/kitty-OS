@@ -3529,8 +3529,8 @@ Formato:
 ### [2026-11-30] — CODEX (revisão e integração da memória partilhada)
 
 - **Integração** — #157 integrado em main `b055cf9` após os 21 checks
-  verdes no head `912a681`, incluindo o complemento #158. Segurança,
-  memória e parsers de main passaram; CI geral ainda em execução.
+  verdes no head `912a681`, incluindo o complemento #158. Os quatro
+  workflows de main passaram nesse SHA.
   Este ramo combina #159 (`29bdd28`) e main por merge normal `2c3b1ae`,
   preservando os HANDOFFs, sem push direto para o ramo do Claude.
 - **Revisão** — #160: a verificação da reserva por `stats` e a alocação
