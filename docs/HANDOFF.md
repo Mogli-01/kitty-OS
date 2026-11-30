@@ -3483,7 +3483,8 @@ Formato:
 ### [2026-11-30] — CODEX (integração e validação MSI-X)
 
 - **Integração** — #156 integrado em `2a1faf1` após 21 checks verdes
-  no head `bee4195`. O #157 do Claude estava no head `146f999`, também
+  no head `bee4195`; os quatro workflows de main passaram. O #157 do
+  Claude estava no head `146f999`, também
   com 21 checks verdes, mas ainda sem o ensaio MSI-X na matriz QEMU.
   O ramo `codex/msix-integracao-validacao` combina main e esse head,
   preservando ambos os HANDOFFs, sem push direto para o ramo do Claude.
