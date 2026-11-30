@@ -71,11 +71,15 @@ impl Controller {
     }
 
     fn prepare(&mut self) -> Result<(), Error> {
-        let common = self.bars[usize::from(self.layout.common.bar)]
-            .as_ref()
+        let common = self
+            .bars
+            .get(usize::from(self.layout.common.bar))
+            .and_then(Option::as_ref)
             .ok_or(Error::Registers)?;
-        let device = self.bars[usize::from(self.layout.device.bar)]
-            .as_ref()
+        let device = self
+            .bars
+            .get(usize::from(self.layout.device.bar))
+            .and_then(Option::as_ref)
             .ok_or(Error::Registers)?;
         if self
             .layout
@@ -126,8 +130,10 @@ impl Controller {
     }
 
     fn read_sector(&mut self, first: u64, out: &mut [u8; SECTOR_BYTES]) -> Result<(), ReadError> {
-        let notify = self.bars[usize::from(self.layout.notify.bar)]
-            .as_ref()
+        let notify = self
+            .bars
+            .get(usize::from(self.layout.notify.bar))
+            .and_then(Option::as_ref)
             .ok_or(ReadError)?;
         self.queue
             .as_mut()
@@ -140,8 +146,10 @@ impl Controller {
         let Some(queue) = self.queue.take() else {
             return Ok(());
         };
-        let common = self.bars[usize::from(self.layout.common.bar)]
-            .as_ref()
+        let common = self
+            .bars
+            .get(usize::from(self.layout.common.bar))
+            .and_then(Option::as_ref)
             .ok_or(Error::Registers)?;
         reset_and_free(&mut self.function, common, self.layout, queue.into_dma())
     }
@@ -250,6 +258,7 @@ pub fn selftest_late() -> Result<(), &'static str> {
         if first != second {
             return Err("GPT changed between reads");
         }
+        parallel_readers()?;
         Ok(first)
     })();
     shutdown().map_err(|_| "controller shutdown failed")?;
@@ -261,4 +270,47 @@ pub fn selftest_late() -> Result<(), &'static str> {
         "[storage] persistent virtio GPT/FAT32 verified after process self-tests ({copy:?} GPT), DMA freed after reset\n"
     ));
     Ok(())
+}
+
+#[cfg(feature = "selftest-virtio-persistent")]
+fn parallel_readers() -> Result<(), &'static str> {
+    use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    static DONE: AtomicU8 = AtomicU8::new(0);
+    static FAILED: AtomicBool = AtomicBool::new(false);
+    fn reader() {
+        // Keep worker stacks bounded to a sector buffer. GPT/FAT32 mount
+        // validation runs on the boot stack before these transport readers.
+        let verified = disk().is_some_and(|source| {
+            let mut bytes = [0; SECTOR_BYTES];
+            let Some(last) = source.capacity.checked_sub(1) else {
+                return false;
+            };
+            source.read_sectors(0, &mut bytes).is_ok()
+                && bytes[450] == 0xEE
+                && bytes[510..] == [0x55, 0xAA]
+                && source.read_sectors(last, &mut bytes).is_ok()
+                && bytes[..8] == *b"EFI PART"
+        });
+        if !verified {
+            FAILED.store(true, Ordering::Release);
+        }
+        DONE.fetch_add(1, Ordering::Release);
+    }
+    DONE.store(0, Ordering::Release);
+    FAILED.store(false, Ordering::Release);
+    crate::sched::spawn("virtio-reader-a", reader).map_err(|_| "cannot spawn first reader")?;
+    crate::sched::spawn("virtio-reader-b", reader).map_err(|_| "cannot spawn second reader")?;
+    for _ in 0..1_000_000 {
+        if DONE.load(Ordering::Acquire) == 2 {
+            if FAILED.load(Ordering::Acquire) {
+                return Err("concurrent reader failed");
+            }
+            crate::console::debug_print(format_args!(
+                "[storage] persistent virtio readers completed: 2\n"
+            ));
+            return Ok(());
+        }
+        crate::sched::yield_now();
+    }
+    Err("concurrent readers did not complete")
 }
