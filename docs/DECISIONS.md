@@ -1728,3 +1728,25 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
   - também fica uma página de guarda **antes** de um mapeamento que siga outra coisa já mapeada;
   - **fica para a Fase 15:** um processo pode ocupar sozinho os 64 MiB do sistema (por handles ou por mapeamentos que mantêm os objetos vivos). A quota por processo/utilizador tem de contar também os objetos que só os mapeamentos mantêm vivos.
 - **A seguir (12b):** canais de mensagens com transferência de handles (D-058).
+
+### D-075 — Fase 12b: canais de mensagens com transferência de handles (2026-11-30, CLAUDE)
+- **Objeto:** um CHANNEL tem duas pontas (`Endpoint`) e uma fila por sentido. `channel_create` não recebe handle: tal como o `mem_create` (D-074), cria objetos novos, só do chamador.
+- **Mensagens copiadas:** o corpo (até 512 B) e a lista de handles são copiados **uma vez** para o kernel e só depois validados. O emissor não consegue mudá-los depois da validação (não há TOCTOU). Dados grandes vão por um MEMORY passado na mensagem.
+- **Transferência (D-058):**
+  - cada handle precisa de `TRANSFER` e sai do emissor;
+  - os direitos só podem diminuir;
+  - tudo ou nada: primeiro valida-se a lista inteira, só depois se tiram os handles;
+  - recusa-se enviar uma ponta do próprio canal, a forma mais simples de um canal se manter vivo sozinho;
+  - recusa-se enviar um DISPLAY que o emissor tenha mapeado.
+- **Lugar reservado antes de tirar os handles:** o `send` reserva primeiro um lugar na fila do outro lado. Assim, uma fila cheia (`E_AGAIN`) nunca leva os handles do emissor, e o `send` nunca bloqueia.
+- **Bloqueio:** só o `recv` bloqueia, numa fila de espera **global** de receptores, acordada por cada `send`, pelo fecho de uma ponta e pelo `kill`. Uma fila por canal obrigaria o `kill` a saber onde o processo está à espera. Fica assim até uma medição mostrar que custa (o ROADMAP pede a medição da latência).
+- **Libertar sem recursão:** uma mensagem pode levar uma ponta cuja fila leva outra ponta, e assim por diante. Largar isto recursivamente podia esgotar a pilha do kernel. As pontas fechadas entregam as mensagens a um "cemitério", esvaziado por um ciclo com profundidade 1. Quem chega enquanto outro esvazia limita-se a acrescentar.
+- **Ordem dos locks:** espaço de endereços → tabela de handles, como em todo o lado. O estado do canal é um `IrqSpinLock` (o `wait_until` só aceita esses na condição) e nunca é tomado ao mesmo tempo que a tabela de handles.
+- **Limites:** 512 B e 8 handles por mensagem, 16 mensagens por sentido, 256 canais no sistema.
+- **Limite conhecido:** dois canais com as pontas nas filas um do outro mantêm-se vivos (um ciclo). A fuga está limitada pelos números acima, e as quotas por utilizador da Fase 15 vão limitá-la por utilizador.
+- **Autoteste em cada arranque**, em Ring 3:
+  - um processo percorre todas as regras e erros;
+  - um receptor bloqueado em `recv` recebe um MEMORY de outro processo e lê o que este escreveu;
+  - um processo bloqueado em `recv` pode ser morto;
+  - no fim, todos os canais foram libertados.
+  - Experiências negativas feitas à mão: aceitar direitos a mais e não acordar os receptores no `kill` são ambos apanhados.

@@ -51,6 +51,8 @@ pub mod errno {
     pub const E_BADIMAGE: i64 = -12;
     /// Storage read failed or filesystem metadata is corrupt.
     pub const E_IO: i64 = -13;
+    /// The other end of a channel is closed (Phase 12b).
+    pub const E_CLOSED: i64 = -14;
 }
 use errno::*;
 
@@ -102,6 +104,16 @@ pub mod nr {
     pub const MEM_UNMAP: u64 = 17;
     /// `mem_size(h) -> bytes` (any MEMORY handle)
     pub const MEM_SIZE: u64 = 18;
+    /// `channel_create() -> h0 | h1 << 32` (Phase 12b): two connected
+    /// CHANNEL endpoints, each with READ, WRITE, TRANSFER and DUP
+    pub const CHANNEL_CREATE: u64 = 19;
+    /// `channel_send(h, buf, len, handles, n) -> 0` (needs WRITE): up to
+    /// 512 bytes and 8 handles ({u32 handle, u32 rights}, each needs
+    /// TRANSFER and leaves the sender); `E_AGAIN` if the queue is full
+    pub const CHANNEL_SEND: u64 = 20;
+    /// `channel_recv(h, buf, len, handles, max, flags) -> bytes | n << 32`
+    /// (needs READ): blocks unless flag 1; handle numbers as u32s
+    pub const CHANNEL_RECV: u64 = 21;
 }
 
 /// Largest buffer for one console call (docs/FASE6.md §6).
@@ -167,6 +179,11 @@ pub fn dispatch(number: u64, args: [u64; 6]) -> i64 {
         nr::MEM_MAP => with_handle(a0, |h| process.mem_map(h, a1)),
         nr::MEM_UNMAP => process.mem_unmap(a0).unwrap_or_else(|e| e),
         nr::MEM_SIZE => with_handle(a0, |h| process.mem_size(h)),
+        nr::CHANNEL_CREATE => process.channel_create().unwrap_or_else(|e| e),
+        nr::CHANNEL_SEND => process
+            .channel_send(a0, a1, a2, args[3], args[4])
+            .unwrap_or_else(|e| e),
+        nr::CHANNEL_RECV => process.channel_recv(args).unwrap_or_else(|e| e),
         nr::RANDOM_FILL => random_fill(a0, a1).unwrap_or_else(|e| e),
         nr::CLOCK_NOW => E_NOSYS,
         _ => E_NOSYS,

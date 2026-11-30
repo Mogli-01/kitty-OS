@@ -1065,6 +1065,32 @@ Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: C
 - **Conteúdo não é de confiança:** dois processos podem escrever a mesma página ao mesmo tempo. Quem lê dados de outro processo copia-os primeiro e só depois os valida (nunca valida e depois lê de novo).
 - **Marcador:** `[shm] self-test passed: MEMORY shared between two processes, read-only handle cannot write, every page freed`, em cada arranque.
 
+### Canais de mensagens: objeto CHANNEL (Fase 12b, D-075) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, init, compositor e aplicações).
+- **Syscalls** (tabela em `docs/FASE6.md` §3):
+  - `channel_create() -> h0 | h1 << 32` (19): duas pontas ligadas, cada uma com `READ|WRITE|TRANSFER|DUP`. Tipo **8** no `handle_info`. `E_NOMEM` acima de 256 canais no sistema;
+  - `channel_send(h, buf, len, handles, n) -> 0` (20): exige `WRITE`. Até **512 bytes** e **8 handles**. `handles` aponta para `n` pares `{u32 handle, u32 direitos}`;
+  - `channel_recv(h, buf, len, handles, max, flags) -> bytes | n << 32` (21): exige `READ`. Escreve os números dos handles recebidos como `u32` em `handles`. Bloqueia até haver uma mensagem, salvo com `flags = 1` (`E_AGAIN` se estiver vazio).
+- **Transferência de handles (D-058):**
+  - cada handle enviado precisa de `TRANSFER` e **sai** da tabela do emissor;
+  - chega com os direitos indicados, que têm de estar contidos nos que o emissor tinha. Nunca há escalada;
+  - é tudo ou nada: se um handle falha, nenhum sai, e a mensagem não é enviada.
+- **Recusas:**
+  - uma ponta do próprio canal não pode viajar nele (`E_INVAL`);
+  - um DISPLAY mapeado pelo emissor não sai (`E_BUSY`, como no `process_spawn`);
+  - handle repetido na lista (`E_INVAL`).
+- **Filas:**
+  - 16 mensagens por sentido. Com a fila cheia, `send` devolve `E_AGAIN` e nunca bloqueia;
+  - as mensagens já enviadas continuam a poder ser lidas depois de o emissor fechar a sua ponta. Só quando a fila está vazia é que `recv` devolve `E_CLOSED`;
+  - um `send` para uma ponta fechada devolve `E_CLOSED`, e os handles da mensagem são fechados.
+- **Receção:**
+  - se a mensagem não couber em `len`/`max`, devolve `E_TOOBIG` e a mensagem fica na fila;
+  - se não houver lugar na tabela de handles, devolve `E_NOMEM` e a mensagem também fica;
+  - se um ponteiro de user for inválido, a mensagem perde-se (`E_FAULT`), e os handles inseridos são fechados outra vez;
+  - um processo morto enquanto espera em `recv` acaba na mesma.
+- **Limite conhecido:** dois canais cujas pontas fiquem nas filas um do outro mantêm-se vivos (um ciclo). Essa fuga está limitada pelos 256 canais e pelo tamanho das filas.
+- **Marcador:** `[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable`, em cada arranque.
+
 ### INPUT: `input::push` e `input_read` (Fase 6e) — INSTÁVEL
 Fornece: CLAUDE (`kernel/src/input.rs`, D-065). Usa: CODEX (driver PS/2 e, mais tarde, USB HID e o compositor).
 ```rust
@@ -1344,7 +1370,6 @@ sectores nem publica um segundo mount de disco.
 | `process_spawn(imagem: Handle, handles: UserSlice<(Handle, Rights)>) -> Handle` — a única forma de dar autoridade a um processo novo (D-058) | CLAUDE | CODEX (init, shell) | 6 |
 | `open_at(dir: Handle, caminho, rights) -> Handle`, sem caminhos globais; o VFS recusa sair do diretório do handle (D-058) | CLAUDE (syscall) + CODEX (VFS) | ambos | 7 |
 | `struct InputEvent` unificado (teclado + rato: tipo, código, valor, timestamp) e `input::push(InputEvent)` chamada pelos drivers | CODEX (formato) + CLAUDE (entrega) | ambos | 11 |
-| Syscalls de canais: `channel_create() -> (Handle, Handle)`, `channel_send(h, bytes, handles)`, `channel_recv(h, …)` (bloqueante e não bloqueante), tamanho máximo fixo por mensagem | CLAUDE | CODEX | 12 |
 | Objetos `DISPLAY` (`display_map(h, out) -> framebuffer WC + geometria`, exige `MAP`) e `INPUT` (`input_read(h, …)`); os handles são dados pelo kernel ao `init`, sem syscall de "abrir" (D-058) | CLAUDE | CODEX (compositor) | 10–11 |
 | Protocolo compositor ↔ aplicações (criar janela, anexar buffer, damage, eventos, foco) | CLAUDE (spec) | CODEX (implementação) | 13 |
 

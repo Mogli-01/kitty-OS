@@ -23,6 +23,7 @@ use crate::mm::uspace::{UserPerm, UserSpace};
 use crate::sched::{self, SpawnError};
 use crate::sync::SpinLock;
 
+pub mod channel;
 mod display;
 pub mod elf;
 pub mod fs;
@@ -265,6 +266,7 @@ impl Process {
         self.kill.store(true, Ordering::Release);
         crate::console::wake_input_readers();
         crate::input::wake_readers();
+        channel::wake_receivers();
     }
 
     /// Whether [`Process::kill`] was called (blocking calls give up).

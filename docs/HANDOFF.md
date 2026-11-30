@@ -3553,3 +3553,22 @@ Formato:
   head e merge em main autorizado pelo utilizador. Voltar a verificar
   main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
   por processo continuam nas etapas seguintes. Hardware real não testado.
+
+### [2026-11-30] — CLAUDE (Fase 12b: canais de mensagens)
+- **Feito:**
+  - objeto CHANNEL (`proc/channel.rs`) e syscalls 19–21: `channel_create`, `channel_send`, `channel_recv`. Tipo 8 no `handle_info`; erro novo `-14 E_CLOSED`;
+  - transferência de handles segundo a D-058: `TRANSFER`, o handle sai do emissor, os direitos só diminuem, tudo ou nada;
+  - limites: 512 B, 8 handles, 16 mensagens por sentido, 256 canais;
+  - a libertação de cadeias de canais é feita sem recursão (D-075);
+  - autoteste em cada arranque (marcador `[ipc] self-test passed`).
+- **Testes locais (UEFI):** debug e release, com 1 e 4 CPUs, `test-memory` e o scheduler com o temporizador do local APIC. Experiências negativas: direitos a mais e kill sem acordar são ambos apanhados. BIOS não testado localmente.
+- **PRs abertos:** este (`claude/fase12b-canais`, assente no #159 da 12a: fundir o #159 primeiro).
+- **Proteções de segurança alteradas:** os handles passam a poder mudar de processo depois do arranque, sempre com `TRANSFER` e só para menos direitos.
+- **Próximo passo para o Codex:**
+  - syscalls 19–21 e `E_CLOSED` no `kitty-syscall`;
+  - fuzzing dos canais;
+  - na ronda de red team da Fase 12: tentar escalar direitos, prender handles numa fila cheia, ou fazer ciclos de canais.
+- **Avisos:**
+  - sem `unsafe` novo;
+  - os receptores acordam todos com cada `send` (uma só fila de espera global). Só se otimiza se a medição da latência o pedir;
+  - **armadilha local:** depois de uma experiência negativa, repor o ficheiro com `Move-Item` mantém a data antiga e o cargo reutiliza o binário estragado. É preciso fazer `touch` ao ficheiro.

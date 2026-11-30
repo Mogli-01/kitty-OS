@@ -593,6 +593,231 @@ kitty_ut_shmr_start:
 .global kitty_ut_shmr_end
 kitty_ut_shmr_end:
 
+// Phase 12b, one process: every channel rule (see
+// `proc::selftest::channels`). Results at DATA + 8*i, then exit(11).
+.global kitty_ut_chan_start
+kitty_ut_chan_start:
+    mov r12, 0x401000
+    mov eax, 19
+    syscall
+    mov [r12 + 0], rax
+    mov r13d, eax
+    mov r14, rax
+    shr r14, 32
+    mov eax, 15
+    mov edi, 4096
+    syscall
+    mov [r12 + 8], rax
+    mov rbx, rax
+    mov dword ptr [r12 + 0x200], 0x6c6c6568
+    mov byte ptr [r12 + 0x204], 0x6f
+    mov [r12 + 0x300], ebx
+    mov dword ptr [r12 + 0x304], 5
+    mov eax, 20
+    mov rdi, r13
+    lea rsi, [r12 + 0x200]
+    mov edx, 5
+    lea r10, [r12 + 0x300]
+    mov r8d, 1
+    syscall
+    mov [r12 + 16], rax
+    mov eax, 18
+    mov rdi, rbx
+    syscall
+    mov [r12 + 24], rax
+    mov eax, 21
+    mov rdi, r14
+    lea rsi, [r12 + 0x400]
+    mov edx, 64
+    lea r10, [r12 + 0x500]
+    mov r8d, 8
+    mov r9d, 1
+    syscall
+    mov [r12 + 32], rax
+    mov eax, 4
+    mov edi, [r12 + 0x500]
+    syscall
+    mov [r12 + 40], rax
+    mov eax, 21
+    mov rdi, r14
+    lea rsi, [r12 + 0x400]
+    mov edx, 64
+    lea r10, [r12 + 0x500]
+    mov r8d, 8
+    mov r9d, 1
+    syscall
+    mov [r12 + 48], rax
+    mov dword ptr [r12 + 0x310], 0
+    mov dword ptr [r12 + 0x314], 5
+    mov eax, 20
+    mov rdi, r13
+    lea rsi, [r12 + 0x200]
+    mov edx, 1
+    lea r10, [r12 + 0x310]
+    mov r8d, 1
+    syscall
+    mov [r12 + 56], rax
+    mov eax, 4
+    xor edi, edi
+    syscall
+    mov [r12 + 64], rax
+    mov [r12 + 0x320], r14d
+    mov dword ptr [r12 + 0x324], 1
+    mov eax, 20
+    mov rdi, r13
+    lea rsi, [r12 + 0x200]
+    mov edx, 1
+    lea r10, [r12 + 0x320]
+    mov r8d, 1
+    syscall
+    mov [r12 + 72], rax
+    mov eax, 20
+    mov rdi, r13
+    lea rsi, [r12 + 0x200]
+    mov edx, 513
+    xor r10d, r10d
+    xor r8d, r8d
+    syscall
+    mov [r12 + 80], rax
+    xor r15d, r15d
+2:
+    mov eax, 20
+    mov rdi, r13
+    lea rsi, [r12 + 0x200]
+    mov edx, 1
+    xor r10d, r10d
+    xor r8d, r8d
+    syscall
+    test rax, rax
+    jnz 3f
+    inc r15
+    cmp r15, 64
+    jb 2b
+3:
+    mov [r12 + 88], rax
+    mov [r12 + 96], r15
+    mov eax, 21
+    mov rdi, r14
+    lea rsi, [r12 + 0x400]
+    xor edx, edx
+    lea r10, [r12 + 0x500]
+    mov r8d, 8
+    mov r9d, 1
+    syscall
+    mov [r12 + 104], rax
+    mov eax, 2
+    mov rdi, r13
+    syscall
+    mov [r12 + 112], rax
+    mov eax, 21
+    mov rdi, r14
+    lea rsi, [r12 + 0x400]
+    mov edx, 64
+    lea r10, [r12 + 0x500]
+    mov r8d, 8
+    mov r9d, 1
+    syscall
+    mov [r12 + 120], rax
+    mov eax, 2
+    mov rdi, r14
+    syscall
+    mov [r12 + 128], rax
+    mov eax, 19
+    syscall
+    mov r13d, eax
+    mov r14, rax
+    shr r14, 32
+    mov eax, 2
+    mov rdi, r13
+    syscall
+    mov eax, 21
+    mov rdi, r14
+    lea rsi, [r12 + 0x400]
+    mov edx, 64
+    lea r10, [r12 + 0x500]
+    mov r8d, 8
+    mov r9d, 1
+    syscall
+    mov [r12 + 136], rax
+    mov eax, 20
+    mov rdi, r14
+    lea rsi, [r12 + 0x200]
+    mov edx, 1
+    xor r10d, r10d
+    xor r8d, r8d
+    syscall
+    mov [r12 + 144], rax
+    mov eax, 0
+    mov edi, 11
+    syscall
+    ud2
+.global kitty_ut_chan_end
+kitty_ut_chan_end:
+
+// Phase 12b, sender: handle 1 is an endpoint, handle 2 a MEMORY. Writes
+// a value into the memory, sends "hi" with handle 2 (READ + MAP), exit(13).
+.global kitty_ut_chans_start
+kitty_ut_chans_start:
+    mov r12, 0x401000
+    mov eax, 16
+    mov edi, 2
+    mov esi, 1
+    syscall
+    mov [r12 + 0], rax
+    test rax, rax
+    js 2f
+    movabs rcx, 0x4348414E4E454C21
+    mov [rax], rcx
+2:
+    mov word ptr [r12 + 0x200], 0x6968
+    mov dword ptr [r12 + 0x300], 2
+    mov dword ptr [r12 + 0x304], 5
+    mov eax, 20
+    mov edi, 1
+    lea rsi, [r12 + 0x200]
+    mov edx, 2
+    lea r10, [r12 + 0x300]
+    mov r8d, 1
+    syscall
+    mov [r12 + 8], rax
+    mov eax, 0
+    mov edi, 13
+    syscall
+    ud2
+.global kitty_ut_chans_end
+kitty_ut_chans_end:
+
+// Phase 12b, receiver: blocks in channel_recv on handle 1, maps the
+// MEMORY it gets (read-only) and reads its first u64, exit(12).
+.global kitty_ut_chanr_start
+kitty_ut_chanr_start:
+    mov r12, 0x401000
+    mov eax, 21
+    mov edi, 1
+    lea rsi, [r12 + 0x400]
+    mov edx, 64
+    lea r10, [r12 + 0x500]
+    mov r8d, 8
+    xor r9d, r9d
+    syscall
+    mov [r12 + 0], rax
+    mov eax, 16
+    mov edi, [r12 + 0x500]
+    xor esi, esi
+    syscall
+    mov [r12 + 8], rax
+    test rax, rax
+    js 2f
+    mov rcx, [rax]
+    mov [r12 + 16], rcx
+2:
+    mov eax, 0
+    mov edi, 12
+    syscall
+    ud2
+.global kitty_ut_chanr_end
+kitty_ut_chanr_end:
+
 .global kitty_ut_random_start
 kitty_ut_random_start:
     mov r12, 0x401000
@@ -693,6 +918,12 @@ unsafe extern "C" {
     static kitty_ut_shmw_end: u8;
     static kitty_ut_shmr_start: u8;
     static kitty_ut_shmr_end: u8;
+    static kitty_ut_chan_start: u8;
+    static kitty_ut_chan_end: u8;
+    static kitty_ut_chans_start: u8;
+    static kitty_ut_chans_end: u8;
+    static kitty_ut_chanr_start: u8;
+    static kitty_ut_chanr_end: u8;
     static kitty_ut_pie_start: u8;
     static kitty_ut_pie_target: u8;
     static kitty_ut_pie_end: u8;
@@ -734,6 +965,12 @@ pub enum TestProgram {
     SharedWriter,
     /// Shared memory reader (12a): read-only mapping, then a store (#PF).
     SharedReader,
+    /// Channels in one process (12b): every rule and error, `exit(11)`.
+    Channels,
+    /// Channel sender (12b): sends a MEMORY handle, `exit(13)`.
+    ChannelSender,
+    /// Channel receiver (12b): blocks in `channel_recv`, `exit(12)`.
+    ChannelReceiver,
 }
 
 /// Offset of `kitty_ut_pie_target` inside the PIE test program.
@@ -779,6 +1016,15 @@ pub fn test_program(program: TestProgram) -> &'static [u8] {
         TestProgram::Pie => (&raw const kitty_ut_pie_start, &raw const kitty_ut_pie_end),
         TestProgram::SharedWriter => (&raw const kitty_ut_shmw_start, &raw const kitty_ut_shmw_end),
         TestProgram::SharedReader => (&raw const kitty_ut_shmr_start, &raw const kitty_ut_shmr_end),
+        TestProgram::Channels => (&raw const kitty_ut_chan_start, &raw const kitty_ut_chan_end),
+        TestProgram::ChannelSender => (
+            &raw const kitty_ut_chans_start,
+            &raw const kitty_ut_chans_end,
+        ),
+        TestProgram::ChannelReceiver => (
+            &raw const kitty_ut_chanr_start,
+            &raw const kitty_ut_chanr_end,
+        ),
         TestProgram::Secret => (
             &raw const kitty_ut_secret_start,
             &raw const kitty_ut_secret_end,

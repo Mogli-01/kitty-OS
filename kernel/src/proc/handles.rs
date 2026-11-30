@@ -78,6 +78,8 @@ pub enum Object {
     Display(Arc<super::display::DisplayGrant>),
     /// Shared memory (Phase 12a, D-074).
     Memory(Arc<crate::mm::shared::SharedMemory>),
+    /// One end of a message channel (Phase 12b, D-075).
+    Channel(Arc<super::channel::Endpoint>),
 }
 
 impl Object {
@@ -92,12 +94,14 @@ impl Object {
             (Object::Input(a), Object::Input(b)) => Arc::ptr_eq(a, b),
             (Object::Display(a), Object::Display(b)) => Arc::ptr_eq(a, b),
             (Object::Memory(a), Object::Memory(b)) => Arc::ptr_eq(a, b),
+            (Object::Channel(a), Object::Channel(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
 
     /// Type code reported by `handle_info` (stable ABI, D-058):
-    /// 1 CONSOLE, 2 FILE, 3 DIR, 4 PROCESS, 5 INPUT, 6 DISPLAY, 7 MEMORY.
+    /// 1 CONSOLE, 2 FILE, 3 DIR, 4 PROCESS, 5 INPUT, 6 DISPLAY, 7 MEMORY,
+    /// 8 CHANNEL.
     pub fn kind(&self) -> u32 {
         match self {
             Object::Console => 1,
@@ -107,6 +111,7 @@ impl Object {
             Object::Input(_) => 5,
             Object::Display(_) => 6,
             Object::Memory(_) => 7,
+            Object::Channel(_) => 8,
         }
     }
 }
@@ -223,6 +228,12 @@ impl HandleTable {
     /// Whether the table has no live handle.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// How many more handles fit.
+    pub fn room(&self) -> usize {
+        let free = self.slots.iter().filter(|s| s.entry.is_none()).count();
+        free + MAX_HANDLES.saturating_sub(self.slots.len())
     }
 
     /// Whether one more handle fits.

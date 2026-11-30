@@ -431,6 +431,9 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
             kprintln!(
                 "[shm] self-test passed: MEMORY shared between two processes, read-only handle cannot write, every page freed"
             );
+            kprintln!(
+                "[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable"
+            );
         }
         Err(why) => panic!("user-mode self-test failed: {}", why),
     }
