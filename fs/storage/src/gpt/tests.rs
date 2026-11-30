@@ -378,3 +378,65 @@ fn uses_the_backup_if_the_primary_header_cannot_be_read() {
     assert_eq!(disk.header_copy(), HeaderCopy::Backup);
     assert_eq!(disk.partitions().len(), 2);
 }
+
+impl ReadAt for Image {
+    fn byte_len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+    fn read_exact_at(&self, offset: u64, out: &mut [u8]) -> Result<(), ReadError> {
+        self.bytes.as_slice().read_exact_at(offset, out)
+    }
+}
+
+#[test]
+fn owned_partition_keeps_a_non_clone_reader_after_the_table_is_consumed() {
+    for sector_bytes in [512, 4096] {
+        let partition = {
+            let mut image = Image::new(sector_bytes);
+            let start = image.sector_offset(image.first_usable() + 2);
+            image.bytes[start..start + 4 * sector_bytes].fill(0x5A);
+            let table = Gpt::read(image, sector_bytes as u32).unwrap();
+            table
+                .into_partition(1)
+                .unwrap_or_else(|_| panic!("partition missing"))
+        };
+        let length = (4 * sector_bytes) as u64;
+        assert_eq!(partition.byte_len(), length);
+        let mut bytes = [0xA5; 4];
+        partition.read_exact_at(0, &mut bytes).unwrap();
+        assert_eq!(bytes, [0x5A; 4]);
+        bytes.fill(0xA5);
+        assert_eq!(
+            partition.read_exact_at(length - 2, &mut bytes),
+            Err(ReadError)
+        );
+        assert_eq!(
+            partition.read_exact_at(u64::MAX, &mut bytes),
+            Err(ReadError)
+        );
+        assert_eq!(bytes, [0xA5; 4]);
+        assert_eq!(partition.read_exact_at(length, &mut []), Ok(()));
+        assert_eq!(partition.read_exact_at(length + 1, &mut []), Err(ReadError));
+    }
+}
+
+#[test]
+fn missing_owned_partition_returns_the_backup_table_and_reader_for_retry() {
+    let mut image = Image::new(512);
+    let header = image.header_offset(HeaderCopy::Primary);
+    image.bytes[header] = 0;
+    let table = Gpt::read(image, 512).unwrap();
+    let table = match table.into_partition(2) {
+        Err(table) => table,
+        Ok(_) => panic!("unused entry was exposed"),
+    };
+    assert_eq!(table.header_copy(), HeaderCopy::Backup);
+    assert_eq!(table.disk_id(), DISK_ID);
+    assert_eq!(table.partitions().len(), 2);
+    let view = table
+        .into_partition(17)
+        .unwrap_or_else(|_| panic!("retry failed"));
+    assert_eq!(view.byte_len(), 1024);
+    assert_eq!(view.read_exact_at(1024, &mut []), Ok(()));
+    assert_eq!(view.read_exact_at(1024, &mut [0; 1]), Err(ReadError));
+}

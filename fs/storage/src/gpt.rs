@@ -144,6 +144,23 @@ impl<R: ReadAt> Gpt<R> {
         &self.partitions
     }
 
+    /// Consume the validated table and transfer its reader to one bounded
+    /// partition view. A missing number returns the table unchanged, so an
+    /// exclusive reader is not lost. No partition data is read here.
+    pub fn into_partition(self, number: u32) -> Result<OwnedPartitionView<R>, Self> {
+        let Some((offset, length)) = self
+            .partition(number)
+            .map(|view| (view.offset, view.length))
+        else {
+            return Err(self);
+        };
+        Ok(OwnedPartitionView {
+            disk: self.disk,
+            offset,
+            length,
+        })
+    }
+
     /// Opens a byte view rooted at the start of a validated partition.
     pub fn partition(&self, number: u32) -> Option<PartitionView<'_, R>> {
         let index = self
@@ -152,7 +169,7 @@ impl<R: ReadAt> Gpt<R> {
             .ok()?;
         let partition = &self.partitions[index];
         let sector_bytes = u64::from(self.sector_bytes);
-        Some(PartitionView {
+        Some(OwnedPartitionView {
             disk: &self.disk,
             offset: partition.first_lba * sector_bytes,
             length: (partition.last_lba - partition.first_lba + 1) * sector_bytes,
@@ -160,13 +177,18 @@ impl<R: ReadAt> Gpt<R> {
     }
 }
 
-pub struct PartitionView<'a, R> {
-    disk: &'a R,
+/// A partition view that owns its reader, so it can outlive the GPT table.
+/// The reader must keep the same geometry and contents while it is used.
+pub struct OwnedPartitionView<R> {
+    disk: R,
     offset: u64,
     length: u64,
 }
 
-impl<R: ReadAt> ReadAt for PartitionView<'_, R> {
+/// Borrowed partition view retained for existing callers.
+pub type PartitionView<'a, R> = OwnedPartitionView<&'a R>;
+
+impl<R: ReadAt> ReadAt for OwnedPartitionView<R> {
     fn byte_len(&self) -> u64 {
         self.length
     }

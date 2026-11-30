@@ -63,10 +63,13 @@ fn verify(device: impl ReadSectors) -> Result<HeaderCopy, &'static str> {
     let disk = SectorReader::new(device).map_err(|_| "invalid sector geometry")?;
     let sector_bytes = disk.sector_bytes();
     let gpt = Gpt::read(disk, sector_bytes).map_err(|_| "invalid GPT")?;
-    let partition = gpt.partition(1).ok_or("missing test partition")?;
+    let copy = gpt.header_copy();
+    let partition = gpt
+        .into_partition(1)
+        .map_err(|_| "missing test partition")?;
     let volume = Fat32::mount(partition).map_err(|_| "cannot mount FAT32")?;
     verify_file(&volume)?;
-    Ok(gpt.header_copy())
+    Ok(copy)
 }
 
 fn verify_file(fs: &impl kitty_vfs::FileSystem) -> Result<(), &'static str> {
