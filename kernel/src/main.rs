@@ -450,6 +450,9 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
                 "[wait] self-test passed: clock_now, object_wait masks and timeout, blocked waiter woken by another process and killable"
             );
             kprintln!(
+                "[sign] self-test passed: signed image verified, changed ELF, damaged R and S, another valid key, missing trailer, unknown version and reserved field refused"
+            );
+            kprintln!(
                 "[audit] self-test passed: ring order, repeats folded, LOST for a reader left behind, a refused call read back from ring 3 with its pid"
             );
             kprintln!(

@@ -1098,6 +1098,24 @@ Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, ini
 - **Marcador:** `[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable`, em cada arranque.
 - **Latência (12c, D-076):** `[ipc] latency: ~N cycles per send + receive in one process, ~M cycles per round trip between two processes`, em cada arranque. É uma medida, não um limite: o teste não falha por valores altos. Com o ecrã de arranque ativo, aparece `[ipc] latency: not measured (boot screen running)`.
 
+### Programas assinados (Fase 16, D-084) — INSTÁVEL
+Fornece: CLAUDE (`kernel/src/proc/signed.rs`; o assinador no xtask vem no PR seguinte). Usa: CODEX (empacotamento do initrd, programas de user space).
+- **Formato:** o ficheiro ELF, sem alterações, seguido de um **trailer de 80 bytes**:
+
+  | Offset a contar do fim | Bytes | Campo |
+  |---|---|---|
+  | −80 | 64 | assinatura Ed25519 |
+  | −16 | 8 | magic `KITTYSIG` |
+  | −8 | 4 | versão, u32 LE = 1 |
+  | −4 | 4 | reservado, 0 |
+- **Mensagem assinada:** `"kitty-os signed elf v1\0"` (23 bytes, com o zero) seguido de `SHA-512(ELF)` (64 bytes). O ELF é tudo o que vem antes do trailer.
+- **Chave:** só a que está embutida no kernel. Nunca vem do ficheiro nem do user space.
+- **Recusas:** dão `E_BADSIG` (−11):
+  - sem trailer;
+  - versão ou campo reservado desconhecidos;
+  - assinatura inválida.
+- **Estado:** a verificação existe e é testada em cada arranque (`[sign] self-test passed: …`). **Ainda não é aplicada** no `init` nem no `process_spawn`; isso entra com o assinador do host. Os loaders de ELF ignoram bytes depois dos segmentos, por isso o trailer não muda nada no carregamento.
+
 ### Registo de auditoria (Fase 15, D-080) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/audit`). Usa: CODEX (`kitty-syscall`, `init`, a aplicação que mostra o registo).
 - **Handle AUDIT** (tipo **9** no `handle_info`): o `init` recebe um no arranque, com `READ|TRANSFER` (sem `DUP`). Vem depois do DISPLAY, por isso o número muda conforme haja ecrã: procurar pelo tipo 9. Só há um por arranque. Cada handle tem a sua posição de leitura e começa no primeiro registo.

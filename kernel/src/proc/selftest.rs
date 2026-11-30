@@ -109,6 +109,7 @@ pub fn run() -> Result<Report, &'static str> {
     let shared_before = shared_memory()?;
     let channels_before = channels()?;
     object_waits()?;
+    super::signed::selftest()?;
     audit_log()?;
     // With the boot screen drawing, every round trip can wait a whole
     // frame: the numbers would mean nothing and `test-shell --pantufa`
