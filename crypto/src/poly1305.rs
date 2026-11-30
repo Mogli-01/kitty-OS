@@ -205,6 +205,12 @@ impl Poly1305 {
             *out = (f as u32).to_le_bytes();
             carry = f >> 32;
         }
+        // Best effort (D-056): the local copies of the accumulator (`w`
+        // with the tag gives `s`) do not outlive the call.
+        let mut locals = (h0, h1, h2, h3, h4, g0, g1, g2, g3, g4, w);
+        core::hint::black_box(&mut locals);
+        locals = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, [0; 4]);
+        core::hint::black_box(&locals);
         tag
     }
 

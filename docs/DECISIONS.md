@@ -1912,3 +1912,7 @@ No `kitty-crypto` (D-066), educativos e não auditados (D-056). São a base do d
   - O kernel corre os testes de resposta conhecida de ambos no arranque (`[rng] … known-answer tests passed`).
   - **Experiência negativa:** sem a seleção final, só os vetores de casos-limite apanham o erro; o vetor da RFC passa na mesma. Por isso os vetores próprios são obrigatórios.
 - **Erro apanhado ao escrever:** na redução parcial, `c · 5` pode passar os 32 bits nos piores valores. Fica em 64 bits.
+- **Revisão de segurança:** sem problemas altos nem médios. O revisor recalculou os vetores de forma independente e correu um teste diferencial de 30 000 casos contra uma referência de inteiros de precisão arbitrária. Das notas baixas:
+  - a chave de uso único deixou de ter um caminho para "chave a zeros", que tornaria a tag forjável, mesmo sendo inalcançável;
+  - as cópias do acumulador na pilha são apagadas no fim do `finish`, com o mesmo cuidado de "best effort" da D-056;
+  - o caminho `TooLong` do `open` (~256 GiB) não tem teste direto. Foi verificado analiticamente que o limite coincide com o do `xor_stream`.

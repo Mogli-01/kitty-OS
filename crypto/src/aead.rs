@@ -38,7 +38,11 @@ fn tag(
 ) -> [u8; TAG_LEN] {
     let mut block0 = chacha20::block(key, 0, nonce);
     let mut otk = [0u8; poly1305::KEY_LEN];
-    otk.copy_from_slice(block0.get(..poly1305::KEY_LEN).unwrap_or(&[0; 32]));
+    // No fallback path: a zero one-time key would make the tag forgeable
+    // (security review of D-081).
+    for (o, b) in otk.iter_mut().zip(block0.iter()) {
+        *o = *b;
+    }
     crate::wipe(&mut block0);
     let mut mac = Poly1305::new(&otk);
     crate::wipe(&mut otk);
