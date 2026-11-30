@@ -1640,6 +1640,11 @@ Pedido na issue #70: para ligar o virtio-blk, um driver precisa dos registos do 
 - Ligar o MSI-X segue a ordem da especificação. Primeiro liga-se com a "function mask", que impede a função inteira de enviar. Depois mascaram-se **todas** as entradas, confirmando cada uma lendo de volta. Só então se tira a function mask. Uma entrada só é desmascarada depois de o endereço (incluindo a metade alta, que tem de ser 0) e o dado se lerem de volta como escritos.
 - `disable_msix_entry` só liberta o vetor depois de ler a entrada mascarada. `disable_msix` desliga o MSI-X e só liberta os vetores depois de o ler desligado. Largar a `PciFunction` desliga-o. Se algo não se ler de volta, a função fica marcada como no MSI (`enable_bus_master` e `enable_msi`/`enable_msix` devolvem `Config` para sempre).
 - O MSI e o MSI-X nunca estão ligados ao mesmo tempo: cada um devolve `AlreadyEnabled` se o outro estiver ativo.
+- Revisão de segurança da 9d-3b (1 problema médio e 3 baixos, todos corrigidos):
+  - médio: os BAR de uma função não eram comparados entre si. Um BAR que contivesse o da tabela daria ao driver um alias da tabela. Agora o `check_all_bars` recusa (`Protected`) uma função com dois BAR de memória sobrepostos;
+  - um indicador de BAR (BIR) que não aponte para um BAR de memória (6, 7, um BAR de I/O, a metade alta de um BAR de 64 bits) deixa de reservar "nada": reserva **todos** os BAR da função;
+  - as entradas são todas mascaradas com o MSI-X ainda desligado. Depois liga-se a function mask, depois o enable, e só então se tira a function mask. O primeiro `enable_msix` exige o bus mastering desligado (`BusMasterOn`): até as entradas estarem mascaradas, uma entrada deixada pelo firmware poderia enviar;
+  - quando uma máscara ou um enable não pegam, a função fica marcada e o bus mastering é desligado logo (antes só se recusava ligá-lo no futuro). Vale também para o MSI.
 - Autoteste com `selftest-pci-msix` (QEMU com `--disk`, no virtio-blk):
   - o BAR da tabela é recusado ao driver;
   - a entrada 0 recebe um vetor e a fila 0 é apontada para ela;

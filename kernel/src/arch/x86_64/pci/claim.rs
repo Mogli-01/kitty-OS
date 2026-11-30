@@ -221,7 +221,7 @@ pub fn claim(address: PciAddress) -> Result<PciFunction, ClaimError> {
         dma_retired: false,
         msi_cap: interrupts.msi,
         msi_vector: None,
-        interrupt_bars: msix.map_or(0, msix::Layout::reserved_bars),
+        interrupt_bars: msix.map_or(0, |layout| layout.reserved_bars(&bars)),
         msix: msix.map(msix::Msix::new),
         interrupts_stuck: !quiet,
     })
@@ -437,13 +437,16 @@ impl PciFunction {
         // local APIC page and every memory map entry (RAM, firmware,
         // reserved such as the ECAM), covering no other function's BAR
         // base, not overlapping another BAR the kernel mapped. Uncached, as
-        // device registers need, and bounded to `len`. Bus mastering is
+        // device registers need, and bounded to `size`. Bus mastering is
         // off since `claim`; only the owner turns it on (`dma`), and then
         // the registers can program DMA anywhere: there is no IOMMU, so
         // that rests on drivers being reviewed kernel code, never user
         // space (D-072 limit, `map_mmio` contract). A BAR holding the
-        // MSI-X table reaches only `msix`, which writes there nothing but
-        // messages it composed (APIC window, kernel vector). Another
+        // MSI-X table or PBA reaches only `msix`, which writes there nothing
+        // but masks and messages it composed (APIC window, upper half zero,
+        // kernel vector): `map_bar` refuses those BARs, and no other memory
+        // BAR of the function may overlap them (`check_all_bars`). If the
+        // capability names no memory BAR, every BAR is refused. Another
         // limit: a device that mirrors its configuration space in a BAR
         // could turn bus mastering on by itself.
         let region =
@@ -463,6 +466,20 @@ impl PciFunction {
             m.write32(address, COMMAND, command | CMD_MEMORY);
         });
         Ok(region)
+    }
+}
+
+impl PciFunction {
+    /// An MSI or MSI-X enable or mask would not stick: the device may send
+    /// messages nobody chose. Bus mastering goes off now (messages are
+    /// memory writes) and is refused from then on, as are MSI and MSI-X.
+    fn mark_interrupts_stuck(&mut self) {
+        self.interrupts_stuck = true;
+        let address = self.address;
+        let _ = with_mechanism(|m| {
+            let command = m.read32(address, COMMAND) & 0xFFFF;
+            m.write32(address, COMMAND, command & !CMD_BUS_MASTER);
+        });
     }
 }
 
@@ -500,6 +517,18 @@ impl PciFunction {
                 }
                 *slot = Some((base, base + len));
             }
+        }
+        // Two BARs of this function must not overlap: an alias of the MSI-X
+        // table BAR would hand the table to the driver (security review of
+        // 9d-3b). Aligned powers of two overlap only by nesting.
+        let overlap = ranges.iter().enumerate().any(|(i, a)| {
+            ranges.iter().skip(i + 1).any(|b| match (a, b) {
+                (Some((s1, e1)), Some((s2, e2))) => s1 < e2 && s2 < e1,
+                _ => false,
+            })
+        });
+        if overlap {
+            return Err(BarError::Protected);
         }
         let me = self.address;
         let mut foreign = false;

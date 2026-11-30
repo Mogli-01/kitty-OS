@@ -90,6 +90,8 @@ pub enum MsiError {
     TooMany,
     /// MSI-X: the table is not inside a usable memory BAR.
     Table,
+    /// MSI-X: the first enable needs bus mastering off.
+    BusMasterOn,
 }
 
 /// Finds the MSI and MSI-X capabilities. Read-only.
@@ -209,7 +211,7 @@ impl PciFunction {
             if turn_off(address, cap) {
                 let _ = irq::unregister_local(vector);
             } else {
-                self.interrupts_stuck = true;
+                self.mark_interrupts_stuck();
             }
             return Err(MsiError::Config);
         }

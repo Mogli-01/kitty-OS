@@ -63,14 +63,27 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    /// BARs that must never reach the driver (bit per BAR index). A
-    /// reserved BAR index (6, 7) is in no BAR: nothing to keep back.
-    pub(super) fn reserved_bars(self) -> u8 {
-        [self.table_bar, self.pba_bar]
-            .iter()
-            .filter(|&&b| b < 6)
-            .fold(0, |mask, &b| mask | (1 << b))
+    /// BARs that must never reach the driver (bit per BAR index), given the
+    /// BARs as sized at claim time.
+    pub(super) fn reserved_bars(self, bars: &[Bar; 6]) -> u8 {
+        reserved_bars(self.table_bar, self.pba_bar, bars)
     }
+}
+
+/// The BARs holding the table (`table_bar`) and the PBA (`pba_bar`). A
+/// BAR indicator that names no memory BAR (6 or 7, an I/O BAR, the upper
+/// half of a 64-bit BAR) means the table could be anywhere in the
+/// function's BARs: then **every** BAR is kept back (security review of
+/// 9d-3b: never fail open). Pure: also run by the every-boot self-test.
+pub fn reserved_bars(table_bar: u8, pba_bar: u8, bars: &[Bar; 6]) -> u8 {
+    let mut mask = 0;
+    for b in [table_bar, pba_bar] {
+        match bars.get(usize::from(b)) {
+            Some(Bar::Memory { .. }) => mask |= 1 << b,
+            _ => return 0x3F,
+        }
+    }
+    mask
 }
 
 /// MSI-X state of a claimed function.
@@ -152,12 +165,20 @@ impl PciFunction {
     ///
     /// Same handler rules as `enable_msi`: interrupt context, short, may
     /// be called once with no work to do.
+    ///
+    /// The first `enable_msix` (MSI-X still off) needs bus mastering off:
+    /// until every entry is masked, an entry the firmware left could send
+    /// a message nobody chose (`BusMasterOn`).
     pub fn enable_msix(&mut self, entry: u16, handler: IrqHandler) -> Result<Vector, MsiError> {
         if self.interrupts_stuck {
             return Err(MsiError::Config);
         }
         if self.msi_vector.is_some() {
             return Err(MsiError::AlreadyEnabled);
+        }
+        let state = self.msix.as_ref().ok_or(MsiError::NoCapability)?;
+        if !state.on && self.bus_master_enabled() != Ok(false) {
+            return Err(MsiError::BusMasterOn);
         }
         let state = self.msix.as_ref().ok_or(MsiError::NoCapability)?;
         if entry >= state.layout.entries {
@@ -194,7 +215,7 @@ impl PciFunction {
         if mask_entry(table, base) {
             let _ = irq::unregister_local(vector);
         } else {
-            self.interrupts_stuck = true;
+            self.mark_interrupts_stuck();
         }
         Err(MsiError::Config)
     }
@@ -285,8 +306,11 @@ impl PciFunction {
         Ok(())
     }
 
-    /// Turns MSI-X on with every entry masked (once): function mask, enable,
-    /// mask each entry and read it back, then lift the function mask.
+    /// Turns MSI-X on with every entry masked (once). Spec order, and never
+    /// trusting one mask alone (security review of 9d-3b): every entry is
+    /// masked and read back while MSI-X is still **off** (the table answers
+    /// whatever the enable bit), then the function mask goes on, then the
+    /// enable bit, and only then the function mask comes off.
     fn msix_on(&mut self) -> Result<(), MsiError> {
         let address = self.address;
         let state = self.msix.as_mut().ok_or(MsiError::NoCapability)?;
@@ -295,9 +319,13 @@ impl PciFunction {
         }
         let cap = state.layout.cap;
         let table = state.table.as_ref().ok_or(MsiError::Table)?;
+        if !(0..u64::from(state.layout.entries)).all(|e| mask_entry(table, e * ENTRY)) {
+            return Err(MsiError::Config);
+        }
         let held = with_mechanism(|m| {
-            let control = m.read32(address, cap) & !TABLE_SIZE;
-            m.write32(address, cap, control | MSIX_ENABLE | FUNCTION_MASK);
+            let control = m.read32(address, cap) & !TABLE_SIZE & !MSIX_ENABLE;
+            m.write32(address, cap, control | FUNCTION_MASK);
+            m.write32(address, cap, control | FUNCTION_MASK | MSIX_ENABLE);
             let command = m.read32(address, COMMAND) & 0xFFFF;
             m.write32(address, COMMAND, command | CMD_INTX_DISABLE);
             m.read32(address, cap) & (MSIX_ENABLE | FUNCTION_MASK) == MSIX_ENABLE | FUNCTION_MASK
@@ -306,9 +334,7 @@ impl PciFunction {
         // From here MSI-X may be on: count it as on, so a failure below is
         // undone by `disable_msix` (or `Drop`).
         state.on = true;
-        let masked =
-            held && (0..u64::from(state.layout.entries)).all(|e| mask_entry(table, e * ENTRY));
-        let released = masked
+        let released = held
             && with_mechanism(|m| {
                 let control = m.read32(address, cap) & !TABLE_SIZE;
                 m.write32(address, cap, control & !FUNCTION_MASK);
@@ -319,7 +345,7 @@ impl PciFunction {
             return Ok(());
         }
         if self.disable_msix().is_err() {
-            self.interrupts_stuck = true;
+            self.mark_interrupts_stuck();
         }
         Err(MsiError::Config)
     }
@@ -372,15 +398,36 @@ pub fn validation_selftest() -> Result<(), &'static str> {
             return Err("an MSI-X table range was checked wrongly");
         }
     }
-    let layout = Layout {
-        cap: 0x40,
-        entries: 2,
-        table_bar: 1,
-        table_offset: 0,
-        pba_bar: 3,
+    // BAR 0 is 64-bit (slot 1 is its upper half), BAR 2 is I/O, BAR 3 and
+    // BAR 4 are memory.
+    let memory = Bar::Memory {
+        base: 0x8000_0000,
+        len: 0x1000,
+        prefetchable: false,
     };
-    if layout.reserved_bars() != 0b1010 {
-        return Err("the MSI-X BARs were not kept back");
+    let bars = [
+        memory,
+        Bar::None,
+        Bar::Io {
+            base: 0xC000,
+            len: 0x20,
+        },
+        memory,
+        memory,
+        Bar::None,
+    ];
+    let kept: [(u8, u8, u8); 6] = [
+        (3, 4, 0b1_1000),
+        (0, 0, 0b0_0001),
+        (1, 3, 0x3F), // upper half of the 64-bit BAR 0: keep all back
+        (3, 2, 0x3F), // the PBA in an I/O BAR
+        (6, 3, 0x3F), // reserved indicator
+        (3, 7, 0x3F),
+    ];
+    for (table, pba, want) in kept {
+        if reserved_bars(table, pba, &bars) != want {
+            return Err("the MSI-X BARs were not kept back");
+        }
     }
     Ok(())
 }
@@ -427,7 +474,7 @@ pub fn qemu_selftest() -> Result<u8, &'static str> {
     if function.msix_enabled() != Ok(false) {
         return Err("MSI-X was on after the claim");
     }
-    let reserved = msix.reserved_bars();
+    let reserved = function.interrupt_bars;
     let index = (0..6)
         .find(|i| reserved & (1 << i) != 0)
         .ok_or("no table BAR")?;
@@ -447,6 +494,17 @@ pub fn qemu_selftest() -> Result<u8, &'static str> {
     let notify = bar(layout.notify.bar).ok_or("no notify BAR")?;
     let base = u64::from(layout.common.offset);
 
+    // The first enable needs bus mastering off (entries not yet masked).
+    function
+        .enable_bus_master()
+        .map_err(|_| "bus mastering refused")?;
+    let early = function.enable_msix(0, on_msix);
+    function
+        .disable_bus_master()
+        .map_err(|_| "bus mastering did not turn off")?;
+    if early.err() != Some(MsiError::BusMasterOn) || function.msix_enabled() != Ok(false) {
+        return Err("MSI-X was turned on with bus mastering on");
+    }
     if function.enable_msix(msix.entries, on_msix).err() != Some(MsiError::NoEntry) {
         return Err("an entry past the table was accepted");
     }

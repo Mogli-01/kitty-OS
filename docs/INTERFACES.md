@@ -572,7 +572,7 @@ impl kitty_hal::DmaMemory for DmaBuffer { /* len, device_address, read8..64(&sel
 // BarError:   NoSuchBar | NotMemory | Invalid | Protected | Interrupts | AlreadyMapped | NoRoom
 // DmaReach:   Below4G | Anywhere
 // DmaError:   BadLength | NoMemory | Quota | BusMasterOn | Busy | WrongOwner | Retired | Config
-// MsiError:   NoCapability | NoLocalApic | NoVector | AlreadyEnabled | NotEnabled | Config | NoEntry | TooMany | Table
+// MsiError:   NoCapability | NoLocalApic | NoVector | AlreadyEnabled | NotEnabled | Config | NoEntry | TooMany | Table | BusMasterOn
 ```
 - **Posse:** uma função tem um só dono até ao fim do arranque. Não se reclamam pontes, controladores de ecrã nem periféricos de sistema (classes 03, 06 e 08).
 - **Bus mastering:** fica **desligado** desde o `claim`. Só o dono o liga, com `enable_bus_master`. O `map_bar` não lhe mexe. Largar a `PciFunction` desliga-o.
@@ -593,11 +593,12 @@ impl kitty_hal::DmaMemory for DmaBuffer { /* len, device_address, read8..64(&sel
   - Uma MSI é uma escrita do dispositivo na memória, por isso **só chega com o bus mastering ligado**.
   - O handler segue as regras de `irq` (curto, sem bloquear; o EOI é do núcleo). Tem de confirmar no estado do dispositivo se há trabalho: pode ser chamado uma vez sem nada para fazer, por uma mensagem atrasada de um dono anterior do vetor.
   - `disable_msi()` só liberta o vetor depois de ler o MSI como desligado. Largar a `PciFunction` desliga-o.
-  - Se o MSI ou o MSI-X não desligarem (no `claim` ou depois de um `enable_msi` falhado), `enable_bus_master` e `enable_msi` devolvem `Config` para sempre.
+  - Se o MSI ou o MSI-X não desligarem (no `claim` ou depois de um `enable_msi`/`enable_msix` falhado), o bus mastering é desligado logo e `enable_bus_master`, `enable_msi` e `enable_msix` devolvem `Config` para sempre.
   - `NoLocalApic` em máquinas em modo x2APIC, em que o CPU de arranque não serve IPIs, ou em que o seu APIC ID não cabe numa mensagem (> 0xFE). Ainda não há INTx.
 - **Interrupções MSI-X (9d-3b):**
   - Os BAR com a tabela MSI-X ou o PBA **nunca** vão para o driver: o `map_bar` devolve `Interrupts`. No virtio-pci do QEMU a tabela está no BAR 1 e os registos virtio no BAR 4, por isso o driver não perde nada. Uma função com a tabela no mesmo BAR dos registos (comum no NVMe) ainda não se pode usar.
-  - `enable_msix(entry, handler)`: o driver escolhe a entrada (`entry < msix_entries()`) e o **núcleo** escolhe o vetor e compõe a mensagem, como no MSI. O primeiro `enable_msix` liga o MSI-X com todas as entradas mascaradas e liga o INTx Disable. No máximo 4 entradas ativas por função (`TooMany`).
+  - `enable_msix(entry, handler)`: o driver escolhe a entrada (`entry < msix_entries()`) e o **núcleo** escolhe o vetor e compõe a mensagem, como no MSI. O primeiro `enable_msix` liga o MSI-X com todas as entradas mascaradas e liga o INTx Disable, e exige o bus mastering **desligado** (`BusMasterOn`): a ordem é `enable_msix` → configurar o dispositivo → `enable_bus_master`. No máximo 4 entradas ativas por função (`TooMany`).
+  - Se a tabela ou o PBA não estiverem num BAR de memória válido, **todos** os BAR da função são recusados (`Interrupts`). Uma função com dois BAR de memória sobrepostos é recusada (`Protected`).
   - Depois, o driver diz ao dispositivo que entrada usa cada fonte. No virtio: `queue_msix_vector` de cada fila e `config_msix_vector`, no common config. Deve ler o valor de volta: o dispositivo escreve 0xFFFF (`NO_VECTOR`) se recusar. Um reset do dispositivo virtio repõe 0xFFFF.
   - Só chega com o bus mastering ligado, e só se o anel não pedir para suprimir as interrupções (no virtio, a flag `VIRTQ_AVAIL_F_NO_INTERRUPT` do anel disponível tem de estar a 0).
   - O handler segue as mesmas regras do MSI: curto, e confirma no dispositivo se há trabalho.

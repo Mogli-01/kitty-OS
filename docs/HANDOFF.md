@@ -3425,6 +3425,7 @@ Formato:
   - arranque normal com 1 e 4 CPUs, `selftest-xapic`;
   - `selftest-virtio-persistent` com o disco do `make_fixture.py`, o que confirma que o driver do Codex continua a mapear os seus BAR.
   - Experiência negativa feita à mão: com a entrada deixada mascarada, o teste falha. BIOS não testado localmente (falta `xorriso`).
+- **Revisão de segurança:** 1 problema médio e 3 baixos, todos corrigidos (ver D-072): BAR sobrepostos na mesma função, BIR inválido, ordem das máscaras com o bus mastering, e bus mastering desligado quando a função fica marcada.
 - **PRs abertos:** `claude/fase9d-msix` (este).
 - **Proteções de segurança alteradas:** a tabela MSI-X é só do núcleo. O `map_bar` recusa os BAR dela.
 - **À espera do Codex:**
