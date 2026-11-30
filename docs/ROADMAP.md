@@ -176,7 +176,8 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 ## Fase 13 — Compositor / gestor de janelas (user space)
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Codificação e descodificação de mensagens D-077 | CODEX | Controlo, pedidos, respostas e eventos implementados com testes e fuzzing. Ligação ao compositor e estados das janelas pendentes |
+| Codificação e descodificação de mensagens D-077 | CODEX | Controlo, pedidos, respostas e eventos implementados com testes e fuzzing. Ligação ao compositor pendente |
+| Sessão de cliente e identificadores de janela D-077 | CODEX | Estado de `HELLO` e tabela de quatro janelas por cliente com geração. Ligação ao init e política de buffers pendentes |
 | Protocolo compositor ↔ aplicações (mensagens, buffers, eventos) em `docs/INTERFACES.md` | CLAUDE | FEITO (especificação, D-077): ligações pelo `init` com nome confiável, mensagens de tamanho exato, buffers MEMORY sem `WRITE` para o compositor, double buffering com `RELEASE`/`FRAME_DONE`, compositor que nunca bloqueia. Implementação: Codex |
 | Foco, encaminhamento do input e "secure attention key" (combinação de teclas que só o compositor vê) | CLAUDE | Regras especificadas (D-077): foco só por ação do utilizador, rato pelo retângulo com captura durante o clique, Ctrl+Alt+Del nunca entregue, barra de topo confiável. A implementar no compositor (Codex); revisão minha na "Revisão de segurança do compositor" |
 | Kernel para o compositor: esperar em vários objetos (input + canais), `clock_now` e 128 mapeamentos de MEMORY por processo | CLAUDE | TODO (pré-requisito do compositor final, D-077). Quotas de MEMORY e de canais por processo na Fase 15, antes de aplicações não confiáveis |

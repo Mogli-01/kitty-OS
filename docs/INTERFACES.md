@@ -1343,6 +1343,10 @@ devolve o número de bytes a enviar. A descodificação recebe os bytes e
 o número de handles devolvidos pelo canal. Valida o formato e devolve
 campos tipados. A propriedade dos handles, os direitos, a ordem do
 `HELLO` e o estado de janelas e buffers são responsabilidade do compositor.
+`kitty_gfx::window_session::ClientSession` fornece o estado do `HELLO`
+e a tabela de quatro janelas de cada cliente. Um slot é retirado de
+circulação quando esgota a geração de 16 bits. O compositor continua
+a gerir o transporte, as superfícies e a libertação de recursos.
 
 Assenta em CHANNEL (12b, D-075, #162) e em MEMORY (12a, D-074):
 - o `channel_send` recebe pares `{handle, direitos}` e entrega cada handle **só com os direitos indicados**, que têm de estar contidos nos do emissor;
