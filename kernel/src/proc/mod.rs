@@ -21,7 +21,7 @@ use crate::arch::x86_64::usermode;
 use crate::mm::paging::MapError;
 use crate::mm::uspace::{UserPerm, UserSpace};
 use crate::sched::{self, SpawnError};
-use crate::security::quota::Quota;
+use crate::security::quota::{Charge, Quota, Resource};
 use crate::sync::SpinLock;
 
 pub mod channel;
@@ -108,6 +108,9 @@ pub struct Process {
     /// Its quota group (Phase 15, D-079): what `mem_create` and
     /// `channel_create` charge.
     quota: Arc<Quota>,
+    /// This process's slot in its group's process quota (released with
+    /// the `Process`, D-079).
+    _slot: Charge,
 }
 
 static NEXT_PID: AtomicU32 = AtomicU32::new(1);
@@ -185,6 +188,9 @@ impl Process {
         retain_space: bool,
         quota: Arc<Quota>,
     ) -> Option<Arc<Self>> {
+        // The group's slot first: a group at its limit never touches the
+        // system count (D-079).
+        let slot = quota.charge(Resource::Processes, 1)?;
         if LIVE_PROCESSES.fetch_add(1, Ordering::AcqRel) >= MAX_PROCESSES {
             LIVE_PROCESSES.fetch_sub(1, Ordering::AcqRel);
             return None;
@@ -205,6 +211,7 @@ impl Process {
             channel_wait: crate::sync::IrqSpinLock::new(None),
             kill_wait: crate::sched::wait::WaitQueue::new(),
             quota,
+            _slot: slot,
         }))
     }
 

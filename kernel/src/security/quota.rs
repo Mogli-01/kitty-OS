@@ -1,15 +1,24 @@
 //! Resource quotas per group of processes (Phase 15, D-079).
 //!
-//! `mem_create` and `channel_create` need no handle (D-074, D-075), so
-//! without a quota one process could take every MEMORY page and channel
-//! the system allows and leave the compositor unable to serve anyone.
+//! `mem_create`, `channel_create` and `process_spawn` need no special
+//! right, so without a quota one application could take every MEMORY
+//! page, channel or process slot the system allows and leave `init` and
+//! the compositor unable to serve anyone.
 //!
 //! A quota belongs to a **group**, not to one process: a process that
 //! could spawn children with fresh quotas would multiply its own. So:
-//! - the processes the kernel starts (`init`, self-tests) get a *root*
-//!   group, which may **delegate**: every child it spawns gets a new group
-//!   of its own (one per application launched by `init`);
+//! - the processes the kernel starts (`init`, self-tests) are in a *root*
+//!   group, which may **delegate**: every child it spawns gets a new
+//!   *application* group (one per application launched by `init`);
 //! - every other child joins its parent's group and shares its limits.
+//!
+//! Two limits apply to an application group:
+//! - its own (a quarter of the system's), so one application cannot take
+//!   everything;
+//! - the **application pool**, shared by all application groups: the
+//!   system limit minus a reserve only root groups may use, so all
+//!   applications together can never starve `init` (security review of
+//!   D-079). Root groups are bounded only by the system limits.
 //!
 //! What is charged is the **creator's** group, for as long as the object
 //! lives: a [`Charge`] travels inside the object (also when its handle is
@@ -19,12 +28,12 @@
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-/// MEMORY pages one group may keep alive: 16 MiB, a quarter of the system
-/// limit (`mm::shared::MAX_TOTAL_PAGES`), so no group can starve the rest.
+/// MEMORY pages one application group may keep alive: 16 MiB.
 pub const MEMORY_PAGES: u64 = 4096;
-/// Channels one group may keep alive: a quarter of the system limit
-/// (`proc::channel::MAX_CHANNELS`).
+/// Channels one application group may keep alive.
 pub const CHANNELS: u64 = 64;
+/// Processes one application group may keep (alive or not yet released).
+pub const PROCESSES: u64 = 32;
 
 /// What a quota limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,32 +42,77 @@ pub enum Resource {
     MemoryPages,
     /// Channels (one per `channel_create`, both endpoints together).
     Channels,
+    /// Processes (charged until the `Process` is released).
+    Processes,
 }
 
 impl Resource {
-    const fn limit(self) -> u64 {
+    const ALL: [Resource; 3] = [
+        Resource::MemoryPages,
+        Resource::Channels,
+        Resource::Processes,
+    ];
+
+    const fn index(self) -> usize {
+        match self {
+            Resource::MemoryPages => 0,
+            Resource::Channels => 1,
+            Resource::Processes => 2,
+        }
+    }
+
+    /// Limit of one application group.
+    pub const fn group_limit(self) -> u64 {
         match self {
             Resource::MemoryPages => MEMORY_PAGES,
             Resource::Channels => CHANNELS,
+            Resource::Processes => PROCESSES,
         }
     }
+
+    /// The system-wide limit (enforced by each subsystem).
+    const fn system_limit(self) -> u64 {
+        match self {
+            Resource::MemoryPages => crate::mm::shared::MAX_TOTAL_PAGES,
+            Resource::Channels => crate::proc::channel::MAX_CHANNELS as u64,
+            Resource::Processes => crate::proc::MAX_PROCESSES as u64,
+        }
+    }
+
+    /// What all application groups together may hold: the system limit
+    /// minus one group's worth, kept for root groups.
+    pub const fn pool_limit(self) -> u64 {
+        self.system_limit().saturating_sub(self.group_limit())
+    }
+}
+
+/// Usage of all application groups together.
+static POOL: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+
+/// Adds `amount` to `counter` if the total stays within `limit`, in one
+/// atomic step: two creators cannot both pass the last slot.
+fn take(counter: &AtomicU64, amount: u64, limit: u64) -> bool {
+    counter
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+            used.checked_add(amount).filter(|&total| total <= limit)
+        })
+        .is_ok()
 }
 
 /// Usage of one group.
 #[derive(Debug)]
 pub struct Quota {
-    memory_pages: AtomicU64,
-    channels: AtomicU64,
-    /// Whether children get a group of their own (root groups only).
-    delegates: bool,
+    used: [AtomicU64; 3],
+    /// Root group: children get groups of their own, and only the system
+    /// limits apply.
+    root: bool,
 }
 
 impl Quota {
-    fn new(delegates: bool) -> Arc<Self> {
+    fn new(root: bool) -> Arc<Self> {
         Arc::new(Self {
-            memory_pages: AtomicU64::new(0),
-            channels: AtomicU64::new(0),
-            delegates,
+            used: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+            root,
         })
     }
 
@@ -67,49 +121,53 @@ impl Quota {
         Self::new(true)
     }
 
-    /// The group of a child spawned by a process in `parent`: a new one
-    /// if `parent` delegates, else `parent` itself.
+    /// The group of a child spawned by a process in `parent`: a new
+    /// application group if `parent` is a root group, else `parent`.
     pub fn for_child(parent: &Arc<Self>) -> Arc<Self> {
-        if parent.delegates {
+        if parent.root {
             Self::new(false)
         } else {
             Arc::clone(parent)
         }
     }
 
-    /// Whether children get a group of their own.
+    /// Whether children get a group of their own (root groups only).
     pub fn delegates(&self) -> bool {
-        self.delegates
-    }
-
-    fn counter(&self, resource: Resource) -> &AtomicU64 {
-        match resource {
-            Resource::MemoryPages => &self.memory_pages,
-            Resource::Channels => &self.channels,
-        }
+        self.root
     }
 
     /// How much of `resource` the group holds now.
     pub fn used(&self, resource: Resource) -> u64 {
-        self.counter(resource).load(Ordering::Acquire)
+        self.used[resource.index()].load(Ordering::Acquire)
     }
 
     /// Charges `amount` of `resource`, or `None` if it would pass the
-    /// limit (nothing is charged then). Check and add are one atomic step:
-    /// two creators in the same group cannot both pass the last slot.
+    /// group's limit or the application pool (nothing is charged then).
     pub fn charge(self: &Arc<Self>, resource: Resource, amount: u64) -> Option<Charge> {
-        self.counter(resource)
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                used.checked_add(amount)
-                    .filter(|&total| total <= resource.limit())
-            })
-            .ok()?;
+        let i = resource.index();
+        let limit = if self.root {
+            u64::MAX
+        } else {
+            resource.group_limit()
+        };
+        if !take(&self.used[i], amount, limit) {
+            return None;
+        }
+        if !self.root && !take(&POOL[i], amount, resource.pool_limit()) {
+            self.used[i].fetch_sub(amount, Ordering::AcqRel);
+            return None;
+        }
         Some(Charge {
             quota: Arc::clone(self),
             resource,
             amount,
         })
     }
+}
+
+/// What all application groups hold now (self-tests).
+pub fn pool_used(resource: Resource) -> u64 {
+    POOL[resource.index()].load(Ordering::Acquire)
 }
 
 /// An amount held against a group; given back when dropped.
@@ -122,15 +180,20 @@ pub struct Charge {
 
 impl Drop for Charge {
     fn drop(&mut self) {
-        self.quota
-            .counter(self.resource)
-            .fetch_sub(self.amount, Ordering::AcqRel);
+        let i = self.resource.index();
+        if !self.quota.root {
+            POOL[i].fetch_sub(self.amount, Ordering::AcqRel);
+        }
+        self.quota.used[i].fetch_sub(self.amount, Ordering::AcqRel);
     }
 }
 
-/// Boot self-test of the rules that need no process: limits are exact,
-/// a refused charge takes nothing, dropping gives back, root groups
-/// delegate and other groups are shared with children.
+/// Boot self-test of the rules that need no process: group limits are
+/// exact, a refused charge takes nothing, dropping gives back, root
+/// groups delegate and other groups are shared with children, and all
+/// application groups together leave root groups their reserve. Uses
+/// only counters (no memory is allocated); must run while no other
+/// application group holds anything (before `init`).
 pub fn selftest() -> Result<(), &'static str> {
     let root = Quota::root();
     let app = Quota::for_child(&root);
@@ -153,6 +216,37 @@ pub fn selftest() -> Result<(), &'static str> {
     drop(all);
     if app.used(Resource::Channels) != 0 || app.charge(Resource::Channels, 1).is_none() {
         return Err("a dropped charge was not given back");
+    }
+
+    // Many applications together: they fill the pool, then the next one
+    // is refused, yet a root group still gets its reserve.
+    for resource in Resource::ALL {
+        if pool_used(resource) != 0 {
+            return Err("an application group held resources during the self-test");
+        }
+        let mut held = alloc::vec::Vec::new();
+        let mut left = resource.pool_limit();
+        while left > 0 {
+            let amount = left.min(resource.group_limit());
+            let group = Quota::for_child(&root);
+            held.push(
+                group
+                    .charge(resource, amount)
+                    .ok_or("the application pool refused a charge within it")?,
+            );
+            left -= amount;
+        }
+        let next = Quota::for_child(&root);
+        if next.charge(resource, 1).is_some() || next.used(resource) != 0 {
+            return Err("applications together passed the application pool");
+        }
+        if root.charge(resource, resource.group_limit()).is_none() {
+            return Err("applications took the reserve of the root groups");
+        }
+        drop(held);
+        if pool_used(resource) != 0 {
+            return Err("dropped charges were not given back to the pool");
+        }
     }
     Ok(())
 }

@@ -1054,7 +1054,7 @@ Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscall
 ### Memória partilhada: objeto MEMORY (Fase 12a, D-074) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: CODEX (`kitty-syscall`, compositor e aplicações).
 - **Syscalls** (tabela em `docs/FASE6.md` §3):
-  - `mem_create(len) -> h` (15): páginas a zeros, `len` arredondado para cima a 4 KiB. O handle tem `READ|WRITE|MAP|TRANSFER|DUP`. `E_INVAL` com 0, `E_TOOBIG` acima de 16 MiB, `E_NOMEM` sem memória, acima do limite do sistema (64 MiB vivos ao todo) ou acima da quota do grupo do processo (16 MiB vivos, D-079);
+  - `mem_create(len) -> h` (15): páginas a zeros, `len` arredondado para cima a 4 KiB. O handle tem `READ|WRITE|MAP|TRANSFER|DUP`. `E_INVAL` com 0, `E_TOOBIG` acima de 16 MiB, `E_NOMEM` sem memória, acima do limite do sistema (64 MiB vivos ao todo) ou acima da quota do grupo do processo (16 MiB vivos) ou do pool das aplicações (D-079);
   - `mem_map(h, flags) -> endereço` (16): mapeia o objeto inteiro. Exige `READ` e `MAP`; com `flags = 1` o mapeamento é de escrita e exige também `WRITE`. Outros bits de `flags` dão `E_INVAL`. **Nunca é executável.** O endereço é escolhido pelo kernel, a partir de um ponto aleatório por processo, e há sempre uma página de guarda a seguir. No máximo 128 mapeamentos por processo (o compositor mapeia os buffers de todos os clientes, D-077), e cada objeto só pode estar mapeado uma vez em cada processo (`E_BUSY`);
   - `mem_unmap(addr) -> 0` (17): `addr` tem de ser o início de um mapeamento, senão `E_INVAL`;
   - `mem_size(h) -> bytes` (18): qualquer handle MEMORY.
@@ -1068,7 +1068,7 @@ Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: C
 ### Canais de mensagens: objeto CHANNEL (Fase 12b, D-075) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, init, compositor e aplicações).
 - **Syscalls** (tabela em `docs/FASE6.md` §3):
-  - `channel_create() -> h0 | h1 << 32` (19): duas pontas ligadas, cada uma com `READ|WRITE|TRANSFER|DUP`. Tipo **8** no `handle_info`. `E_NOMEM` acima de 256 canais no sistema ou de 64 canais vivos criados pelo grupo do processo (quota, D-079);
+  - `channel_create() -> h0 | h1 << 32` (19): duas pontas ligadas, cada uma com `READ|WRITE|TRANSFER|DUP`. Tipo **8** no `handle_info`. `E_NOMEM` acima de 256 canais no sistema ou de 64 canais vivos criados pelo grupo do processo, ou do pool das aplicações (quota, D-079);
   - `channel_send(h, buf, len, handles, n) -> 0` (20): exige `WRITE`. Até **512 bytes** e **8 handles**. `handles` aponta para `n` pares `{u32 handle, u32 direitos}`;
   - `channel_recv(h, buf, len, handles, max, flags) -> bytes | n << 32` (21): exige `READ`. Escreve os números dos handles recebidos como `u32` em `handles`. Bloqueia até haver uma mensagem, salvo com `flags = 1` (`E_AGAIN` se estiver vazio).
 - **Transferência de handles (D-058):**

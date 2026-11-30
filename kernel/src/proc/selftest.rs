@@ -1172,8 +1172,14 @@ pub fn quotas() -> Result<(), &'static str> {
     let (_, child) =
         super::spawn::spawn(&parent, &image, &[]).map_err(|_| "could not spawn the child")?;
     let own = !Arc::ptr_eq(parent.quota(), child.quota()) && !child.quota().delegates();
-    wait_until(|| child.status() != Status::Running, 1_000_000);
+    // Ended and reaped before the caller counts free frames (security
+    // review of D-079: a late reap would look like a leak).
+    let ended = wait_until(|| child.status() != Status::Running, 1_000_000);
     drop((parent, child));
+    settle();
+    if !ended {
+        return Err("the quota test's child never ended");
+    }
     if !own {
         return Err("a child of init shares init's quota group");
     }
