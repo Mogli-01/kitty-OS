@@ -52,6 +52,7 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
             pantufa: false,
             bios: opts.bios,
             cpus: opts.cpus,
+            disk: None,
             release: opts.release,
             initrd: opts.initrd.clone(),
             features: vec![feature.into()],

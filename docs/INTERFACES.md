@@ -1135,6 +1135,19 @@ Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine)
   - `[kaslr] WARNING: no UMIP, ...` em CPUs sem UMIP.
 - **Garantia:** nenhum output (ecrã, série, user space) escreve a base do kernel nem a do HHDM. Ninguém deve presumir endereços do kernel.
 
+### Disco de dados no runner QEMU — INSTÁVEL
+
+`cargo xtask run|test|test-shell --disk <imagem-raw>` liga um ficheiro
+regular não vazio com sectores completos de 512 bytes a um virtio-blk
+moderno. Usa nós blockdev de formato raw explícito, só de leitura nos
+níveis de ficheiro e formato. Nomes são codificados como strings JSON,
+sem shell, para conservar vírgulas, aspas e barras invertidas no nome.
+Em BIOS, o CD de arranque tem prioridade sobre o MBR protetor dos dados.
+A imagem de dados não é copiada para a ISO/ESP. O mount exige a feature
+`disk-fs` e uma raiz initrd. Com `--disk`, `test-shell` usa a imagem
+sintética do projeto e verifica `cat disk/KITTY.TXT` após o Pantufa e o
+prompt, além dos ensaios habituais do initrd e teclado.
+
 ### Mount FAT32 e handles de processos — INSTÁVEL
 
 A feature opcional `disk-fs` inclui `virtio-block`. Na thread de arranque,

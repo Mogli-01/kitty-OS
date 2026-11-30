@@ -153,6 +153,31 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
                     .is_some_and(|new| new.contains(expected) && new.ends_with(PROMPT))
             })?;
         }
+        if opts.disk.is_some() {
+            if !after.contains("[vfs] disk mounted read-only at /disk") {
+                return Err("disk fixture was not mounted (use --features disk-fs)".into());
+            }
+            let monitor = qemu.stdin.as_mut().ok_or("missing QEMU monitor input")?;
+            for key in [
+                "c", "a", "t", "spc", "d", "i", "s", "k", "shift-7", "k", "i", "t", "t", "y",
+                "dot", "t", "x", "t", "ret",
+            ] {
+                writeln!(monitor, "sendkey {key} 30")
+                    .map_err(|error| format!("sending disk command: {error}"))?;
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            let expected = format!("\n[u] {}{}CCCC", "A".repeat(512), "B".repeat(512));
+            super::input_tests::wait_for(
+                &mut qemu,
+                &serial,
+                "disk file contents and shell prompt",
+                |log| {
+                    log.strip_prefix(&after)
+                        .is_some_and(|new| new.contains(&expected) && new.ends_with(PROMPT))
+                },
+            )?;
+            println!("xtask: Ring 3 shell read disk/KITTY.TXT through the disk mount");
+        }
         Ok::<(), String>(())
     })();
     let _ = qemu.kill();
