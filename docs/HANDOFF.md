@@ -3601,3 +3601,16 @@ Formato:
   handle, impor a ordem do HELLO e gerir janelas e buffers.
 - **Proteções de segurança alteradas** — validação do formato antes de
   aplicar pedidos. Sem dependências ou blocos `unsafe` novos.
+
+### [2026-11-30] — CODEX (codec D-077)
+
+- **Feito** — codificação de controlo e pedidos e codificação e
+  descodificação das respostas e eventos do compositor. Os tipos
+  representam slots, estados de teclas e motivos de rejeição.
+  As respostas conservam o serial e os eventos espontâneos usam zero.
+- **Validação** — 46 testes de `kitty-gfx` no host e 46 em Miri.
+  Fmt e Clippy no host e em `x86_64-unknown-none`. O fuzzing de ida
+  e volta executou 1 905 287 casos com AddressSanitizer.
+- **Integração** — assenta no #168. O codec trabalha sem alocações e
+  não altera a ABI do kernel. Segue-se ligar o estado das sessões
+  ao transporte e ao compositor.

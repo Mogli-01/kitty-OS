@@ -1337,11 +1337,12 @@ sectores nem publica um segundo mount de disco.
 ### Protocolo de janelas: compositor ↔ aplicações (Fase 13, D-077) — DESENHO
 Fornece: CLAUDE (especificação). Implementa: CODEX: o compositor, a biblioteca do cliente e um crate partilhado de codificação (por exemplo `kitty-wm-proto`, com fuzzing), com **tipos separados** para o canal de controlo e para os canais de cliente, para não se poderem confundir.
 
-`kitty_gfx::window_protocol` expõe os descodificadores de controlo e
-pedidos. Cada um recebe os bytes e o número de handles devolvidos pelo
-canal. Valida o formato e devolve campos tipados. A propriedade dos
-handles, os direitos, a ordem do `HELLO` e o estado de janelas e buffers
-são responsabilidade do compositor.
+`kitty_gfx::window_protocol` codifica e descodifica controlo, pedidos,
+respostas e eventos. A codificação escreve num buffer do chamador e
+devolve o número de bytes a enviar. A descodificação recebe os bytes e
+o número de handles devolvidos pelo canal. Valida o formato e devolve
+campos tipados. A propriedade dos handles, os direitos, a ordem do
+`HELLO` e o estado de janelas e buffers são responsabilidade do compositor.
 
 Assenta em CHANNEL (12b, D-075, #162) e em MEMORY (12a, D-074):
 - o `channel_send` recebe pares `{handle, direitos}` e entrega cada handle **só com os direitos indicados**, que têm de estar contidos nos do emissor;
