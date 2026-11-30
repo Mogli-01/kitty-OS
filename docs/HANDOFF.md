@@ -3040,3 +3040,44 @@ Formato:
 - **Proteções** — sem unsafe novo. O backend continua a verificar
   limites e alinhamento. As capacidades APIC recusam as larguras
   adicionais por omissão.
+
+### [2026-11-30] — CODEX (negociação do virtio-blk)
+
+- **Feito** — o driver faz reset com espera limitada e negocia
+  VERSION_1 e RO, quando anunciado. Confirma FEATURES_OK e conserva
+  DRIVER_OK desligado até existir uma fila DMA. Em erro tenta
+  marcar FAILED. A matriz verifica a negociação no dispositivo
+  moderno do QEMU, com bus mastering desligado.
+- **Testes** — 26 testes PCI no host e em Miri. Passaram BIOS e
+  UEFI, debug e release, em QEMU 10.0.13 e BIOS release em QEMU
+  8.2.2. O dispositivo só de leitura anunciou RO. Um disco
+  descartável gravável em UEFI release negociou sem RO.
+  Passaram fmt, Clippy do workspace e do kernel com todas as
+  features e actionlint.
+- **Pendente** — CI do PR, configuração da fila DMA e leitura de
+  sectores para ligar o #112. Não há unsafe novo.
+
+
+### [2026-11-30] — CODEX (leituras DMA do virtio-blk)
+
+- **Feito** — o #145 foi integrado em `6255c8d`; os quatro workflows
+  de main passaram. A nova fila de oito entradas lê um sector de
+  512 bytes de cada vez. Confirma capacidade, configuração, limites
+  e respostas antes de copiar dados. Reutiliza o anel com índices
+  de 16 bits. Uma falha após submissão inutiliza a fila. O autoteste
+  liberta a concessão DMA apenas após confirmar reset e desligar
+  bus mastering. A CI release passa a exigir doze sectores de um
+  disco sintético só de leitura.
+- **Testes locais** — 31 testes PCI no host e em Miri; fmt, Clippy do
+  workspace e do kernel com todas as features, actionlint e diff.
+  Passaram BIOS e UEFI debug/release em QEMU 10.0.13 e BIOS release
+  em QEMU 8.2.2, com os doze sectores. O modo legado continua a
+  ser apenas enumerado, sem reclamar configuração moderna.
+- **Proteções** — sem unsafe ou dependências novas. Saída intacta em
+  erro, polling limitado, barreiras ao publicar e consumir a fila.
+  A posse da concessão DMA permanece com o chamador, que tem de
+  parar o dispositivo antes de a libertar, incluindo após timeout.
+- **Pendente** — CI do novo PR e integração. O #112 continua em
+  rascunho, com 21 checks verdes em `bc6c13d`: falta ligar o leitor
+  GPT/FAT32 a este transporte e ao VFS. Não há alteração no arranque
+  normal fora das features de autoteste.

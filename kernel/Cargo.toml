@@ -85,6 +85,7 @@ selftest-sector-storage = ["dep:kitty-fat32", "dep:kitty-storage"]
 selftest-virtio-blk-pci = ["selftest-pci-enumeration"]
 # Map modern virtio common registers through the PCI ownership API.
 selftest-virtio-blk-mmio = ["selftest-virtio-blk-pci"]
+selftest-virtio-blk-read = ["selftest-virtio-blk-mmio"]
 
 [dependencies]
 kitty-pantufa = { path = "../art/pantufa", optional = true }

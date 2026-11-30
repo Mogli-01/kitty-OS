@@ -30,6 +30,8 @@ mod storage_test;
 ))]
 mod timer_probe;
 pub mod uart;
+#[cfg(feature = "selftest-virtio-blk-read")]
+mod virtio_block_test;
 
 /// Platform description handed to the drivers.
 pub struct Platform<'a> {

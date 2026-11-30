@@ -457,6 +457,33 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   A feature `selftest-virtio-blk-mmio` reclama a função, valida as
   regiões e confirma estes acessos. Mantém bus mastering desligado.
   A série regista `[pci] virtio-blk common MMIO verified:`.
+  `layout.negotiate_read_only(&registers, reset_polls)` faz um reset
+  com espera limitada, confirma VERSION_1 e negoceia só esse bit e RO
+  quando anunciado. Confirma FEATURES_OK e devolve os bits aceites.
+  O chamador conserva bus mastering desligado. DRIVER_OK só será
+  ativado depois de instalar a fila DMA. Em erro, o método tenta
+  marcar FAILED no registo de estado.
+- **Leituras por DMA do virtio-blk:** `layout.read_capacity(common, device,
+  polls)` lê os dois registos de 32 bits da capacidade em sectores de
+  512 bytes e só aceita o valor quando a geração da configuração não
+  muda. Recusa regiões curtas ou desalinhadas e tem tentativas limitadas.
+  `VirtioBlockQueue::new(&mut dma, capacity)` prepara uma fila dividida
+  de oito entradas numa concessão `DmaMemory` contígua, alinhada a
+  16 bytes e com pelo menos 753 bytes. O chamador conserva a posse
+  dessa memória. Há apenas um pedido de leitura pendente, com três
+  descritores fixos: cabeçalho, dados e estado. Não envia escritas.
+  `configure(common, &layout)` exige FEATURES_OK sem DRIVER_OK e devolve
+  queue_notify_off. O chamador usa `queue_notify_bar_offset`, ativa
+  bus mastering e só depois DRIVER_OK. `read_sector` valida o LBA,
+  publica o pedido com barreiras e espera com limite. Valida o índice
+  usado, o identificador, o comprimento e o estado antes de copiar
+  dados para a saída. Em erro, a saída fica intacta; um erro após a
+  publicação inutiliza a fila para impedir reutilização de DMA pendente.
+  Antes de libertar a concessão, incluindo em erro, o chamador tem de
+  confirmar reset do dispositivo e desligar bus mastering. A feature
+  `selftest-virtio-blk-read` verifica doze sectores sintéticos no QEMU,
+  reutiliza o anel e confirma a libertação após reset. A inicialização
+  normal ainda não monta um sistema de ficheiros por este controlador.
 - **Fila dividida do virtio-blk:** `VirtioSplitQueueLayout::new(queue_size)`
   calcula o comprimento e o alinhamento em bytes da tabela de
   descritores e dos anéis disponível e usado. O tamanho selecionado
