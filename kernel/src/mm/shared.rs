@@ -43,8 +43,12 @@ pub struct SharedMemory {
 }
 
 impl SharedMemory {
-    /// A new object of `pages` zeroed pages.
-    pub fn new(pages: u64) -> Result<Self, SharedError> {
+    /// A new object of `pages` zeroed pages. Gives up as soon as fewer than
+    /// `reserve` frames would stay free: checked before **each** frame, so
+    /// several CPUs creating objects at once cannot eat the kernel's
+    /// reserve between one check and the allocation (security review of
+    /// 12a).
+    pub fn new(pages: u64, reserve: u64) -> Result<Self, SharedError> {
         if pages == 0 {
             return Err(SharedError::Empty);
         }
@@ -66,6 +70,9 @@ impl SharedMemory {
             .try_reserve_exact(pages as usize)
             .map_err(|_| SharedError::NoMemory)?;
         for _ in 0..pages {
+            if pmm::stats().free_frames <= reserve {
+                return Err(SharedError::NoMemory);
+            }
             // `alloc_frame` gives zeroed frames: no data of a previous owner
             // ever reaches a process.
             object
@@ -90,7 +97,9 @@ impl SharedMemory {
 
 impl Drop for SharedMemory {
     fn drop(&mut self) {
-        // The frames go back to the allocator with the Vec.
+        // Frames back to the allocator first, then the charge: the count
+        // never shows fewer pages than are really held.
+        drop(core::mem::take(&mut self.frames));
         TOTAL.fetch_sub(self.charged, Ordering::AcqRel);
     }
 }

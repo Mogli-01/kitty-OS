@@ -172,10 +172,11 @@ impl UserSpace {
                     continue 'search;
                 }
             }
-            // Anything else mapped here (an image placed at this height).
+            // Anything else mapped here (an image placed at this height):
+            // restart past it, leaving a guard page before us too.
             for page in (candidate..end).step_by(PAGE_SIZE as usize) {
                 if space.translate(VirtAddr::new(page)?).is_some() {
-                    candidate = page + PAGE_SIZE;
+                    candidate = page + 2 * PAGE_SIZE;
                     continue 'search;
                 }
             }

@@ -3463,6 +3463,7 @@ Formato:
   - arranque normal em debug e release, com 1 e 4 CPUs;
   - `test-memory` e o scheduler com o temporizador do local APIC e 4 CPUs.
   - Experiências negativas feitas à mão: um mapeamento sempre de escrita e objetos não largados no `Drop` são ambos apanhados. BIOS não testado localmente (falta `xorriso`).
+- **Revisão de segurança:** 0 problemas altos ou médios. Corrigidos: a reserva de páginas é verificada página a página, a contagem desce depois de as páginas serem devolvidas, e há guarda antes de um mapeamento. Fica para a Fase 15: um processo pode ocupar sozinho o limite de 64 MiB (falta quota por processo).
 - **PRs abertos:** este (`claude/fase12a-memoria-partilhada`) e o #157 (MSI-X).
 - **Proteções de segurança alteradas:** nova forma de dois processos partilharem memória, sempre controlada por direitos e nunca executável.
 - **Próximo passo para o Codex:**

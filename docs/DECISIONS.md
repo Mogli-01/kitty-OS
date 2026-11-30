@@ -1701,4 +1701,9 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
   - o leitor tem só `READ|MAP`: o mapeamento de escrita é recusado, o leitor vê os dados do escritor e uma escrita dá uma falta de página;
   - no fim, todas as páginas partilhadas voltam ao PMM.
   - Experiências negativas feitas à mão: com o mapeamento sempre de escrita, o teste falha ("did not fault"); sem largar os objetos no `Drop` do espaço, falha ("pages outlived").
+- Revisão de segurança da 12a (0 problemas altos ou médios; 2 baixos e 2 notas):
+  - a reserva de páginas do kernel é verificada antes de **cada** página do objeto, não só uma vez no início. Assim, vários CPUs a criar objetos ao mesmo tempo não a gastam entre a verificação e a alocação;
+  - o `Drop` devolve as páginas antes de descontar o total;
+  - também fica uma página de guarda **antes** de um mapeamento que siga outra coisa já mapeada;
+  - **fica para a Fase 15:** um processo pode ocupar sozinho os 64 MiB do sistema (por handles ou por mapeamentos que mantêm os objetos vivos). A quota por processo/utilizador tem de contar também os objetos que só os mapeamentos mantêm vivos.
 - **A seguir (12b):** canais de mensagens com transferência de handles (D-058).

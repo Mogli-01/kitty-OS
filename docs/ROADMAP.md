@@ -168,7 +168,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 ## Fase 12 — Memória partilhada e IPC rápido
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Syscalls de buffers partilhados: criar, mapear, partilhar por handle, com direitos (READ/WRITE/MAP/TRANSFER) | CLAUDE | FEITO (12a, D-074): `mem_create`, `mem_map`, `mem_unmap`, `mem_size`; handle só de leitura dá páginas só de leitura; verificado em Ring 3 com dois processos |
+| Syscalls de buffers partilhados: criar, mapear, partilhar por handle, com direitos (READ/WRITE/MAP/TRANSFER) | CLAUDE | FEITO (12a, D-074): `mem_create`, `mem_map`, `mem_unmap`, `mem_size`; handle só de leitura dá páginas só de leitura; verificado em Ring 3 com dois processos. Na Fase 15, a quota por utilizador tem de contar também os objetos mantidos vivos só por mapeamentos |
 | Canais de mensagens (mensagens pequenas copiadas + transferência de handles: o handle sai do emissor, exige `TRANSFER`, e os direitos só podem diminuir; D-058) | CLAUDE | TODO |
 | DESEMPENHO: medir a latência de ida e volta de uma mensagem em ciclos | CLAUDE | TODO |
 | Fuzzing das syscalls de memória partilhada e canais | CODEX | TODO |

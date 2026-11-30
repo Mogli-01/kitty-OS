@@ -671,7 +671,9 @@ pub fn shared_memory() -> Result<u64, &'static str> {
         )
     };
     let before = total_pages();
-    let memory = Arc::new(SharedMemory::new(2).map_err(|_| "no shared memory object")?);
+    let memory = Arc::new(
+        SharedMemory::new(2, super::RESERVE_FRAMES).map_err(|_| "no shared memory object")?,
+    );
     let writer = super::spawn::spawn_test_from_kernel(
         &rx(TestProgram::SharedWriter),
         alloc::vec![

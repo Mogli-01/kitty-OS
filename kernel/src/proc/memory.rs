@@ -47,7 +47,7 @@ impl Process {
         if !self.handles.lock().has_room() || !super::can_commit(pages) {
             return Err(E_NOMEM);
         }
-        let memory = SharedMemory::new(pages).map_err(|e| match e {
+        let memory = SharedMemory::new(pages, super::RESERVE_FRAMES).map_err(|e| match e {
             SharedError::Empty => E_INVAL,
             SharedError::TooBig => E_TOOBIG,
             SharedError::NoMemory => E_NOMEM,
