@@ -85,6 +85,13 @@ pub fn start_splash() {
     }
 }
 
+/// Whether the boot screen thread is still drawing (it is always ready
+/// to run, so timings and ping-pongs measured meanwhile are not
+/// meaningful).
+pub fn splash_running() -> bool {
+    SPLASH_RUNNING.load(Ordering::Acquire)
+}
+
 fn run_splash() {
     let splash = SPLASH.lock().take();
     if let Some(splash) = splash {

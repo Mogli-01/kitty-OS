@@ -1778,4 +1778,5 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
   - o caminho num só processo custa o esperado: 2 syscalls, a cópia e os locks;
   - a ida e volta é dominada pelas 2 trocas de espaço de endereços (o TCG deita fora o TLB de software a cada `CR3`) e pela thread do autoteste, que cede o CPU enquanto espera.
   - Os números do TCG **não** representam o hardware.
+- **Com o ecrã de arranque ativo** (Pantufa ou splash), a medição não corre: `[ipc] latency: not measured (boot screen running)`. A thread da animação está sempre pronta e cada ida e volta podia esperar uma frame inteira. Os números não teriam sentido e o `test-shell --pantufa` dava timeout (revisão de segurança da 12c, apanhado antes do PR).
 - **Decisão:** não se otimiza nada agora (CLAUDE.md: só o que for medido). Ficam como linha de base. O próximo passo é medir em KVM ou em hardware real (Fase 19). Candidatos, se a medição o justificar: PCID (evita esvaziar o TLB em cada troca), entrega direta ao receptor bloqueado ("handoff" sem passar pela fila de prontos) e uma espera bloqueante na thread do autoteste.

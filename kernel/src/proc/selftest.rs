@@ -26,11 +26,9 @@ pub struct Report {
     /// Average TSC cycles of a null system call, measured in ring 3.
     pub syscall_cycles: u64,
     /// Average TSC cycles of a channel send + non-blocking receive in one
-    /// process (Phase 12c).
-    pub ipc_local_cycles: u64,
-    /// Average TSC cycles of a round trip between two processes (send,
-    /// the other blocks, wakes, answers; blocking receive).
-    pub ipc_round_trip_cycles: u64,
+    /// process, and of a round trip between two processes (Phase 12c).
+    /// `None` while the boot screen runs.
+    pub ipc_cycles: Option<(u64, u64)>,
 }
 
 /// Runs the self-test. `Err` names the first check that failed.
@@ -107,7 +105,14 @@ pub fn run() -> Result<Report, &'static str> {
     aslr()?;
     let shared_before = shared_memory()?;
     let channels_before = channels()?;
-    let (ipc_local_cycles, ipc_round_trip_cycles) = ipc_latency()?;
+    // With the boot screen drawing, every round trip can wait a whole
+    // frame: the numbers would mean nothing and `test-shell --pantufa`
+    // would time out (security review of 12c).
+    let ipc_cycles = if crate::bootstage::splash_running() {
+        None
+    } else {
+        Some(ipc_latency()?)
+    };
     if !super::fs::selftest_paths() {
         return Err("open_at accepted a path that leaves its directory");
     }
@@ -137,8 +142,7 @@ pub fn run() -> Result<Report, &'static str> {
         preemption_tested,
         umip,
         syscall_cycles,
-        ipc_local_cycles,
-        ipc_round_trip_cycles,
+        ipc_cycles,
     })
 }
 
@@ -975,7 +979,7 @@ pub fn ipc_latency() -> Result<(u64, u64), &'static str> {
     .map_err(|_| "could not start the ping process")?;
     wait_until(
         || ping.status() != Status::Running && pong.status() != Status::Running,
-        10_000_000,
+        1_000_000,
     );
     if ping.status() != Status::Exited(20) {
         return Err("the ping process failed a channel call");
