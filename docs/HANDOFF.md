@@ -3233,3 +3233,38 @@ Formato:
 - **Proteções** — sem unsafe ou dependências novas. Marcadores
   provisórios de diagnóstico removidos. O contrato do worker em
   INTERFACES.md exige cedência também quando não resta tempo de espera.
+
+
+### [2026-11-30] — CODEX (controlador virtio entre chamadas)
+
+- **Integração** — #149 integrado em `69da43a` após 21 checks verdes
+  em `c316314`. #148 integrado em `d2146d8` após os checks verdes no
+  head `14bbadd`, já com a correção de Pantufa. A CI de main ainda
+  está a decorrer; não confundir esses resultados com os do PR.
+- **Feito** — a feature opt-in `virtio-block` conserva função PCI,
+  BAR e fila DMA entre chamadas. `Disk` implementa `ReadSectors`
+  com identidade e geometria estáveis; serializa um sector por guard.
+  `shutdown` remove o controlador, confirma reset e bus mastering
+  desligado e liberta DMA. Tokens antigos deixam de permitir I/O.
+  O modo normal sem a feature mantém o comportamento anterior.
+- **Testes locais** — GPT principal e de reserva em BIOS/UEFI
+  debug/release no QEMU 10.0.13, com quatro CPUs e dois leitores de
+  sectores. GPT/FAT32 é verificado duas vezes na thread de arranque
+  depois dos testes de processos/SMP; limites e tokens revogados
+  também são verificados. Passou BIOS release no QEMU 8.2.2.
+  Passaram ainda GPT inválida com teardown antes do pânico esperado,
+  controlador retido no caminho normal, capacidade zero recusada,
+  ausência de dispositivo e recusa do transporte apenas legado.
+  Passaram fmt, Clippy do workspace com todos os alvos e do kernel
+  com todas as features, actionlint e diff.
+- **Stack** — montar GPT/FAT32 nas pequenas threads de transporte
+  excedeu a stack em debug. Os workers verificam agora sectores com
+  buffers de 512 bytes; a montagem fica na thread de arranque.
+  Antes de ligar a montagem a processos, validar o orçamento de
+  stack desse caminho e evitar remontar a tabela GPT em cada leitura.
+- **Proteções** — sem unsafe ou dependências externas novas. Polling
+  limitado, pedidos limitados à capacidade, nenhuma escrita de dados.
+  Em falha de paragem, o alocador não reutiliza a concessão DMA.
+- **Pendente** — CI e integração do novo PR. Mount permanente no VFS
+  e handles de processos ainda por implementar. Hardware real não
+  foi testado. Implementação inicial guardada em `b363d9c`.
