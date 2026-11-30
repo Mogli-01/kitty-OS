@@ -254,7 +254,8 @@ pub fn below(bound: u64) -> u64 {
     }
 }
 
-/// Boot self-test: the crypto known answers (FIPS 180-4, RFC 8439), the
+/// Boot self-test: the crypto known answers (FIPS 180-4; RFC 8439 for
+/// ChaCha20, Poly1305 and the AEAD, including a tampered byte refused), the
 /// health test rejecting a stuck source, and the generator producing
 /// different, non-zero outputs.
 pub fn selftest() -> Result<(), &'static str> {
@@ -263,6 +264,12 @@ pub fn selftest() -> Result<(), &'static str> {
     }
     if !kitty_crypto::chacha20::self_test() {
         return Err("ChaCha20 known-answer test failed");
+    }
+    if !kitty_crypto::poly1305::self_test() {
+        return Err("Poly1305 known-answer test failed");
+    }
+    if !kitty_crypto::aead::self_test() {
+        return Err("ChaCha20-Poly1305 known-answer test failed");
     }
     let mut probe = Sha256::new();
     let (good, rejected) = collect(&mut probe, 8, || Some(0xFFFF_FFFF_FFFF_FFFF));

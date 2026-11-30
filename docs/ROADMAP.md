@@ -210,7 +210,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 ## Fase 16 — Criptografia, arranque verificado e disco encriptado
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Biblioteca de criptografia própria (crate `kitty-crypto`, educativa e não auditada, D-056/D-066): SHA-256 e ChaCha20 FEITOS (vetores FIPS 180-4 / RFC 8439); faltam Poly1305, Ed25519 e Argon2id. Vetores e CI em `tests/crypto/` (#80) | CLAUDE | EM CURSO |
+| Biblioteca de criptografia própria (crate `kitty-crypto`, educativa e não auditada, D-056/D-066): SHA-256, ChaCha20, Poly1305 e o AEAD ChaCha20-Poly1305 FEITOS (vetores FIPS 180-4 / RFC 8439, D-081); faltam Ed25519 e Argon2id. Vetores e CI em `tests/crypto/` (#80) | CLAUDE | EM CURSO |
 | CSPRNG sobre RDRAND/RDSEED + entropia (feito na Fase 8a) | CLAUDE | FEITO |
 | Binários assinados: o ELF loader recusa programas sem uma assinatura Ed25519 válida (`E_BADSIG`), com um modo de desenvolvimento explícito para testes | CLAUDE | TODO |
 | Ferramenta no xtask para gerar chaves e assinar o kernel e os programas (a chave privada nunca entra no repositório) | CODEX | TODO |

@@ -1919,3 +1919,26 @@ Pré-requisitos do compositor (D-077).
   - um buffer do espaço de utilizador que não está mapeado falha a meio da cópia (`E_FAULT`) sem consumir nada. A leitura seguinte ainda vê o evento, e o kernel continua a ler até o encontrar;
   - as regras do limite de recusas e de não agrupar num registo já entregue.
   - Experiências negativas: sem o registo no dispatcher, o teste falha; com o `commit` antes da cópia, também falha.
+
+### D-081 — Fase 16: Poly1305 e AEAD ChaCha20-Poly1305 (2026-11-30, CLAUDE)
+No `kitty-crypto` (D-066), educativos e não auditados (D-056). São a base do disco encriptado e da rede segura.
+- **Poly1305** (`crypto/src/poly1305.rs`, RFC 8439 §2.5):
+  - o acumulador e `r` em cinco limbs de 26 bits, por isso cada produto cabe num `u64`;
+  - a redução final, "subtrair p ou não", escolhe com uma máscara e não com um `if`. Não há ramos nem acessos que dependam da chave, da mensagem ou do acumulador;
+  - API incremental (`update`, `pad16`, `finish`). O estado guarda a chave e é apagado no `finish` e no `drop`.
+- **AEAD ChaCha20-Poly1305** (`crypto/src/aead.rs`, RFC 8439 §2.8):
+  - cifra em place;
+  - o `open` calcula a tag sobre o texto cifrado, compara-a em tempo constante (`ct_eq`) e **só depois** decifra. Com uma tag errada o buffer não muda: nunca sai texto não autenticado;
+  - a chave de uso único do Poly1305 é o bloco 0 do ChaCha20 e é apagada logo a seguir.
+- **Testes:**
+  - os vetores da RFC 8439 (§2.5.2, e §2.8.2 completo a partir de `tests/crypto/vectors`);
+  - 8 vetores de casos-limite gerados com uma referência em Python com inteiros de precisão arbitrária (`acc = (acc + n) · r mod 2¹³⁰−5`): mensagem vazia e blocos parciais, `r` e `s` no máximo, `h` a chegar a `p` e o transporte final para `s`;
+  - a mesma tag com qualquer forma de partir a mensagem;
+  - recusa de AAD, nonce, tag ou tamanho alterados, com o buffer intacto.
+  - O kernel corre os testes de resposta conhecida de ambos no arranque (`[rng] … known-answer tests passed`).
+  - **Experiência negativa:** sem a seleção final, só os vetores de casos-limite apanham o erro; o vetor da RFC passa na mesma. Por isso os vetores próprios são obrigatórios.
+- **Erro apanhado ao escrever:** na redução parcial, `c · 5` pode passar os 32 bits nos piores valores. Fica em 64 bits.
+- **Revisão de segurança:** sem problemas altos nem médios. O revisor recalculou os vetores de forma independente e correu um teste diferencial de 30 000 casos contra uma referência de inteiros de precisão arbitrária. Das notas baixas:
+  - a chave de uso único deixou de ter um caminho para "chave a zeros", que tornaria a tag forjável, mesmo sendo inalcançável;
+  - as cópias do acumulador na pilha são apagadas no fim do `finish`, com o mesmo cuidado de "best effort" da D-056;
+  - o caminho `TooLong` do `open` (~256 GiB) não tem teste direto. Foi verificado analiticamente que o limite coincide com o do `xor_stream`.

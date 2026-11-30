@@ -1621,7 +1621,18 @@ pub struct AuditEvent {
 audit_read(h_audit, buf, max) -> n        // devolve eventos inteiros; o primeiro pode ser "perdidos: N"
 ```
 
-### Criptografia (Fase 16) — CLAUDE, `kernel/src/crypto` (educativa, não auditada)
+### Criptografia (Fase 16) — CLAUDE, crate `kitty-crypto` (educativa, não auditada)
+**Disponível hoje** (D-066, D-081), no `kitty-crypto`, usado pelo kernel e testável no host:
+```rust
+kitty_crypto::sha256::sha256(data) -> [u8; 32]   // ou Sha256::new / update / finish
+kitty_crypto::chacha20::xor_stream(key, counter, nonce, data) -> Result<(), CounterOverflow>
+kitty_crypto::poly1305::mac(key: &[u8; 32], msg) -> [u8; 16]        // chave de uso único
+kitty_crypto::aead::seal(key: &[u8; 32], nonce: &[u8; 12], aad, data: &mut [u8]) -> Result<[u8; 16], CounterOverflow>
+kitty_crypto::aead::open(key, nonce, aad, data: &mut [u8], tag: &[u8; 16]) -> Result<(), OpenError> // BadTag | TooLong
+```
+O `open` verifica a tag em tempo constante **antes** de decifrar. Com qualquer erro, `data` fica como estava, por isso nunca sai texto não autenticado. Nunca repetir um nonce com a mesma chave.
+
+Planeado (o resto desta secção):
 ```rust
 pub fn sha256(data: &[u8]) -> [u8; 32];
 pub fn chacha20poly1305_seal(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], buf: &mut [u8]) -> [u8; 16];
