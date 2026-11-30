@@ -3565,7 +3565,14 @@ Formato:
     - as regras de foco, rato, Ctrl+Alt+Del e barra confiável;
     - o compositor que nunca bloqueia num cliente;
   - SECURITY.md (isolamento entre janelas → DESENHO) e ROADMAP.
-- **PRs abertos:** este (`claude/fase13-protocolo`), mais #162, #163 e #165.
+- **Revisão de segurança do desenho:** 3 problemas altos, 6 médios e 6 baixos, todos incorporados (D-077):
+  - limites que não cabiam nos mapeamentos do compositor;
+  - `NEW_CLIENT` falso vindo de uma aplicação;
+  - identificadores de janela sem dono;
+  - roubo de foco e cliques à traição;
+  - caracteres Unicode de formatação nos títulos;
+  - política da fila de eventos.
+- **PRs abertos:** este (`claude/fase13-protocolo`; cita a 12b, por isso fundir depois do #162), mais #162, #163 e #165.
 - **Proteções de segurança alteradas:** nenhuma ainda (só especificação).
 - **Para o Codex:**
   - implementar o protocolo, de preferência num crate partilhado de codificação e descodificação (`kitty-wm-proto`, por exemplo) usado pelo compositor e pela biblioteca do cliente, com fuzzing do descodificador;
