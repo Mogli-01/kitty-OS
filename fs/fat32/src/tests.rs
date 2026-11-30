@@ -438,3 +438,60 @@ fn reads_directory_and_file_data_across_sectors_within_a_cluster() {
     assert_eq!(file.read_at(1022, &mut bytes), Ok(4));
     assert_eq!(&bytes, b"EFGH");
 }
+
+#[test]
+fn shared_file_keeps_its_mount_and_uses_independent_read_cursors() {
+    let file = {
+        let mut disk = Disk::new();
+        disk.entry(2, 0, entry(b"SHARED  TXT", 0x20, 7, 518));
+        disk.link(7, 4);
+        disk.link(4, EOC);
+        disk.cluster(7).fill(b'A');
+        disk.cluster(4)[..6].copy_from_slice(b"kitty!");
+        let fs = Arc::new(Fat32::mount(disk).unwrap());
+        assert!(matches!(fs.open_shared("/"), Err(Error::NotFile)));
+        assert!(matches!(fs.open_shared("/missing"), Err(Error::NotFound)));
+        Arc::new(fs.open_shared("/shared.txt").unwrap())
+    };
+    assert_eq!(file.len(), 518);
+    assert!(!file.is_empty());
+    std::thread::scope(|scope| {
+        for offset in [510, 514, 0, 512] {
+            let file = Arc::clone(&file);
+            scope.spawn(move || {
+                let mut out = [b'?'; 10];
+                let n = file.read_at(offset, &mut out).unwrap();
+                let expected: &[u8] = match offset {
+                    510 => b"AAkitty!",
+                    514 => b"tty!",
+                    0 => b"AAAAAAAAAA",
+                    _ => b"kitty!",
+                };
+                assert_eq!(&out[..n], expected);
+                assert!(out[n..].iter().all(|byte| *byte == b'?'));
+                assert_eq!(file.read_at(u64::MAX, &mut out), Ok(0));
+            });
+        }
+    });
+}
+
+#[test]
+fn shared_file_preserves_empty_files_chain_validation_and_read_errors() {
+    let mut disk = Disk::new();
+    disk.entry(2, 0, entry(b"EMPTY   TXT", 0x20, 0, 0));
+    disk.entry(2, 1, entry(b"BROKEN  TXT", 0x20, 3, 1024));
+    disk.entry(2, 2, entry(b"UNREAD  TXT", 0x20, 4, 512));
+    disk.link(3, EOC);
+    disk.link(4, EOC);
+    disk.fail_at = Some(u64::from(DATA_SECTOR + 2) * SECTOR as u64);
+    let fs = Arc::new(Fat32::mount(disk).unwrap());
+    let empty = fs.open_shared("/empty.txt").unwrap();
+    assert!(empty.is_empty());
+    assert_eq!(empty.read_at(0, &mut [0; 4]), Ok(0));
+    assert!(matches!(
+        fs.open_shared("/broken.txt"),
+        Err(Error::InvalidChain)
+    ));
+    let file = fs.open_shared("/unread.txt").unwrap();
+    assert_eq!(file.read_at(0, &mut [0; 4]), Err(Error::Read));
+}

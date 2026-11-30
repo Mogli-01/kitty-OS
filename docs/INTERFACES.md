@@ -1135,6 +1135,24 @@ Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine)
   - `[kaslr] WARNING: no UMIP, ...` em CPUs sem UMIP.
 - **Garantia:** nenhum output (ecrã, série, user space) escreve a base do kernel nem a do HHDM. Ninguém deve presumir endereços do kernel.
 
+### Ficheiros FAT32 com montagem partilhada — INSTÁVEL
+
+`Fat32::open_shared(self: &Arc<Self>, path)` valida o caminho e a
+cadeia pelos mesmos critérios de `open`, devolvendo `SharedFile<R>`.
+O ficheiro conserva a montagem e o leitor através do Arc. Oferece
+`len`, `is_empty` e `read_at(&self, offset, out) -> Result<usize, Error>`.
+Implementa também `kitty_vfs::ReadOnlyFile`.
+
+Cada chamada usa um cursor local, permitindo leituras concorrentes
+quando o leitor é Sync. Não há lock do ficheiro durante I/O, nem novas
+pesquisas no diretório ou GPT. Leituras para offsets distantes voltam
+a percorrer a cadeia desde o primeiro cluster; a versão emprestada
+continua a conservar o cursor para leituras sequenciais. Mantêm-se os
+limites, o EOF, os erros do leitor e a exigência de dados estáveis.
+Uma leitura falhada pode alterar parte do destino. O autoteste QEMU
+larga a referência original da montagem e confirma os dados e o EOF
+através do ficheiro partilhado antes de parar o controlador.
+
 ### Leitura de sectores para GPT e FAT32 — INSTÁVEL
 
 `kitty_storage::ReadSectors` descreve a geometria e lê sectores completos

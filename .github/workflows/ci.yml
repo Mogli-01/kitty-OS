@@ -436,30 +436,36 @@ jobs:
             python3 tests/storage/make_fixture.py "$storage_fixture"
             run_case sector-storage-primary --features selftest-sector-storage --initrd "$storage_fixture" \
               --expect '[vfs] filesystem interface verified: directory, file, length and EOF' \
+              --expect '[vfs] shared FAT32 file retained its mount: contents and EOF verified' \
               --expect '[storage] GPT/FAT32 sector read verified (Primary GPT)'
             python3 tests/storage/make_fixture.py "$storage_fixture" --backup-only
             run_case sector-storage-backup --features selftest-sector-storage --initrd "$storage_fixture" \
               --expect '[vfs] filesystem interface verified: directory, file, length and EOF' \
+              --expect '[vfs] shared FAT32 file retained its mount: contents and EOF verified' \
               --expect '[storage] GPT/FAT32 sector read verified (Backup GPT)'
             python3 tests/storage/make_fixture.py --raw "$KITTY_TEST_DISK"
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
               run_case virtio-storage-primary --features selftest-virtio-storage \
               --expect '[vfs] filesystem interface verified: directory, file, length and EOF' \
+              --expect '[vfs] shared FAT32 file retained its mount: contents and EOF verified' \
               --expect '[storage] virtio GPT/FAT32 read verified (Primary GPT), DMA freed after reset'
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
               run_case virtio-persistent-primary --cpus 4 --features selftest-virtio-persistent \
               --expect '[sched] SMP self-test passed: 4 CPUs schedule' \
               --expect '[storage] persistent virtio readers completed: 2' \
+              --expect '[vfs] shared FAT32 file retained its mount: contents and EOF verified' \
               --expect '[storage] persistent virtio GPT/FAT32 verified after process self-tests (Primary GPT), DMA freed after reset'
             python3 tests/storage/make_fixture.py --raw "$KITTY_TEST_DISK" --backup-only
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
               run_case virtio-storage-backup --features selftest-virtio-storage \
               --expect '[vfs] filesystem interface verified: directory, file, length and EOF' \
+              --expect '[vfs] shared FAT32 file retained its mount: contents and EOF verified' \
               --expect '[storage] virtio GPT/FAT32 read verified (Backup GPT), DMA freed after reset'
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
               run_case virtio-persistent-backup --cpus 4 --features selftest-virtio-persistent \
               --expect '[sched] SMP self-test passed: 4 CPUs schedule' \
               --expect '[storage] persistent virtio readers completed: 2' \
+              --expect '[vfs] shared FAT32 file retained its mount: contents and EOF verified' \
               --expect '[storage] persistent virtio GPT/FAT32 verified after process self-tests (Backup GPT), DMA freed after reset'
             truncate -s 0 "$KITTY_TEST_DISK"
             truncate -s 2M "$KITTY_TEST_DISK"

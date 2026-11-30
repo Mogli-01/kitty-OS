@@ -74,11 +74,20 @@ pub(super) fn verify(device: impl ReadSectors) -> Result<HeaderCopy, &'static st
         .map_err(|_| "missing test partition")?;
     let volume = Fat32::mount(partition).map_err(|_| "cannot mount FAT32")?;
     verify_file(&volume)?;
+    let volume = alloc::sync::Arc::new(volume);
+    let file = volume
+        .open_shared("/KITTY.TXT")
+        .map_err(|_| "cannot open shared file")?;
+    drop(volume);
+    verify_open_file(file)?;
+    crate::console::debug_print(format_args!(
+        "[vfs] shared FAT32 file retained its mount: contents and EOF verified\n"
+    ));
     Ok(copy)
 }
 
 fn verify_file(fs: &impl kitty_vfs::FileSystem) -> Result<(), &'static str> {
-    use kitty_vfs::{EntryInfo, Kind, ReadOnlyFile};
+    use kitty_vfs::{EntryInfo, Kind};
 
     let mut found = false;
     for entry in fs.read_dir("/").map_err(|_| "cannot list test directory")? {
@@ -90,7 +99,15 @@ fn verify_file(fs: &impl kitty_vfs::FileSystem) -> Result<(), &'static str> {
     if !found {
         return Err("test file missing from VFS directory");
     }
-    let mut file = fs.open("/KITTY.TXT").map_err(|_| "cannot open test file")?;
+    let file = fs.open("/KITTY.TXT").map_err(|_| "cannot open test file")?;
+    verify_open_file(file)?;
+    crate::console::debug_print(format_args!(
+        "[vfs] filesystem interface verified: directory, file, length and EOF\n"
+    ));
+    Ok(())
+}
+
+fn verify_open_file(mut file: impl kitty_vfs::ReadOnlyFile) -> Result<(), &'static str> {
     if file.len() != (2 * SECTOR_BYTES + 4) as u64 || file.is_empty() {
         return Err("unexpected VFS file length");
     }
@@ -109,9 +126,6 @@ fn verify_file(fs: &impl kitty_vfs::FileSystem) -> Result<(), &'static str> {
     if file.read_at(eof, &mut data) != Ok(0) {
         return Err("read past the end of the test file");
     }
-    crate::console::debug_print(format_args!(
-        "[vfs] filesystem interface verified: directory, file, length and EOF\n"
-    ));
     Ok(())
 }
 

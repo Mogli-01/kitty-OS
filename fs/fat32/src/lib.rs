@@ -3,6 +3,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
+use alloc::sync::Arc;
+
 mod layout;
 mod name;
 
@@ -89,6 +93,17 @@ impl<R: ReadAt> Fat32<R> {
             current: cluster,
             index: 0,
             size,
+        })
+    }
+
+    /// Opens a validated file while retaining shared ownership of the mount.
+    /// Each read uses an independent cursor; no lock is held across I/O.
+    pub fn open_shared(self: &Arc<Self>, path: &str) -> Result<SharedFile<R>, Error> {
+        let file = self.open(path)?;
+        Ok(SharedFile {
+            fs: Arc::clone(self),
+            start: file.start,
+            size: file.size,
         })
     }
 
@@ -301,6 +316,38 @@ impl<R: ReadAt> Iterator for ReadDir<'_, R> {
                 Some(Err(error))
             }
         }
+    }
+}
+
+/// A file that retains its mount and can be read concurrently by offset.
+/// The source must remain stable, just as for a borrowed file. Opening
+/// validates the chain once; reads never repeat directory or GPT lookup.
+pub struct SharedFile<R> {
+    fs: Arc<Fat32<R>>,
+    start: u32,
+    size: u32,
+}
+
+impl<R: ReadAt> SharedFile<R> {
+    pub fn len(&self) -> u32 {
+        self.size
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.size == 0
+    }
+
+    /// A separate cursor for every call avoids shared mutable state. A
+    /// source error may partly change the output; only consume it on success.
+    pub fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<usize, Error> {
+        File {
+            fs: &self.fs,
+            start: self.start,
+            current: self.start,
+            index: 0,
+            size: self.size,
+        }
+        .read_at(offset, out)
     }
 }
 
