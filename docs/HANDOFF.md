@@ -3553,3 +3553,56 @@ Formato:
   head e merge em main autorizado pelo utilizador. Voltar a verificar
   main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
   por processo continuam nas etapas seguintes. Hardware real não testado.
+
+### [2026-11-30] — CLAUDE (Fase 12b: canais de mensagens)
+- **Feito:**
+  - objeto CHANNEL (`proc/channel.rs`) e syscalls 19–21: `channel_create`, `channel_send`, `channel_recv`. Tipo 8 no `handle_info`; erro novo `-14 E_CLOSED`;
+  - transferência de handles segundo a D-058: `TRANSFER`, o handle sai do emissor, os direitos só diminuem, tudo ou nada;
+  - limites: 512 B, 8 handles, 16 mensagens por sentido, 256 canais;
+  - a libertação de cadeias de canais é feita sem recursão (D-075);
+  - autoteste em cada arranque (marcador `[ipc] self-test passed`).
+- **Testes locais (UEFI):** debug e release, com 1 e 4 CPUs, `test-memory`, o scheduler com o temporizador do local APIC, `selftest-xapic`, `selftest-preempt` e `selftest-sched-priority`. Experiências negativas apanhadas: direitos a mais, kill sem acordar, sem a regra contra ciclos, e o cemitério antigo (o kernel pendurava). BIOS não testado localmente.
+- **Revisão de segurança:** 1 problema alto, 1 médio e 2 baixos, todos corrigidos (D-075):
+  - **alto:** um deadlock no cemitério com uma cadeia de canais;
+  - **médio:** ciclos que prendiam objetos para sempre, agora impossíveis;
+  - **baixos:** objetos largados com a tabela de handles presa, e o `wake_all` global.
+  - Ativei `significant_drop_in_scrutinee` e marquei os guardas dos locks. O lint encontrou ainda o `WaitQueue::wake_all`, que segurava o lock da fila durante cada `wake`; também ficou corrigido.
+  - **2.ª revisão:** os 4 problemas confirmados como corrigidos. Encontrou mais 1 médio (um underflow na contagem `carrying`, que dava pânico em debug), já corrigido com contas exatas e saturadas, e 2 baixos de documentação (a ordem dos locks e tirar `TRANSFER` às cópias de pontas).
+- **PRs abertos:** este (`claude/fase12b-canais`).
+- **Proteções de segurança alteradas:** os handles passam a poder mudar de processo depois do arranque, sempre com `TRANSFER` e só para menos direitos.
+- **Próximo passo para o Codex:**
+  - syscalls 19–21 e `E_CLOSED` no `kitty-syscall`;
+  - fuzzing dos canais;
+  - na ronda de red team da Fase 12: tentar escalar direitos, prender handles numa fila cheia, ou fazer ciclos de canais.
+- **Avisos:**
+  - sem `unsafe` novo;
+  - sem ciclos: uma ponta que está dentro de uma mensagem não recebe pontas até ser entregue (`E_BUSY`); está em INTERFACES.md;
+  - **armadilha local:** depois de uma experiência negativa, repor o ficheiro com `Move-Item` mantém a data antiga e o cargo reutiliza o binário estragado. É preciso fazer `touch` ao ficheiro.
+
+### [2026-11-30] — CODEX (mudança de leitor INPUT por canal)
+
+- **Feito** — uma transferência de INPUT limpa a fila do leitor anterior
+  antes de publicar a mensagem no canal, como no caminho de `process_spawn`.
+  A limpeza ocorre após a validação e a remoção dos handles, fora dos locks
+  da tabela e do espaço de endereços.
+- **Validação local** — autotestes de INPUT e IPC em QEMU 10.0.13, UEFI
+  debug e BIOS release com quatro CPUs. Fmt e Clippy do kernel com
+  todas as features passaram.
+- **Integração** — complemento ao #162. Sem alterações à ABI,
+  às permissões de transferência ou a código `unsafe`.
+
+### [2026-11-30] — CODEX (reservas nas filas IPC)
+
+- **Feito** — `channel_send` reserva espaço na fila antes de mover
+  handles. `channel_recv` reserva os slots na tabela antes de retirar
+  a mensagem e usa buffers fixos para instalar ou fechar handles.
+  Uma falha de reserva deixa a mensagem disponível para nova tentativa.
+  Um fecho da ponta só devolve `E_CLOSED` ao emissor enquanto os handles
+  ainda lhe pertencem. Se o fecho coincidir com um envio já aceite, a
+  mensagem pode ser descartada e o resultado do envio é sucesso.
+- **Validação local** — QEMU 10.0.13 em UEFI debug e BIOS release
+  com quatro CPUs. Fmt, Clippy do kernel com todas as features e os
+  autotestes de IPC passaram.
+- **Integração** — assenta no #171, na cadeia do #162. A ordem dos
+  locks continua tabela → canal. Não há drops de objetos enquanto a
+  tabela está presa, novos blocos `unsafe` ou mudanças de ABI.

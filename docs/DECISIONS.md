@@ -1728,3 +1728,38 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
   - também fica uma página de guarda **antes** de um mapeamento que siga outra coisa já mapeada;
   - **fica para a Fase 15:** um processo pode ocupar sozinho os 64 MiB do sistema (por handles ou por mapeamentos que mantêm os objetos vivos). A quota por processo/utilizador tem de contar também os objetos que só os mapeamentos mantêm vivos.
 - **A seguir (12b):** canais de mensagens com transferência de handles (D-058).
+
+### D-075 — Fase 12b: canais de mensagens com transferência de handles (2026-11-30, CLAUDE)
+- **Objeto:** um CHANNEL tem duas pontas (`Endpoint`) e uma fila por sentido. `channel_create` não recebe handle: tal como o `mem_create` (D-074), cria objetos novos, só do chamador.
+- **Mensagens copiadas:** o corpo (até 512 B) e a lista de handles são copiados **uma vez** para o kernel e só depois validados. O emissor não consegue mudá-los depois da validação (não há TOCTOU). Dados grandes vão por um MEMORY passado na mensagem.
+- **Transferência (D-058):**
+  - cada handle precisa de `TRANSFER` e sai do emissor;
+  - os direitos só podem diminuir;
+  - tudo ou nada: primeiro valida-se a lista inteira, só depois se tiram os handles;
+  - recusa-se enviar uma ponta do próprio canal, a forma mais simples de um canal se manter vivo sozinho;
+  - recusa-se enviar um DISPLAY que o emissor tenha mapeado.
+- **Lugar reservado antes de tirar os handles:** o `send` reserva primeiro um lugar na fila do outro lado. Assim, uma fila cheia (`E_AGAIN`) nunca leva os handles do emissor, e o `send` nunca bloqueia.
+- **Bloqueio:** só o `recv` bloqueia, numa fila de espera **de cada lado de cada canal**, acordada pelo `send` para esse lado e pelo fecho da outra ponta. O processo guarda o canal em que espera (`channel_wait`), e o `kill` acorda esse canal. O `kill` primeiro marca o processo e só depois lê o canal, e a condição de espera inclui `is_killed`, por isso nunca se perde.
+- **Sem ciclos:** uma ponta dentro de uma mensagem está "em voo".
+  - Mensagens que levam pontas são recusadas (`E_BUSY`) para um lado cuja ponta esteja em voo.
+  - Uma ponta cuja fila tenha mensagens com pontas não pode ser enviada (`E_BUSY`).
+  - As duas contagens vivem sob o mesmo lock do canal e nunca são as duas diferentes de zero.
+  - Assim, uma ponta que guarda outra está sempre na tabela de algum processo e é fechada quando ele acaba. Um ciclo perdido manteria vivos para sempre MEMORY, PROCESS ou os grants únicos INPUT/DISPLAY.
+  - Consequência: uma ponta em voo (ou com uma cópia por `DUP` em voo) não recebe pontas até ser entregue. Quem tem uma cópia com `TRANSFER` pode fazer isto de propósito e bloquear esse lado (deixando a cópia numa fila que nunca é lida). Por isso, ao dar cópias de uma ponta, tira-se o `TRANSFER`.
+  - As contagens são exatas. O fecho de uma ponta desconta só as mensagens que enterra, e cada desconto é saturado: um erro de contas nunca vira um pânico do kernel. A 2.ª revisão encontrou um underflow quando o outro lado fechava a meio de um `send` falhado.
+- **Libertar sem recursão:** uma mensagem pode levar uma ponta cuja fila tem mensagens. As pontas fechadas entregam as mensagens a um "cemitério", esvaziado por um ciclo com profundidade 1. Quem chega enquanto outro esvazia limita-se a acrescentar.
+- **Ordem dos locks:** espaço de endereços → tabela de handles → estado de **um** canal de cada vez (o `take_for_transfer` marca as pontas em voo com a tabela tomada). Nunca o contrário: nenhum caminho toma a tabela ou o espaço com o estado de um canal tomado, e nenhuma `Message` ou `Endpoint` é largada debaixo da tabela ou do estado de um canal. O estado do canal é um `IrqSpinLock` (o `wait_until` só aceita esses na condição).
+- **Limites:** 512 B e 8 handles por mensagem, 16 mensagens por sentido, 256 canais no sistema.
+- Revisão de segurança da 12b (1 problema alto, 1 médio e 2 baixos, todos corrigidos):
+  - **alto:** no cemitério, `while let Some(m) = GRAVEYARD.lock().pop_front()` mantinha o lock preso durante o corpo do ciclo. Uma cadeia de canais bloqueava o CPU (com 5 syscalls, sem privilégios). Corrigido: o lock é largado numa instrução própria. Há um autoteste com uma cadeia, que antes pendurava o kernel;
+  - **lint:** os guardas do `SpinLock` e do `IrqSpinLock` passaram a ter `#[clippy::has_significant_drop]` e o crate tem `deny(clippy::significant_drop_in_scrutinee)`. O lint encontrou também o `WaitQueue::wake_all`, que mantinha o lock da fila durante cada `wake` (contra o que a própria documentação dizia), e dois casos sem efeito, todos corrigidos;
+  - **médio:** os ciclos de canais prendiam objetos para sempre. Corrigido com a regra "sem ciclos" acima;
+  - **baixo:** os objetos recusados pela tabela de handles passam a ser largados fora do lock (`insert_or_return`);
+  - **baixo:** a fila de espera global passou a ser uma por lado de cada canal, para um `send` não acordar todos os receptores do sistema.
+- **Autoteste em cada arranque**, em Ring 3:
+  - um processo percorre todas as regras e erros;
+  - um receptor bloqueado em `recv` recebe um MEMORY de outro processo e lê o que este escreveu;
+  - um processo bloqueado em `recv` pode ser morto;
+  - uma cadeia (uma ponta com mensagens por ler, dentro da fila de outra) é fechada sem pendurar o kernel, e as duas regras contra ciclos dão `E_BUSY`;
+  - no fim, todos os canais foram libertados.
+  - Experiências negativas feitas à mão: aceitar direitos a mais e não acordar os receptores no `kill` são ambos apanhados.

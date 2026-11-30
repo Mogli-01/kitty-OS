@@ -125,12 +125,19 @@ impl WaitQueue {
     /// never nested).
     pub fn wake_all(&self) -> usize {
         let mut woken = 0;
-        while let Some(id) = self.waiters.lock().pop_front() {
+        loop {
+            // Its own statement, so the queue lock is really released
+            // before `wake` (a `while let` would keep the guard through the
+            // body and nest queue -> SCHED; found by the
+            // `significant_drop_in_scrutinee` lint in 12b).
+            let next = self.waiters.lock().pop_front();
+            let Some(id) = next else {
+                return woken;
+            };
             if super::wake(id) {
                 woken += 1;
             }
         }
-        woken
     }
 
     /// Number of threads registered on the queue.

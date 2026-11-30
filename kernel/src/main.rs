@@ -21,6 +21,9 @@
 #![deny(clippy::missing_safety_doc)]
 #![deny(clippy::multiple_unsafe_ops_per_block)]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
+// A lock guard in a `match`/`while let` scrutinee lives through the body
+// (the 12b graveyard deadlock): make that visible.
+#![deny(clippy::significant_drop_in_scrutinee)]
 
 extern crate alloc;
 
@@ -430,6 +433,9 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
             );
             kprintln!(
                 "[shm] self-test passed: MEMORY shared between two processes, read-only handle cannot write, every page freed"
+            );
+            kprintln!(
+                "[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable"
             );
         }
         Err(why) => panic!("user-mode self-test failed: {}", why),
