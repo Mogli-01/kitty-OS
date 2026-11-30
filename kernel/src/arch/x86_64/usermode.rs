@@ -747,6 +747,80 @@ kitty_ut_chan_start:
     xor r8d, r8d
     syscall
     mov [r12 + 144], rax
+    // Cycles and chains (security review of 12b).
+    mov eax, 19
+    syscall
+    mov [r12 + 1536], eax
+    shr rax, 32
+    mov [r12 + 1544], eax
+    mov eax, 19
+    syscall
+    mov [r12 + 1552], eax
+    shr rax, 32
+    mov [r12 + 1560], eax
+    mov eax, 20
+    mov edi, [r12 + 1552]
+    lea rsi, [r12 + 0x200]
+    mov edx, 1
+    xor r10d, r10d
+    mov r8d, 0
+    syscall
+    mov [r12 + 152], rax
+    mov eax, [r12 + 1560]
+    mov [r12 + 1792], eax
+    mov dword ptr [r12 + 1796], 11
+    mov eax, 20
+    mov edi, [r12 + 1536]
+    lea rsi, [r12 + 0x200]
+    mov edx, 1
+    lea r10, [r12 + 1792]
+    mov r8d, 1
+    syscall
+    mov [r12 + 160], rax
+    mov eax, 19
+    syscall
+    mov [r12 + 1568], eax
+    shr rax, 32
+    mov [r12 + 1576], eax
+    mov eax, [r12 + 1568]
+    mov [r12 + 1808], eax
+    mov dword ptr [r12 + 1812], 11
+    mov eax, 20
+    mov edi, [r12 + 1552]
+    lea rsi, [r12 + 0x200]
+    mov edx, 1
+    lea r10, [r12 + 1808]
+    mov r8d, 1
+    syscall
+    mov [r12 + 168], rax
+    mov eax, 19
+    syscall
+    mov [r12 + 1584], eax
+    shr rax, 32
+    mov [r12 + 1592], eax
+    mov eax, 20
+    mov edi, [r12 + 1584]
+    lea rsi, [r12 + 0x200]
+    mov edx, 1
+    lea r10, [r12 + 1808]
+    mov r8d, 1
+    syscall
+    mov [r12 + 176], rax
+    mov eax, [r12 + 1592]
+    mov [r12 + 1824], eax
+    mov dword ptr [r12 + 1828], 11
+    mov eax, 20
+    mov edi, [r12 + 1536]
+    lea rsi, [r12 + 0x200]
+    mov edx, 1
+    lea r10, [r12 + 1824]
+    mov r8d, 1
+    syscall
+    mov [r12 + 184], rax
+    mov eax, 2
+    mov edi, [r12 + 0x608]
+    syscall
+    mov [r12 + 192], rax
     mov eax, 0
     mov edi, 11
     syscall

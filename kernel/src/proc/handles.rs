@@ -171,19 +171,25 @@ impl HandleTable {
 
     /// Adds a handle for `object` with `rights`; returns its number.
     pub fn insert(&mut self, object: Object, rights: Rights) -> Result<u32, HandleError> {
-        let entry = Some(Entry { object, rights });
+        self.insert_or_return(object, rights)
+            .map_err(|_| HandleError::Full)
+    }
+
+    /// Like [`Self::insert`], but a refused object comes back to the caller,
+    /// who drops it after releasing the table's lock (dropping an endpoint
+    /// or a process can take other locks and free memory).
+    pub fn insert_or_return(&mut self, object: Object, rights: Rights) -> Result<u32, Object> {
         if let Some(index) = self.slots.iter().position(|s| s.entry.is_none()) {
             let slot = &mut self.slots[index];
-            slot.entry = entry;
+            slot.entry = Some(Entry { object, rights });
             return Ok(Self::encode(index, slot.generation));
         }
-        if self.slots.len() >= MAX_HANDLES {
-            return Err(HandleError::Full);
+        if self.slots.len() >= MAX_HANDLES || self.slots.try_reserve(1).is_err() {
+            return Err(object);
         }
-        self.slots.try_reserve(1).map_err(|_| HandleError::Full)?;
         self.slots.push(Slot {
             generation: 0,
-            entry,
+            entry: Some(Entry { object, rights }),
         });
         Ok(Self::encode(self.slots.len() - 1, 0))
     }

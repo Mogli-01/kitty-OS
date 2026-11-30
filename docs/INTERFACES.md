@@ -1078,7 +1078,11 @@ Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, ini
 - **Recusas:**
   - uma ponta do próprio canal não pode viajar nele (`E_INVAL`);
   - um DISPLAY mapeado pelo emissor não sai (`E_BUSY`, como no `process_spawn`);
-  - handle repetido na lista (`E_INVAL`).
+  - handle repetido na lista (`E_INVAL`);
+  - **sem ciclos (`E_BUSY`):**
+    - mensagens com pontas de canal não vão para um lado cuja ponta esteja dentro de outra mensagem ("em voo");
+    - uma ponta com mensagens com pontas na fila não pode ser enviada.
+    Na prática: passa-se primeiro a ponta e só depois se manda o que ela deve receber, ou espera-se que seja entregue.
 - **Filas:**
   - 16 mensagens por sentido. Com a fila cheia, `send` devolve `E_AGAIN` e nunca bloqueia;
   - as mensagens já enviadas continuam a poder ser lidas depois de o emissor fechar a sua ponta. Só quando a fila está vazia é que `recv` devolve `E_CLOSED`;
@@ -1088,7 +1092,6 @@ Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, ini
   - se não houver lugar na tabela de handles, devolve `E_NOMEM` e a mensagem também fica;
   - se um ponteiro de user for inválido, a mensagem perde-se (`E_FAULT`), e os handles inseridos são fechados outra vez;
   - um processo morto enquanto espera em `recv` acaba na mesma.
-- **Limite conhecido:** dois canais cujas pontas fiquem nas filas um do outro mantêm-se vivos (um ciclo). Essa fuga está limitada pelos 256 canais e pelo tamanho das filas.
 - **Marcador:** `[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable`, em cada arranque.
 
 ### INPUT: `input::push` e `input_read` (Fase 6e) — INSTÁVEL

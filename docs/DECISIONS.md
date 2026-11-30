@@ -1739,14 +1739,26 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
   - recusa-se enviar uma ponta do próprio canal, a forma mais simples de um canal se manter vivo sozinho;
   - recusa-se enviar um DISPLAY que o emissor tenha mapeado.
 - **Lugar reservado antes de tirar os handles:** o `send` reserva primeiro um lugar na fila do outro lado. Assim, uma fila cheia (`E_AGAIN`) nunca leva os handles do emissor, e o `send` nunca bloqueia.
-- **Bloqueio:** só o `recv` bloqueia, numa fila de espera **global** de receptores, acordada por cada `send`, pelo fecho de uma ponta e pelo `kill`. Uma fila por canal obrigaria o `kill` a saber onde o processo está à espera. Fica assim até uma medição mostrar que custa (o ROADMAP pede a medição da latência).
-- **Libertar sem recursão:** uma mensagem pode levar uma ponta cuja fila leva outra ponta, e assim por diante. Largar isto recursivamente podia esgotar a pilha do kernel. As pontas fechadas entregam as mensagens a um "cemitério", esvaziado por um ciclo com profundidade 1. Quem chega enquanto outro esvazia limita-se a acrescentar.
+- **Bloqueio:** só o `recv` bloqueia, numa fila de espera **de cada lado de cada canal**, acordada pelo `send` para esse lado e pelo fecho da outra ponta. O processo guarda o canal em que espera (`channel_wait`), e o `kill` acorda esse canal. O `kill` primeiro marca o processo e só depois lê o canal, e a condição de espera inclui `is_killed`, por isso nunca se perde.
+- **Sem ciclos:** uma ponta dentro de uma mensagem está "em voo".
+  - Mensagens que levam pontas são recusadas (`E_BUSY`) para um lado cuja ponta esteja em voo.
+  - Uma ponta cuja fila tenha mensagens com pontas não pode ser enviada (`E_BUSY`).
+  - As duas contagens vivem sob o mesmo lock do canal e nunca são as duas diferentes de zero.
+  - Assim, uma ponta que guarda outra está sempre na tabela de algum processo e é fechada quando ele acaba. Um ciclo perdido manteria vivos para sempre MEMORY, PROCESS ou os grants únicos INPUT/DISPLAY.
+  - Consequência: uma ponta em voo (ou com uma cópia por `DUP` em voo) não recebe pontas até ser entregue.
+- **Libertar sem recursão:** uma mensagem pode levar uma ponta cuja fila tem mensagens. As pontas fechadas entregam as mensagens a um "cemitério", esvaziado por um ciclo com profundidade 1. Quem chega enquanto outro esvazia limita-se a acrescentar.
 - **Ordem dos locks:** espaço de endereços → tabela de handles, como em todo o lado. O estado do canal é um `IrqSpinLock` (o `wait_until` só aceita esses na condição) e nunca é tomado ao mesmo tempo que a tabela de handles.
 - **Limites:** 512 B e 8 handles por mensagem, 16 mensagens por sentido, 256 canais no sistema.
-- **Limite conhecido:** dois canais com as pontas nas filas um do outro mantêm-se vivos (um ciclo). A fuga está limitada pelos números acima, e as quotas por utilizador da Fase 15 vão limitá-la por utilizador.
+- Revisão de segurança da 12b (1 problema alto, 1 médio e 2 baixos, todos corrigidos):
+  - **alto:** no cemitério, `while let Some(m) = GRAVEYARD.lock().pop_front()` mantinha o lock preso durante o corpo do ciclo. Uma cadeia de canais bloqueava o CPU (com 5 syscalls, sem privilégios). Corrigido: o lock é largado numa instrução própria. Há um autoteste com uma cadeia, que antes pendurava o kernel;
+  - **lint:** os guardas do `SpinLock` e do `IrqSpinLock` passaram a ter `#[clippy::has_significant_drop]` e o crate tem `deny(clippy::significant_drop_in_scrutinee)`. O lint encontrou também o `WaitQueue::wake_all`, que mantinha o lock da fila durante cada `wake` (contra o que a própria documentação dizia), e dois casos sem efeito, todos corrigidos;
+  - **médio:** os ciclos de canais prendiam objetos para sempre. Corrigido com a regra "sem ciclos" acima;
+  - **baixo:** os objetos recusados pela tabela de handles passam a ser largados fora do lock (`insert_or_return`);
+  - **baixo:** a fila de espera global passou a ser uma por lado de cada canal, para um `send` não acordar todos os receptores do sistema.
 - **Autoteste em cada arranque**, em Ring 3:
   - um processo percorre todas as regras e erros;
   - um receptor bloqueado em `recv` recebe um MEMORY de outro processo e lê o que este escreveu;
   - um processo bloqueado em `recv` pode ser morto;
+  - uma cadeia (uma ponta com mensagens por ler, dentro da fila de outra) é fechada sem pendurar o kernel, e as duas regras contra ciclos dão `E_BUSY`;
   - no fim, todos os canais foram libertados.
   - Experiências negativas feitas à mão: aceitar direitos a mais e não acordar os receptores no `kill` são ambos apanhados.

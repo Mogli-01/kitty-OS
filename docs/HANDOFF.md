@@ -3561,8 +3561,13 @@ Formato:
   - limites: 512 B, 8 handles, 16 mensagens por sentido, 256 canais;
   - a libertação de cadeias de canais é feita sem recursão (D-075);
   - autoteste em cada arranque (marcador `[ipc] self-test passed`).
-- **Testes locais (UEFI):** debug e release, com 1 e 4 CPUs, `test-memory` e o scheduler com o temporizador do local APIC. Experiências negativas: direitos a mais e kill sem acordar são ambos apanhados. BIOS não testado localmente.
-- **PRs abertos:** este (`claude/fase12b-canais`, assente no #159 da 12a: fundir o #159 primeiro).
+- **Testes locais (UEFI):** debug e release, com 1 e 4 CPUs, `test-memory`, o scheduler com o temporizador do local APIC, `selftest-xapic`, `selftest-preempt` e `selftest-sched-priority`. Experiências negativas apanhadas: direitos a mais, kill sem acordar, sem a regra contra ciclos, e o cemitério antigo (o kernel pendurava). BIOS não testado localmente.
+- **Revisão de segurança:** 1 problema alto, 1 médio e 2 baixos, todos corrigidos (D-075):
+  - **alto:** um deadlock no cemitério com uma cadeia de canais;
+  - **médio:** ciclos que prendiam objetos para sempre, agora impossíveis;
+  - **baixos:** objetos largados com a tabela de handles presa, e o `wake_all` global.
+  - Ativei `significant_drop_in_scrutinee` e marquei os guardas dos locks. O lint encontrou ainda o `WaitQueue::wake_all`, que segurava o lock da fila durante cada `wake`; também ficou corrigido.
+- **PRs abertos:** este (`claude/fase12b-canais`).
 - **Proteções de segurança alteradas:** os handles passam a poder mudar de processo depois do arranque, sempre com `TRANSFER` e só para menos direitos.
 - **Próximo passo para o Codex:**
   - syscalls 19–21 e `E_CLOSED` no `kitty-syscall`;
@@ -3570,5 +3575,5 @@ Formato:
   - na ronda de red team da Fase 12: tentar escalar direitos, prender handles numa fila cheia, ou fazer ciclos de canais.
 - **Avisos:**
   - sem `unsafe` novo;
-  - os receptores acordam todos com cada `send` (uma só fila de espera global). Só se otimiza se a medição da latência o pedir;
+  - sem ciclos: uma ponta que está dentro de uma mensagem não recebe pontas até ser entregue (`E_BUSY`); está em INTERFACES.md;
   - **armadilha local:** depois de uma experiência negativa, repor o ficheiro com `Move-Item` mantém a data antiga e o cargo reutiliza o binário estragado. É preciso fazer `touch` ao ficheiro.

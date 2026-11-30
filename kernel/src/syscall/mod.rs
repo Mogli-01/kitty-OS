@@ -216,12 +216,12 @@ fn user_err(e: UserError) -> i64 {
 /// is released before returning (never held across copies or blocking).
 fn console_handle(process: &Process, handle: u64, needed: Rights) -> Result<(), i64> {
     let handle = u32::try_from(handle).map_err(|_| E_BADHANDLE)?;
-    match process
+    let object = process
         .handles()
         .lock()
         .check(handle, needed)
-        .map_err(handle_err)?
-    {
+        .map_err(handle_err)?;
+    match object {
         Object::Console => Ok(()),
         // A handle of another type: the call does not apply to it.
         _ => Err(E_INVAL),

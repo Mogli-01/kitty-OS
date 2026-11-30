@@ -98,6 +98,9 @@ pub struct Process {
     exit_code: AtomicI32,
     /// Its handles (D-051). Never held across a user copy or a block.
     handles: SpinLock<HandleTable>,
+    /// The channel its thread is blocked on in `channel_recv`, so `kill`
+    /// can wake it (Phase 12b).
+    channel_wait: crate::sync::IrqSpinLock<Option<Arc<channel::Channel>>>,
 }
 
 static NEXT_PID: AtomicU32 = AtomicU32::new(1);
@@ -182,6 +185,7 @@ impl Process {
             status: AtomicU32::new(STATUS_RUNNING),
             exit_code: AtomicI32::new(0),
             handles: SpinLock::new(handles),
+            channel_wait: crate::sync::IrqSpinLock::new(None),
         }))
     }
 
@@ -266,7 +270,11 @@ impl Process {
         self.kill.store(true, Ordering::Release);
         crate::console::wake_input_readers();
         crate::input::wake_readers();
-        channel::wake_receivers();
+        // Cloned out of the lock: waking takes the scheduler's lock.
+        let waiting = self.channel_wait.lock().clone();
+        if let Some(channel) = waiting {
+            channel.wake_all();
+        }
     }
 
     /// Whether [`Process::kill`] was called (blocking calls give up).

@@ -768,7 +768,9 @@ pub fn shared_memory() -> Result<u64, &'static str> {
 /// and a process blocked there can be killed. Returns the count of live
 /// channels from before, for `run` to check once the processes are gone.
 pub fn channels() -> Result<usize, &'static str> {
-    use crate::syscall::errno::{E_AGAIN, E_BADHANDLE, E_CLOSED, E_INVAL, E_PERM, E_TOOBIG};
+    use crate::syscall::errno::{
+        E_AGAIN, E_BADHANDLE, E_BUSY, E_CLOSED, E_INVAL, E_PERM, E_TOOBIG,
+    };
     let before = super::channel::live();
     let image = |program| {
         build_test_elf(
@@ -847,6 +849,19 @@ pub fn channels() -> Result<usize, &'static str> {
     }
     if w(14) != 0 || w(16) != 0 {
         return Err("closing an endpoint failed");
+    }
+    // Cycles cannot form, and closing a chain does not hang.
+    if w(19) != 0 || w(20) != 0 || w(22) != 0 {
+        return Err("a legal send in the chain test failed");
+    }
+    if w(21) != E_BUSY {
+        return Err("a channel was sent to an endpoint in flight");
+    }
+    if w(23) != E_BUSY {
+        return Err("an endpoint holding queued channels was sent");
+    }
+    if w(24) != 0 {
+        return Err("closing the head of a chain failed");
     }
     if solo.peek_u64(DATA_BASE + 0x400) != Some(0x6f_6c6c_6568) {
         return Err("the message body did not arrive");

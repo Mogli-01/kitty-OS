@@ -21,6 +21,9 @@
 #![deny(clippy::missing_safety_doc)]
 #![deny(clippy::multiple_unsafe_ops_per_block)]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
+// A lock guard in a `match`/`while let` scrutinee lives through the body
+// (the 12b graveyard deadlock): make that visible.
+#![deny(clippy::significant_drop_in_scrutinee)]
 
 extern crate alloc;
 

@@ -10,6 +10,15 @@
 //! - a DISPLAY that the sender has mapped cannot leave (as in
 //!   `process_spawn`).
 //!
+//! **No cycles** (security review of 12b): an endpoint inside a message is
+//! "in flight". Messages carrying endpoints are refused (`E_BUSY`) towards
+//! a side whose endpoint is in flight, and an endpoint whose queue holds
+//! such messages cannot be sent. Both counts live under the same channel
+//! lock, so they are never non-zero together: every endpoint that holds
+//! another one sits in some process's table and is closed when that
+//! process ends. A leaked cycle would otherwise keep MEMORY, PROCESS or
+//! the INPUT/DISPLAY grants alive for the rest of the boot.
+//!
 //! Queues are bounded ([`QUEUE`] messages per direction, [`MAX_CHANNELS`]
 //! channels in the system): a full queue is `E_AGAIN`, never a block in
 //! `send`. `recv` blocks unless asked not to; a closed peer is `E_CLOSED`
@@ -20,10 +29,8 @@
 //! kernel stack, so closed endpoints hand their messages to [`GRAVEYARD`],
 //! emptied by a loop (depth one, whatever the chain).
 //!
-//! **Known limit:** two channels whose endpoints sit in each other's
-//! queues keep each other alive (a cycle). That leak is bounded by
-//! [`MAX_CHANNELS`] and the queue sizes; the per-user quotas of Phase 15
-//! will bound it per user.
+//! **Waking:** each side has its own wait queue; `kill` wakes the channel
+//! the process is blocked on (`Process::channel_wait`).
 
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -56,8 +63,6 @@ pub const RIGHTS: Rights = Rights::READ
 pub const RECV_NONBLOCK: u64 = 1;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
-/// Every blocked receiver waits here: woken by any send, close or kill.
-static RECEIVERS: WaitQueue = WaitQueue::new();
 /// Messages of closed endpoints, waiting to be dropped by a loop.
 static GRAVEYARD: IrqSpinLock<VecDeque<Message>> = IrqSpinLock::new(VecDeque::new());
 static DRAINING: AtomicBool = AtomicBool::new(false);
@@ -66,6 +71,33 @@ static DRAINING: AtomicBool = AtomicBool::new(false);
 pub struct Message {
     bytes: Vec<u8>,
     handles: Vec<(Object, Rights)>,
+    /// Whether it carries a CHANNEL endpoint (counted in `State::carrying`
+    /// while queued).
+    carries: bool,
+}
+
+impl Message {
+    /// Takes the handles out, ending the "in flight" mark of every endpoint
+    /// among them.
+    fn release(&mut self) -> Vec<(Object, Rights)> {
+        let handles = core::mem::take(&mut self.handles);
+        for (object, _) in &handles {
+            if let Object::Channel(endpoint) = object {
+                let mut state = endpoint.channel.state.lock();
+                let side = endpoint.side;
+                state.in_flight[side] = state.in_flight[side].saturating_sub(1);
+            }
+        }
+        handles
+    }
+}
+
+impl Drop for Message {
+    fn drop(&mut self) {
+        // The handles (maybe endpoints, which `bury` their own queues) are
+        // dropped after every channel lock is released.
+        drop(self.release());
+    }
 }
 
 struct State {
@@ -75,11 +107,27 @@ struct State {
     open: [bool; 2],
     /// Slots taken by sends in progress, per receiving side.
     reserved: [usize; 2],
+    /// Messages (queued or being sent) holding an endpoint of side `s`:
+    /// that endpoint is "in flight".
+    in_flight: [usize; 2],
+    /// Messages (queued or reserved) for side `s` that carry endpoints.
+    carrying: [usize; 2],
 }
 
 /// The shared part of two endpoints.
 pub struct Channel {
     state: IrqSpinLock<State>,
+    /// Receivers blocked on side `s`.
+    waiters: [WaitQueue; 2],
+}
+
+impl Channel {
+    /// Wakes every receiver of both sides (a process waiting here is being
+    /// killed).
+    pub(super) fn wake_all(&self) {
+        self.waiters[0].wake_all();
+        self.waiters[1].wake_all();
+    }
 }
 
 impl Drop for Channel {
@@ -110,11 +158,12 @@ impl Drop for Endpoint {
         let unread = {
             let mut state = self.channel.state.lock();
             state.open[self.side] = false;
+            state.carrying[self.side] = 0;
             core::mem::take(&mut state.queues[self.side])
         };
         bury(unread);
         // A receiver blocked on the other side learns it is closed.
-        RECEIVERS.wake_all();
+        self.channel.waiters[self.peer()].wake_all();
     }
 }
 
@@ -132,9 +181,15 @@ fn bury(messages: VecDeque<Message>) {
             // The drainer will see what we added.
             return;
         }
-        while let Some(message) = GRAVEYARD.lock().pop_front() {
-            // Outside the lock: may close endpoints, which call `bury`
-            // again and return at once (DRAINING is set).
+        loop {
+            // Its own statement: the guard is released **before** the drop
+            // (in a `while let`, the scrutinee's guard would live through
+            // the body, and a nested `bury` would deadlock on it; security
+            // review of 12b).
+            let next = GRAVEYARD.lock().pop_front();
+            let Some(message) = next else { break };
+            // May close endpoints, which call `bury` again and return at
+            // once (DRAINING is set).
             drop(message);
         }
         DRAINING.store(false, Ordering::Release);
@@ -143,11 +198,6 @@ fn bury(messages: VecDeque<Message>) {
             return;
         }
     }
-}
-
-/// Wakes every blocked receiver (a process is being killed).
-pub fn wake_receivers() {
-    RECEIVERS.wake_all();
 }
 
 /// Channels alive now (self-tests).
@@ -172,7 +222,10 @@ fn create() -> Result<(Endpoint, Endpoint), i64> {
             queues: [VecDeque::new(), VecDeque::new()],
             open: [true, true],
             reserved: [0, 0],
+            in_flight: [0, 0],
+            carrying: [0, 0],
         }),
+        waiters: [WaitQueue::new(), WaitQueue::new()],
     });
     Ok((
         Endpoint {
@@ -203,19 +256,28 @@ impl Process {
             return Err(E_NOMEM);
         }
         let (a, b) = create()?;
-        let mut table = self.handles.lock();
-        let first = table
-            .insert(Object::Channel(Arc::new(a)), RIGHTS)
-            .map_err(|_| E_NOMEM)?;
-        match table.insert(Object::Channel(Arc::new(b)), RIGHTS) {
-            Ok(second) => Ok(i64::from(first) | (i64::from(second) << 32)),
-            Err(_) => {
-                let taken = table.take(first);
-                drop(table);
-                drop(taken);
-                Err(E_NOMEM)
+        // Anything refused is dropped after the table lock (security review
+        // of 12b: never drop an endpoint under it).
+        let mut refused = [None, None];
+        let result = {
+            let mut table = self.handles.lock();
+            match table.insert_or_return(Object::Channel(Arc::new(a)), RIGHTS) {
+                Err(object) => {
+                    refused[0] = Some(object);
+                    Err(E_NOMEM)
+                }
+                Ok(first) => match table.insert_or_return(Object::Channel(Arc::new(b)), RIGHTS) {
+                    Ok(second) => Ok(i64::from(first) | (i64::from(second) << 32)),
+                    Err(object) => {
+                        refused[0] = Some(object);
+                        refused[1] = table.take(first).ok().map(|(o, _)| o);
+                        Err(E_NOMEM)
+                    }
+                },
             }
-        }
+        };
+        drop(refused);
+        result
     }
 
     /// `channel_send(h, buf, len, handles, n) -> 0`.
@@ -262,9 +324,18 @@ impl Process {
         }
         let mut handles = Vec::new();
         handles.try_reserve_exact(count).map_err(|_| E_NOMEM)?;
+        // Whether endpoints travel (read-only look; checked again when they
+        // are taken).
+        let carries = {
+            let table = self.handles.lock();
+            grants
+                .iter()
+                .any(|&(h, _)| matches!(table.get(h), Ok((Object::Channel(_), _))))
+        };
 
         // Reserve a place in the peer's queue first, so a full queue never
-        // takes the handles away.
+        // takes the handles away. No cycles (D-075): endpoints never go to
+        // a side whose endpoint is itself in flight.
         let peer = endpoint.peer();
         {
             let mut state = endpoint.channel.state.lock();
@@ -274,53 +345,95 @@ impl Process {
             if state.queues[peer].len() + state.reserved[peer] >= QUEUE {
                 return Err(E_AGAIN);
             }
+            if carries && state.in_flight[peer] > 0 {
+                return Err(E_BUSY);
+            }
             state.reserved[peer] += 1;
+            if carries {
+                state.carrying[peer] += 1;
+            }
         }
-        let taken = self.take_for_transfer(&endpoint, grants, &mut handles);
+        let taken = self.take_for_transfer(&endpoint, grants, carries, &mut handles);
         let mut state = endpoint.channel.state.lock();
         state.reserved[peer] -= 1;
-        // On error nothing was taken: the reservation is already undone.
-        taken?;
-        let message = Message { bytes, handles };
+        if let Err(error) = taken {
+            if carries {
+                state.carrying[peer] -= 1;
+            }
+            return Err(error);
+        }
+        let message = Message {
+            bytes,
+            handles,
+            carries,
+        };
         if !state.open[peer] {
             // Closed meanwhile: the message (and its handles) is dropped.
+            if carries {
+                state.carrying[peer] = state.carrying[peer].saturating_sub(1);
+            }
             drop(state);
             bury(VecDeque::from([message]));
             return Err(E_CLOSED);
         }
         state.queues[peer].push_back(message);
         drop(state);
-        RECEIVERS.wake_all();
+        endpoint.channel.waiters[peer].wake_all();
         Ok(0)
     }
 
-    /// Checks every handle to send, then takes them all out of the table
-    /// (all or none). Address space, then handle table, as everywhere.
+    /// Checks every handle to send, marks the endpoints among them in
+    /// flight, then takes them all out of the table (all or none). Address
+    /// space, then handle table, then a channel's state: never the other
+    /// way round.
     fn take_for_transfer(
         &self,
         endpoint: &Endpoint,
         grants: &[(u32, Rights)],
+        carries: bool,
         out: &mut Vec<(Object, Rights)>,
     ) -> Result<(), i64> {
         let space = self.space.lock();
         let mut table = self.handles.lock();
-        for &(handle, want) in grants {
+        let mut travelling: [Option<Arc<Endpoint>>; MAX_HANDLES] = Default::default();
+        for (slot, &(handle, want)) in travelling.iter_mut().zip(grants) {
             let (object, have) = table.get(handle).map_err(|_| E_BADHANDLE)?;
             if !have.contains(Rights::TRANSFER) || !have.contains(want) {
                 return Err(E_PERM);
             }
-            match &object {
-                Object::Channel(other) if other.same_channel(endpoint) => return Err(E_INVAL),
+            match object {
+                Object::Channel(other) if other.same_channel(endpoint) || !carries => {
+                    return Err(E_INVAL);
+                }
+                Object::Channel(other) => *slot = Some(other),
                 Object::Display(_) if space.as_ref().is_some_and(|s| s.display_is_mapped()) => {
                     return Err(E_BUSY);
                 }
                 _ => {}
             }
         }
+        // An endpoint with endpoints waiting in its queue stays put (no
+        // cycles, D-075); otherwise it is in flight from now on.
+        for (marked, other) in travelling.iter().flatten().enumerate() {
+            let mut state = other.channel.state.lock();
+            if state.carrying[other.side] > 0 {
+                drop(state);
+                for undo in travelling.iter().flatten().take(marked) {
+                    let mut state = undo.channel.state.lock();
+                    state.in_flight[undo.side] -= 1;
+                }
+                return Err(E_BUSY);
+            }
+            state.in_flight[other.side] += 1;
+        }
         for &(handle, want) in grants {
             let (object, _) = table.take(handle).map_err(|_| E_BADHANDLE)?;
             out.push((object, want));
         }
+        drop(table);
+        drop(space);
+        // The clones (never the last references: the table had them).
+        drop(travelling);
         Ok(())
     }
 
@@ -348,6 +461,9 @@ impl Process {
                         return Err(E_NOMEM);
                     }
                     if let Some(message) = state.queues[side].pop_front() {
+                        if message.carries {
+                            state.carrying[side] = state.carrying[side].saturating_sub(1);
+                        }
                         break message;
                     }
                 }
@@ -358,10 +474,15 @@ impl Process {
             if flags & RECV_NONBLOCK != 0 {
                 return Err(E_AGAIN);
             }
-            RECEIVERS.wait_until(|| {
+            // `kill` wakes the channel recorded here (after setting the
+            // flag the condition checks, so it is never missed).
+            *self.channel_wait.lock() = Some(Arc::clone(&endpoint.channel));
+            endpoint.channel.waiters[side].wait_until(|| {
                 let state = endpoint.channel.state.lock();
                 !state.queues[side].is_empty() || !state.open[endpoint.peer()] || self.is_killed()
             });
+            let waited = self.channel_wait.lock().take();
+            drop(waited);
             if self.is_killed() {
                 return Err(E_AGAIN);
             }
@@ -370,18 +491,20 @@ impl Process {
     }
 
     /// Inserts the message's handles and copies it out. A bad user pointer
-    /// loses the message: the handles just inserted are closed again.
-    fn deliver(&self, message: Message, buf: u64, list: u64) -> Result<i64, i64> {
-        let Message { bytes, handles } = message;
+    /// loses the message: the handles just inserted are closed again. No
+    /// object is ever dropped under the table lock.
+    fn deliver(&self, mut message: Message, buf: u64, list: u64) -> Result<i64, i64> {
+        let handles = message.release();
         let count = handles.len();
         let mut numbers = [0u8; MAX_HANDLES * 4];
         let mut inserted = [0u32; MAX_HANDLES];
         let mut done = 0;
-        let mut lost = false;
+        let mut refused = Vec::new();
+        refused.try_reserve_exact(count).map_err(|_| E_NOMEM)?;
         {
             let mut table = self.handles.lock();
             for (object, rights) in handles {
-                match table.insert(object, rights) {
+                match table.insert_or_return(object, rights) {
                     Ok(h) => {
                         if let (Some(n), Some(slot)) = (
                             numbers.get_mut(done * 4..done * 4 + 4),
@@ -393,13 +516,15 @@ impl Process {
                         done += 1;
                     }
                     // Room was checked; only a racing insert could fail.
-                    Err(_) => lost = true,
+                    Err(object) => refused.push(object),
                 }
             }
         }
+        let lost = !refused.is_empty();
+        drop(refused);
         let copied = !lost
-            && UserSlice::new(buf, bytes.len())
-                .and_then(|out| copy_to_user(out, &bytes))
+            && UserSlice::new(buf, message.bytes.len())
+                .and_then(|out| copy_to_user(out, &message.bytes))
                 .is_ok()
             && UserSlice::new(list, count * 4)
                 .and_then(|out| copy_to_user(out, numbers.get(..count * 4).unwrap_or(&[])))
@@ -417,6 +542,6 @@ impl Process {
             drop(closed);
             return Err(if lost { E_NOMEM } else { E_FAULT });
         }
-        Ok(bytes.len() as i64 | ((count as i64) << 32))
+        Ok(message.bytes.len() as i64 | ((count as i64) << 32))
     }
 }
