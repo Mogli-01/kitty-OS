@@ -3553,3 +3553,17 @@ Formato:
   head e merge em main autorizado pelo utilizador. Voltar a verificar
   main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
   por processo continuam nas etapas seguintes. Hardware real não testado.
+
+### [2026-11-30] — CODEX (prazo do autoteste SMP)
+
+- **Feito** — antes de declarar timeout, o autoteste volta a ler a
+  condição. Uma thread pode concluir entre a leitura da condição e
+  a verificação do prazo.
+- **Diagnóstico** — em BIOS debug, a CI encontrou o timeout após os
+  dois participantes concluírem os hand-offs no #170. O caso de leitura
+  AHCI do #174 mostrou o mesmo padrão para as oito threads ocupadas.
+- **Validação local** — QEMU BIOS debug passou com quatro CPUs, com
+  um AP recusado e no cenário AHCI com quatro CPUs. Fmt e Clippy do
+  kernel com todas as features passaram.
+- **Integração** — correção independente para main. Mantém o prazo,
+  as asserções de SMP e o scheduler usado em produção.
