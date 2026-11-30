@@ -203,6 +203,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Multiutilizador no kernel: UIDs/GIDs, permissões em ficheiros e processos (decidem que handles uma sessão recebe; D-055) | CLAUDE | TODO |
 | Modelo de capacidades completo: cada processo só tem os handles que lhe foram dados (ficheiros, rede, ecrã, áudio); por defeito não tem nenhum | CLAUDE | TODO |
 | Registo de auditoria no kernel: abrir ficheiros protegidos, pedir rede, mudar permissões, falhas de autenticação; buffer protegido, lido só por quem tem o handle `AUDIT` (a conta de administrador) | CLAUDE | TODO |
+| Quotas por grupo de processos: MEMORY (16 MiB), canais (64) e processos (32), cobradas a quem cria até o objeto morrer; cada aplicação lançada pelo `init` tem o seu grupo, os filhos partilham o do pai; todas as aplicações juntas deixam uma reserva ao `init` | CLAUDE | FEITO (D-079): `security/quota.rs`, autoteste `[quota]` em cada arranque. Por utilizador quando houver UIDs |
 | Ecrã de login gráfico, gestão de contas, aplicação para ver o registo de auditoria | CODEX | TODO |
 | O compositor e o VFS respeitam as capacidades (uma app sem a capacidade "ecrã" não abre janelas) | CODEX | TODO |
 

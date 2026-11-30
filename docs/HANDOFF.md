@@ -3732,3 +3732,28 @@ Formato:
 - **Integração** — assenta no #171, na cadeia do #162. A ordem dos
   locks continua tabela → canal. Não há drops de objetos enquanto a
   tabela está presa, novos blocos `unsafe` ou mudanças de ABI.
+
+### [2026-11-30] — CLAUDE (Fase 15: quotas por grupo de processos)
+- **Feito** (D-079):
+  - `kernel/src/security/quota.rs`: grupos de quota com 16 MiB de MEMORY, 64 canais e 32 processos. O grupo de quem cria paga até o objeto morrer;
+  - um pool partilhado pelas aplicações deixa sempre uma reserva aos grupos raiz (o `init`);
+  - os filhos do `init` têm um grupo próprio, os outros filhos partilham o do pai;
+  - `mem_create` e `channel_create` dão `E_NOMEM` acima da quota; `process_spawn` dá a falha de memória habitual;
+  - autoteste `[quota]` em cada arranque.
+- **Também nesta sessão:**
+  - revi e fundi nos meus ramos o #170, #171, #173 e #175 do Codex;
+  - fundi no `main` o #162, #163, #165, #166, #167 e #176, com a autorização do Rodrigo.
+- **Testes locais (UEFI):**
+  - debug com 1 e 4 CPUs, release com 4;
+  - `test-shell` em debug e com `--pantufa --release`;
+  - experiência negativa feita.
+- **PRs abertos:** este (`claude/fase15-quotas`).
+- **Proteções de segurança alteradas:** nova. Uma aplicação já não consegue esgotar sozinha a MEMORY nem os canais do sistema.
+- **Para o Codex:**
+  - o compositor e as aplicações devem tratar `E_NOMEM` no `mem_create`/`channel_create` como "quota cheia";
+  - um cliente com 4 buffers de ecrã inteiro (1920×1080) não cabe em 16 MiB: dois cabem;
+  - o `test-shell --pantufa` em debug leva ~80 s neste PC (limite de 60 s no `xtask`). Se falhar na CI, subir o prazo desse caso.
+- **Avisos:**
+  - um grupo é cobrado pelo que criou mesmo depois de entregar os objetos a outro processo. É de propósito: quem cria paga;
+  - o gestor de sessão deve matar a árvore de processos de uma aplicação que sai. Os limites conhecidos estão na D-079;
+  - a revisão de segurança encontrou 2 problemas médios e 3 baixos. Todos foram corrigidos ou documentados.

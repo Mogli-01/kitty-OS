@@ -1865,3 +1865,31 @@ Pré-requisitos do compositor (D-077).
   - um processo bloqueado em dois canais é acordado pelo `send` de outro processo, com o bit certo;
   - um processo bloqueado sem limite é morto.
   - Experiência negativa feita à mão: sem acordar a fila de `kill`, o teste falha ("could not be killed").
+
+### D-079 — Fase 15: quotas por grupo de processos (2026-11-30, CLAUDE)
+**Problema:** o `mem_create`, o `channel_create` e o `process_spawn` não pedem nenhum direito especial (D-074, D-075). Os únicos limites eram os do sistema: 64 MiB de MEMORY, 256 canais e 256 processos. Uma aplicação podia gastá-los todos e deixar o `init` e o compositor sem nada para as outras.
+- **A quota é de um grupo, não de um processo.** Se cada processo tivesse a sua, uma aplicação com um diretório `EXEC` lançava filhos e multiplicava-a: até 256 processos × a quota de cada um. Por isso:
+  - os processos lançados pelo kernel (o `init` e os autotestes) têm um grupo **raiz**, que delega: cada filho recebe um grupo novo, ou seja, uma quota por aplicação lançada pelo `init`;
+  - os filhos de qualquer outro processo entram no grupo do pai e partilham os limites.
+  - Não muda a ABI. Se um dia houver outro lançador de confiança, precisa de um direito explícito para delegar.
+- **Dois limites para cada grupo de aplicação:**
+  - **o do grupo:** 16 MiB de MEMORY (4096 páginas, onde cabem dois buffers de 1920×1080×4), 64 canais e 32 processos (vivos ou ainda não libertados);
+  - **o pool das aplicações**, partilhado por todos os grupos de aplicação: o limite do sistema menos uma reserva do tamanho de um grupo, que só os grupos raiz usam.
+- **Grupos raiz:** só têm os limites do sistema. O `init` cria um canal por cliente e não pode ficar sem quota por causa de canais que os clientes mantêm vivos.
+- **Revisão de segurança:** a primeira versão só tinha o limite por grupo, e quatro aplicações juntas esgotavam o sistema. Nesse caso o `init` já não conseguia criar o canal do cliente seguinte, nem lançar ninguém. Com o pool, nem todas as aplicações juntas tocam na reserva do `init`. Faltava também uma quota de processos, e um grupo podia ocupar os 256 lugares.
+- **Quem paga:** o grupo de quem **cria**, enquanto o objeto viver. A `Charge` vai dentro do objeto (`SharedMemory`, `Channel`), por isso continua cobrada quando o handle passa para outro processo ou quando só um mapeamento mantém o objeto vivo (como pedia a D-074). Devolve a quota no `Drop`, depois de as páginas voltarem ao alocador. Um processo que morre não liberta o que ainda está vivo noutro sítio.
+- **Erro:** `E_NOMEM`, o mesmo de quando os limites do sistema se esgotam. Não há errno novo nem mudança de ABI.
+- **Atómico:** verificar e somar é um único `try_update`, por isso dois criadores do mesmo grupo nunca passam os dois pelo último lugar.
+- **Autoteste em cada arranque** (`[quota]`):
+  - as regras do grupo (limites exatos, uma recusa não cobra nada, o `drop` devolve, raiz e herança);
+  - para cada recurso, vários grupos enchem o pool das aplicações, o seguinte é recusado e um grupo raiz ainda consegue a sua reserva. Só usa contadores, sem alocar nada;
+  - num processo de aplicação: enche a quota de MEMORY e de canais e é recusado enquanto o sistema ainda tem margem;
+  - um objeto tirado da tabela continua cobrado e devolve a quota ao morrer;
+  - o filho de um processo lançado pelo kernel tem um grupo próprio.
+  - Corre no aquecimento, antes da contagem de frames: o objeto de 16 MiB e os 64 canais fazem crescer o heap do kernel, que não devolve as páginas. Uma segunda execução, dentro da contagem, não deixou fugas.
+  - Experiências negativas: sem cobrar o MEMORY, o teste falha ("a MEMORY page past the quota was accepted"); sem o pool, falha ("applications together passed the application pool").
+- **Limites conhecidos** (revisão de segurança):
+  - o grupo é **por lançamento**: uma aplicação que deixa um filho órfão vivo e é relançada fica com um grupo novo. O pool limita o total e o `init` mantém a reserva, mas várias aplicações podem ficar sem recursos;
+  - quem cria paga: os canais que o `init` cria para os clientes contam para o grupo raiz. Por isso o gestor de sessão deve matar a árvore de uma aplicação desligada;
+  - os frames de imagem e de pilha de cada processo só têm o limite global (`can_commit`). Dentro de um grupo, são limitados pelos 32 processos.
+- **A seguir:** quando houver UIDs (Fase 15), passa a haver também um limite por utilizador, e o `init` pode matar o grupo inteiro de uma aplicação que sai.

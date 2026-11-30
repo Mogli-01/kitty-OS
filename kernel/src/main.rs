@@ -448,6 +448,9 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
             kprintln!(
                 "[wait] self-test passed: clock_now, object_wait masks and timeout, blocked waiter woken by another process and killable"
             );
+            kprintln!(
+                "[quota] self-test passed: MEMORY, channel and process quotas per group, application pool keeps a reserve for init, given back when objects die, children of init get their own group"
+            );
         }
         Err(why) => panic!("user-mode self-test failed: {}", why),
     }

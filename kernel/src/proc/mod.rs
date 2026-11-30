@@ -21,6 +21,7 @@ use crate::arch::x86_64::usermode;
 use crate::mm::paging::MapError;
 use crate::mm::uspace::{UserPerm, UserSpace};
 use crate::sched::{self, SpawnError};
+use crate::security::quota::{Charge, Quota, Resource};
 use crate::sync::SpinLock;
 
 pub mod channel;
@@ -104,6 +105,12 @@ pub struct Process {
     channel_wait: crate::sync::IrqSpinLock<Option<Arc<channel::Channel>>>,
     /// Woken by `kill`, so a thread in `object_wait` gives up.
     kill_wait: crate::sched::wait::WaitQueue,
+    /// Its quota group (Phase 15, D-079): what `mem_create` and
+    /// `channel_create` charge.
+    quota: Arc<Quota>,
+    /// This process's slot in its group's process quota (released with
+    /// the `Process`, D-079).
+    _slot: Charge,
 }
 
 static NEXT_PID: AtomicU32 = AtomicU32::new(1);
@@ -155,22 +162,35 @@ impl Process {
         handles
             .insert(Object::Console, CONSOLE_RIGHTS)
             .map_err(|_| ProcError::Map(MapError::OutOfMemory))?;
-        Self::create(space, handles, true).ok_or(ProcError::Map(MapError::OutOfMemory))
+        Self::create(space, handles, true, Quota::root())
+            .ok_or(ProcError::Map(MapError::OutOfMemory))
     }
 
     /// A process with `space` and `handles` (nothing runs yet). `None` if
     /// [`MAX_PROCESSES`] processes already exist.
-    pub fn new(space: UserSpace, handles: HandleTable) -> Option<Arc<Self>> {
-        Self::create(space, handles, false)
+    pub fn new(space: UserSpace, handles: HandleTable, quota: Arc<Quota>) -> Option<Arc<Self>> {
+        Self::create(space, handles, false, quota)
     }
 
     /// Like [`Process::new`], but the address space survives the process
     /// (self-tests read what it wrote after it ended).
-    pub fn new_for_test(space: UserSpace, handles: HandleTable) -> Option<Arc<Self>> {
-        Self::create(space, handles, true)
+    pub fn new_for_test(
+        space: UserSpace,
+        handles: HandleTable,
+        quota: Arc<Quota>,
+    ) -> Option<Arc<Self>> {
+        Self::create(space, handles, true, quota)
     }
 
-    fn create(space: UserSpace, handles: HandleTable, retain_space: bool) -> Option<Arc<Self>> {
+    fn create(
+        space: UserSpace,
+        handles: HandleTable,
+        retain_space: bool,
+        quota: Arc<Quota>,
+    ) -> Option<Arc<Self>> {
+        // The group's slot first: a group at its limit never touches the
+        // system count (D-079).
+        let slot = quota.charge(Resource::Processes, 1)?;
         if LIVE_PROCESSES.fetch_add(1, Ordering::AcqRel) >= MAX_PROCESSES {
             LIVE_PROCESSES.fetch_sub(1, Ordering::AcqRel);
             return None;
@@ -190,6 +210,8 @@ impl Process {
             handles: SpinLock::new(handles),
             channel_wait: crate::sync::IrqSpinLock::new(None),
             kill_wait: crate::sched::wait::WaitQueue::new(),
+            quota,
+            _slot: slot,
         }))
     }
 
@@ -290,6 +312,11 @@ impl Process {
     /// Its handle table (short critical sections only).
     pub fn handles(&self) -> &SpinLock<HandleTable> {
         &self.handles
+    }
+
+    /// Its quota group (D-079).
+    pub fn quota(&self) -> &Arc<Quota> {
+        &self.quota
     }
 
     fn end(&self, status: u32) {

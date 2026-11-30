@@ -24,6 +24,7 @@ use super::handles::{HandleError, HandleTable, Object, Rights};
 use super::{Process, STACK_TOP};
 use crate::mm::uspace::{UserPerm, UserSpace};
 use crate::sched;
+use crate::security::quota::Quota;
 
 /// Grant flag: copy the handle (needs `DUP`).
 pub const SPAWN_COPY: u32 = 1;
@@ -96,6 +97,7 @@ fn build(
     image: &[u8],
     objects: Vec<(Object, Rights)>,
     retain_space: bool,
+    quota: Arc<Quota>,
 ) -> Result<(Arc<Process>, sched::ThreadId), SpawnFailure> {
     let elf = Image::parse(image).map_err(SpawnFailure::Elf)?;
     // Image + stack + a generous allowance for page tables and the thread.
@@ -120,9 +122,9 @@ fn build(
         handles.insert(object, rights).map_err(handle_failure)?;
     }
     let process = if retain_space {
-        Process::new_for_test(space, handles)
+        Process::new_for_test(space, handles, quota)
     } else {
-        Process::new(space, handles)
+        Process::new(space, handles, quota)
     }
     .ok_or(SpawnFailure::NoMemory)?;
     process.record_layout(base, stack_top);
@@ -136,7 +138,7 @@ pub fn spawn_from_kernel(
     image: &[u8],
     objects: Vec<(Object, Rights)>,
 ) -> Result<Arc<Process>, SpawnFailure> {
-    let (process, thread) = build(image, objects, false)?;
+    let (process, thread) = build(image, objects, false, Quota::root())?;
     sched::unpark(thread);
     Ok(process)
 }
@@ -147,7 +149,7 @@ pub fn spawn_test_from_kernel(
     image: &[u8],
     objects: Vec<(Object, Rights)>,
 ) -> Result<Arc<Process>, SpawnFailure> {
-    let (process, thread) = build(image, objects, true)?;
+    let (process, thread) = build(image, objects, true, Quota::root())?;
     sched::unpark(thread);
     Ok(process)
 }
@@ -207,7 +209,9 @@ pub fn spawn(
         .try_reserve(grants.len())
         .map_err(|_| SpawnFailure::NoMemory)?;
     // 2. Build the child, parked (the only step that allocates a lot).
-    let (child, thread) = build(image, objects, false)?;
+    // A child of `init` gets a group of its own; any other joins its
+    // parent's, so spawning never multiplies a quota (D-079).
+    let (child, thread) = build(image, objects, false, Quota::for_child(parent.quota()))?;
     // 3. Commit under the parent's lock: re-check the moved handles, give
     //    the parent its PROCESS handle, take the moved handles.
     let committed = {
