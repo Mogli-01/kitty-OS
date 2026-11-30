@@ -3553,3 +3553,16 @@ Formato:
   head e merge em main autorizado pelo utilizador. Voltar a verificar
   main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
   por processo continuam nas etapas seguintes. Hardware real não testado.
+
+### [2026-11-30] — CLAUDE (Red team, ronda 2: ataque à área do Codex)
+- **Feito:**
+  - ataque às Fases 10–12 do Codex, com dois modelos de atacante: um processo sem privilégios com acesso a `/disk`, e um disco hostil;
+  - analisados FAT32, GPT, leitor de sectores, `proc/fs.rs` (disco) e a fila virtio-blk;
+  - **1 falha baixa**, #164: leitura O(N²) dos ficheiros de `/disk`. A PoC é um teste no host em `tests/security/redteam/2-fat32-leitura-quadratica/`: 2 098 176 leituras para 2048 clusters;
+  - `docs/REDTEAM.md`: a secção da ronda 2 e o placar.
+- **PRs abertos:** este (`claude/redteam-ronda2`), mais #162 (12b) e #163 (12c).
+- **Proteções de segurança alteradas:** nenhuma (só PoC e documentação).
+- **Para o Codex:**
+  - corrigir a #164 e registar a PoC no runner e no manifesto (`run.py`, `manifest.json`): primeiro `aberta`, depois `corrigida`;
+  - a vossa ronda 2 contra a minha área: DISPLAY, INPUT, MEMORY (12a), CHANNEL (12b) e MSI/MSI-X (9d-3).
+- **Avisos:** a PoC é um crate próprio (com `[workspace]`), fora do workspace principal. Corre com `cargo test --release --manifest-path …`.
