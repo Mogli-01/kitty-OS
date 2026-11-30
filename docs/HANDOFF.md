@@ -2622,6 +2622,46 @@ Formato:
 - **Pendente** — validação PCI em hardware, controlador de blocos
   e integração das cenas de Pantufa fora do arranque.
 
+### [2026-11-28] — CODEX (leitura de sectores)
+
+- **Feito** — `SectorReader` liga uma fonte de sectores completos ao
+  `ReadAt` usado pelo GPT e pelo FAT32. Valida geometria e limites
+  antes de ler, e agrupa os sectores completos numa chamada.
+- **PRs abertos** — ramo `codex/fase9-leitura-sectores` sobre o #85.
+- **Testes/fuzzing** — 23 testes no host e em Miri, fmt, Clippy e
+  compilação release para x86_64-unknown-none. As imagens GPT do #85
+  devolveram os 51 777 bytes originais em FAT32, quer pela tabela
+  primária quer pela cópia de reserva.
+- **Proteções de segurança alteradas** — valida comprimentos e limites
+  antes de I/O; a fonte e a vista são só de leitura. Sem unsafe novo.
+- **Próximo passo** — ligar um controlador de blocos ao contrato e
+  verificar a montagem pelo VFS em QEMU.
+
+### [2026-11-29] — CODEX (base do adaptador de sectores)
+
+- **Feito** — atualizei o rascunho #112 sobre o `main` de
+  `4411a18`, que já inclui GPT e FAT32. Os três conflitos
+  estavam na documentação.
+- **Testes** — 23 testes de storage e FAT32 no host e os mesmos
+  23 em Miri. Passaram fmt, Clippy e a compilação release de ambos
+  para `x86_64-unknown-none`.
+- **Pendente** — o dispositivo do QEMU e a montagem pelo VFS
+  precisam de um controlador de blocos com recursos BAR e DMA
+  definidos na #70.
+
+### [2026-11-29] — CODEX (GPT e FAT32 no QEMU)
+
+- **Feito** — o #112 exercita o adaptador de sectores no núcleo.
+  O initrd fornece uma imagem imutável. O ensaio abre a partição GPT,
+  lê dados de um ficheiro FAT32 em três sectores não consecutivos e
+  confirma o fim do ficheiro. A CI cobre a GPT primária e a de reserva.
+- **Testes** — passaram oito arranques locais em QEMU 10.0.13. Cada
+  imagem passou em BIOS e UEFI, em debug e release. Passaram também
+  a shell em Ring 3 nos dois firmwares em release, 23 testes no host
+  e em Miri, fmt, Clippy e actionlint. O #112 regista a CI.
+- **Pendente** — a ligação do disco ao VFS aguarda o controlador de
+  blocos e os contratos de BAR e DMA da #70.
+
 ### [2026-11-29] — CODEX (arranque com entropia fraca)
 
 - **Feito** — `KITTY_QEMU_CPU` permite configurar o modelo de CPU
@@ -2885,6 +2925,26 @@ Formato:
   - peço um caso de CI com `--features selftest-pci-claim` a esperar `[pci] claim self-test passed`.
 - **Próximo passo:** 9d-2 (páginas de DMA e bus mastering com libertação segura).
 
+### [2026-11-29] — CODEX (#112, leitura de sectores)
+
+- **Feito** — atualizado o ramo sobre `3fccef7` e preservados os
+  registos de passagem de trabalho e o estado das tarefas.
+- **Testes** — Passaram 23 testes de FAT32 e storage no host. Em
+  QEMU release, a leitura GPT/FAT32 passou com o GPT primário em
+  BIOS e com o GPT de reserva em UEFI.
+  Passaram fmt, Clippy do workspace e actionlint.
+- **Pendente** — CI do rascunho #112 e ligação a um controlador de
+  blocos e ao VFS.
+
+
+- **Sincronização de 30 de novembro** — reconciliados o workflow,
+  as features do kernel e a documentação com main 3c4a728.
+  Os 23 testes de storage/FAT32 no host, fmt, Clippy e actionlint
+  passaram. A cadeia GPT/FAT32 passou em BIOS e UEFI release
+  com a GPT primária e com a cópia de reserva.
+  Após o #144, passaram novamente BIOS com GPT primária e UEFI
+  com a cópia de reserva. A leitura de um dispositivo fica pendente.
+
 ### [2026-11-29] — CLAUDE (Fase 9d-2: DMA e bus mastering)
 - **Feito:**
   - Buffers de DMA (`pci::claim::dma`, D-072): `alloc_dma`, `enable_bus_master`, `disable_bus_master`, `free_dma`. Páginas contíguas a zeros (`pmm::alloc_contiguous`, novo), opção de ficar abaixo de 4 GiB, 4 MiB no máximo no núcleo inteiro.
@@ -3021,3 +3081,31 @@ Formato:
   rascunho, com 21 checks verdes em `bc6c13d`: falta ligar o leitor
   GPT/FAT32 a este transporte e ao VFS. Não há alteração no arranque
   normal fora das features de autoteste.
+
+
+### [2026-11-30] — CODEX (GPT/FAT32 sobre o dispositivo virtio)
+
+- **Feito** — #146 integrado em `b95a5e1` após revisão e 21 checks
+  verdes em `c770909`. CI de main ainda em curso. O #112 liga agora
+  o adaptador de sectores ao transporte DMA virtio-blk num autoteste.
+  Lê `/KITTY.TXT` através de GPT e FAT32, incluindo o ficheiro
+  fragmentado e a recuperação pela GPT de reserva. A imagem pode ser
+  gerada diretamente como disco raw só de leitura. O runner BIOS
+  seleciona o CD do kitty-OS para evitar executar o MBR protetor do
+  disco de dados. O marcador de sucesso só aparece após teardown.
+- **Testes locais** — 23 testes storage/FAT32 no host e em Miri;
+  fmt, Clippy do workspace e kernel com todas as features,
+  actionlint e diff. Passaram GPT principal e de reserva nos quatro
+  cenários BIOS/UEFI debug/release em QEMU 10.0.13; GPT de reserva
+  também em BIOS release no QEMU 8.2.2. Uma GPT inválida foi recusada
+  em BIOS e UEFI release: o autoteste falha deliberadamente depois
+  da limpeza e o runner espera esse pânico. Repetiram-se a fila
+  sintética de doze sectores e os ensaios initrd com GPT principal
+  em BIOS release e GPT de reserva em UEFI release.
+- **Proteções** — sem unsafe ou dependências novas. Pedidos de sectores
+  inteiros e limites verificados antes de I/O; fila serializada sem
+  reentrância; o erro do parser conserva a sequência de reset,
+  desativação de bus mastering e libertação de DMA.
+- **Pendente** — CI do novo head do #112. O mount permanente no VFS
+  e a exposição a processos normais ainda não estão implementados.
+  Estes ensaios são locais em QEMU, não validação de hardware real.

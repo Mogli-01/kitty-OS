@@ -1036,6 +1036,37 @@ Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine)
   - `[kaslr] WARNING: no UMIP, ...` em CPUs sem UMIP.
 - **Garantia:** nenhum output (ecrã, série, user space) escreve a base do kernel nem a do HHDM. Ninguém deve presumir endereços do kernel.
 
+### Leitura de sectores para GPT e FAT32 — INSTÁVEL
+
+`kitty_storage::ReadSectors` descreve a geometria e lê sectores completos
+em memória emprestada, mesmo que o destino não esteja alinhado.
+`SectorReader::new(device)` valida a geometria de 512 a 4096 bytes por
+sector. A vista `ReadAt` permite ler intervalos de bytes arbitrários.
+O controlador tem de manter os dados e a geometria estáveis durante a
+utilização da vista. Se uma leitura falhar, o destino pode conter dados
+parciais. O consumidor só deve usar o resultado se a leitura tiver sucesso.
+
+O ensaio QEMU `selftest-sector-storage` abre `/test/storage.img` no
+initrd. Expõe a imagem imutável em sectores de 512 bytes e confirma
+a leitura de um ficheiro fragmentado no FAT32 dentro de uma partição
+GPT. A série regista `[storage] GPT/FAT32 sector read verified` quando
+os dados e o fim do ficheiro correspondem ao esperado. O marcador
+identifica a cópia GPT usada. A CI testa as duas cópias em imagens
+distintas, uma das quais contém apenas a GPT de reserva.
+
+O ensaio `selftest-virtio-storage` usa a mesma verificação através de
+uma fila DMA virtio-blk moderna. A imagem produzida por
+`python3 tests/storage/make_fixture.py --raw disco.img` é ligada como
+um dispositivo só de leitura; `--backup-only` omite a GPT principal.
+O adaptador valida pedidos inteiros e os limites antes de submeter cada
+sector. Conserva a geometria durante a utilização e serializa o acesso
+à fila. O marcador `[storage] virtio GPT/FAT32 read verified` só é
+emitido depois de confirmar reset e libertar a memória DMA. Uma GPT
+inválida é recusada pelo mesmo caminho de teardown. Em BIOS, o runner
+seleciona o CD do kitty-OS: o MBR protetor do disco de teste tem uma
+assinatura válida mas não contém um sistema arrancável. Estes ensaios
+não instalam um novo mount permanente na raiz VFS.
+
 ## Planeadas (assinaturas propostas, podem mudar)
 
 | Interface | Fornece | Usa | Fase |

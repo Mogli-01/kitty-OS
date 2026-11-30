@@ -22,13 +22,21 @@ mod pit;
 mod ps2;
 #[cfg(feature = "boot-splash")]
 mod splash;
+#[cfg(any(
+    feature = "selftest-sector-storage",
+    feature = "selftest-virtio-storage"
+))]
+mod storage_test;
 #[cfg(all(
     feature = "qemu-exit",
     any(feature = "selftest-pit-driver", feature = "selftest-lapic-scheduler")
 ))]
 mod timer_probe;
 pub mod uart;
-#[cfg(feature = "selftest-virtio-blk-read")]
+#[cfg(any(
+    feature = "selftest-virtio-blk-read",
+    feature = "selftest-virtio-storage"
+))]
 mod virtio_block_test;
 
 /// Platform description handed to the drivers.
