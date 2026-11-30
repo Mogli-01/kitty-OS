@@ -437,6 +437,14 @@ impl Process {
         }
         drop(table);
         drop(space);
+        // A moved INPUT changes reader, just as in process_spawn. Clear
+        // the old reader's events before publishing the queued message.
+        if out
+            .iter()
+            .any(|(object, _)| matches!(object, Object::Input(_)))
+        {
+            crate::input::flush();
+        }
         // The clones (never the last references: the table had them).
         drop(travelling);
         Ok(())
