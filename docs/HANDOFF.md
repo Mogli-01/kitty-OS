@@ -3578,3 +3578,15 @@ Formato:
   - sem `unsafe` novo;
   - sem ciclos: uma ponta que está dentro de uma mensagem não recebe pontas até ser entregue (`E_BUSY`); está em INTERFACES.md;
   - **armadilha local:** depois de uma experiência negativa, repor o ficheiro com `Move-Item` mantém a data antiga e o cargo reutiliza o binário estragado. É preciso fazer `touch` ao ficheiro.
+
+### [2026-11-30] — CODEX (mudança de leitor INPUT por canal)
+
+- **Feito** — uma transferência de INPUT limpa a fila do leitor anterior
+  antes de publicar a mensagem no canal, como no caminho de `process_spawn`.
+  A limpeza ocorre após a validação e a remoção dos handles, fora dos locks
+  da tabela e do espaço de endereços.
+- **Validação local** — autotestes de INPUT e IPC em QEMU 10.0.13, UEFI
+  debug e BIOS release com quatro CPUs. Fmt e Clippy do kernel com
+  todas as features passaram.
+- **Integração** — complemento ao #162. Sem alterações à ABI,
+  às permissões de transferência ou a código `unsafe`.
