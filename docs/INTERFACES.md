@@ -457,6 +457,12 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   A feature `selftest-virtio-blk-mmio` reclama a função, valida as
   regiões e confirma estes acessos. Mantém bus mastering desligado.
   A série regista `[pci] virtio-blk common MMIO verified:`.
+  `layout.negotiate_read_only(&registers, reset_polls)` faz um reset
+  com espera limitada, confirma VERSION_1 e negoceia só esse bit e RO
+  quando anunciado. Confirma FEATURES_OK e devolve os bits aceites.
+  O chamador conserva bus mastering desligado. DRIVER_OK só será
+  ativado depois de instalar a fila DMA. Em erro, o método tenta
+  marcar FAILED no registo de estado.
 - **Fila dividida do virtio-blk:** `VirtioSplitQueueLayout::new(queue_size)`
   calcula o comprimento e o alinhamento em bytes da tabela de
   descritores e dos anéis disponível e usado. O tamanho selecionado

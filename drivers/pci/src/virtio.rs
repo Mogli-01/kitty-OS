@@ -90,7 +90,84 @@ pub struct VirtioBlockCommon {
     pub msix_config: u16,
 }
 
+/// Failure to reset a modern device or negotiate a read-only transport.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VirtioTransportError {
+    InvalidCommonRegion,
+    Registers,
+    ResetTimeout,
+    VersionOneMissing,
+    FeaturesRejected,
+}
+
 impl VirtioBlockLayout {
+    /// Resets the device and negotiates VERSION_1 plus RO when offered.
+    /// Bus mastering must remain disabled. On success, FEATURES_OK is
+    /// confirmed but DRIVER_OK is left clear until the DMA queue is ready.
+    /// Returns the accepted feature bitmap. On error, marks FAILED when
+    /// the status register remains accessible.
+    pub fn negotiate_read_only(
+        &self,
+        common_bar: &impl kitty_hal::RegisterBlock,
+        reset_polls: u32,
+    ) -> Result<u64, VirtioTransportError> {
+        use VirtioTransportError::*;
+
+        if self.common.length < COMMON_MIN || !self.common.offset.is_multiple_of(CONFIG_ALIGNMENT) {
+            return Err(InvalidCommonRegion);
+        }
+        let base = u64::from(self.common.offset);
+        let status = base + 20;
+        let result = (|| {
+            common_bar.write8(status, 0).ok_or(Registers)?;
+            let mut reset = false;
+            for _ in 0..reset_polls {
+                if common_bar.read8(status).ok_or(Registers)? == 0 {
+                    reset = true;
+                    break;
+                }
+                core::hint::spin_loop();
+            }
+            if !reset {
+                return Err(ResetTimeout);
+            }
+            common_bar.write8(status, 1).ok_or(Registers)?; // ACKNOWLEDGE
+            common_bar.write8(status, 3).ok_or(Registers)?; // DRIVER
+
+            common_bar.write32(base, 0).ok_or(Registers)?;
+            let low = u64::from(common_bar.read32(base + 4).ok_or(Registers)?);
+            common_bar.write32(base, 1).ok_or(Registers)?;
+            let high = u64::from(common_bar.read32(base + 4).ok_or(Registers)?);
+            let offered = low | (high << 32);
+            const VERSION_ONE: u64 = 1 << 32;
+            const READ_ONLY: u64 = 1 << 5;
+            if offered & VERSION_ONE == 0 {
+                return Err(VersionOneMissing);
+            }
+            // No packed rings, event index, indirect descriptors or
+            // notification data: the first transport uses one split queue.
+            let accepted = VERSION_ONE | (offered & READ_ONLY);
+            common_bar.write32(base + 8, 0).ok_or(Registers)?;
+            common_bar
+                .write32(base + 12, accepted as u32)
+                .ok_or(Registers)?;
+            common_bar.write32(base + 8, 1).ok_or(Registers)?;
+            common_bar
+                .write32(base + 12, (accepted >> 32) as u32)
+                .ok_or(Registers)?;
+            common_bar.write8(status, 11).ok_or(Registers)?; // FEATURES_OK
+            if common_bar.read8(status).ok_or(Registers)? != 11 {
+                return Err(FeaturesRejected);
+            }
+            Ok(accepted)
+        })();
+        if result.is_err() {
+            let previous = common_bar.read8(status).unwrap_or(0);
+            let _ = common_bar.write8(status, previous | 128); // FAILED
+        }
+        result
+    }
+
     /// Reads byte and word registers from the BAR containing `common`.
     /// The caller validates the layout against the function's BAR grants
     /// before passing the corresponding register capability here.
