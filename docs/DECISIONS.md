@@ -1731,7 +1731,7 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
 
 ### D-077 — Fase 13: protocolo de janelas entre o compositor e as aplicações (2026-11-30, CLAUDE)
 A especificação completa está em `docs/INTERFACES.md` ("Protocolo de janelas"). Aqui ficam as escolhas e o porquê.
-- **Ligação só através do `init`:** cada aplicação recebe do `init` uma ponta de canal (handle 1), e o compositor recebe a outra num `NEW_CLIENT`, com o nome da aplicação. Não há um "socket" global onde qualquer processo se ligue. Assim, só quem foi lançado fala com o compositor, e o nome na decoração é **confiável**: vem do `init`, não da aplicação (contra janelas impostoras). A Fase 15 troca o `init` por um gestor de sessão, com a mesma regra.
+- **Ligação só através do `init`:** cada aplicação recebe do `init` uma ponta de canal (handle 1, só com `READ|WRITE`), e o compositor recebe a outra num `NEW_CLIENT`, com o nome da aplicação. O `NEW_CLIENT` só é aceite no canal de controlo. Não há um "socket" global onde qualquer processo se ligue. Assim, só quem foi lançado fala com o compositor, e o nome na decoração é **confiável**: vem do `init`, não da aplicação (contra janelas impostoras). A Fase 15 troca o `init` por um gestor de sessão, com a mesma regra.
 - **Mensagens de tamanho exato, e violações fecham o canal:**
   - o kernel já copia cada mensagem para o compositor (12b), por isso não há double fetch;
   - cada `op` tem um tamanho e um número de handles fixos, e o que não bater certo desliga o cliente;
@@ -1756,5 +1756,26 @@ A especificação completa está em `docs/INTERFACES.md` ("Protocolo de janelas"
 - **Secure attention key = Ctrl+Alt+Del**, por código físico. Nunca é entregue a aplicações e abre a UI confiável. A barra de topo é só do compositor e mostra o nome confiável da aplicação com foco.
 - **Pré-requisitos no kernel**, a fazer por mim a seguir:
   - esperar em vários objetos (o compositor dorme até haver input **ou** uma mensagem de qualquer cliente);
-  - `clock_now` para o ritmo das frames.
+  - `clock_now` para o ritmo das frames e para a proteção de cliques;
+  - 128 mapeamentos de MEMORY por processo;
+  - mais tarde, quotas de MEMORY e de canais por processo (Fase 15), que são pré-requisito para aplicações não confiáveis.
+- **Revisão de segurança do desenho** (3 problemas altos, 6 médios e 6 baixos, todos incorporados na especificação):
+  - **altos:**
+    - os limites passavam os 64 mapeamentos do compositor. Agora há 4 buffers por cliente, 24 clientes e um `mem_size` exato;
+    - um `NEW_CLIENT` enviado por uma aplicação dava-lhe um nome "confiável" à escolha. Agora cada canal tem o seu conjunto de operações;
+    - os identificadores de janela não estavam ligados ao cliente. Agora são uma tabela por cliente, com geração;
+  - **médios:**
+    - os handles recebidos são fechados em todos os caminhos de erro;
+    - `recv` sempre com 512 B e 8 handles, e qualquer erro inesperado desliga o cliente;
+    - o foco não passa para outro cliente quando uma janela é destruída;
+    - as janelas novas sem foco vão para o fundo, e há 500 ms de proteção contra cliques;
+    - os títulos recusam os caracteres Unicode de formatação (por exemplo, o RLO), e o nome confiável é sempre mostrado completo;
+    - a janela é sempre reduzida até caber no ecrã com a decoração;
+  - **baixos:**
+    - uma fila de eventos ordenada e contrapressão nas respostas;
+    - contas em u64;
+    - `len` exato e campos reservados a 0;
+    - o handle 1 só com `READ|WRITE`, e o `init` envia o `NEW_CLIENT` antes do spawn;
+    - direitos exatos `READ|MAP` no buffer;
+    - a SAK larga as teclas e cancela a captura do rato.
 - **Fora desta versão:** redimensionar pelo utilizador (`CONFIGURE`), área de transferência e arrastar/largar (Fase 14, sempre pelo compositor e por ação explícita), vários ecrãs, cursor definido pela aplicação.
