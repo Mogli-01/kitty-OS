@@ -62,7 +62,9 @@ static SPLASH_RUNNING: AtomicBool = AtomicBool::new(false);
 /// registration counts. The function runs in its own kernel thread once
 /// interrupts are enabled; it should take the framebuffer with
 /// `console::lend_framebuffer`, draw at its own pace (`time::sleep_ms`),
-/// and return (dropping the lease) when it is done. If there is no
+/// and return (dropping the lease) when it is done. Each frame must yield
+/// after releasing its drawing guards, even when it has missed its deadline:
+/// `sleep_ms(0)` returns immediately without yielding. If there is no
 /// framebuffer or no timer it must return at once.
 pub fn register_splash(splash: fn()) {
     let mut slot = SPLASH.lock();

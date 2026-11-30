@@ -797,6 +797,17 @@ pub fn time::sleep_ms(ms: u64) -> bool;            // false de imediato sem time
 ```
 - **Quando corre:** o `register_splash` guarda a função. O `kmain` cria a thread `boot-splash` depois de ligar as interrupções e de executar os autotestes do scheduler. A animação corre **em paralelo** com o resto do arranque e nunca o atrasa.
 - **Em `Target`:** usar `width()`, `height()` e `pitch()` da lease. Desenhar com o slice de `with_pixels_mut`, de exatamente `pitch * height` bytes. A função de desenho corre sem migração e termina antes de dormir ou ceder o CPU.
+- **Cedência por frame:** o worker chama `sched::yield_now()` depois de
+  largar os guards de desenho e antes de esperar pelo prazo da próxima
+  frame. Esta cedência é obrigatória mesmo se desenhar ultrapassar o
+  orçamento: `sleep_ms(0)` retorna sem ceder, e as interrupções durante
+  os guards não podem preemptar o worker. Assim, o progresso do arranque
+  não depende de uma interrupção cair no intervalo entre duas frames.
+  `selftest-pantufa-overrun` força o intervalo entre frames a zero; a
+  CI release exige que o arranque e a animação terminem nos dois firmwares.
+  Em BIOS, o ensaio de regressão usa o relógio por instruções do QEMU
+  (`-icount shift=3,align=off,sleep=off`), além do arranque normal já
+  testado sem essa opção.
 - **Formato:** se `format()` não for `Bgra8888`, converter com `channels()` ou não animar.
 - **Regras da lease:**
   - pedi-la só em contexto de thread (aloca), nunca dentro do `write_str` de uma consola registada (o lock não é reentrante);

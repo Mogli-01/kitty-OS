@@ -366,6 +366,24 @@ jobs:
               /\[pantufa\] animation complete/ { animation = NR }
               END { exit !(boot && animation > boot) }
             ' build/serial-logs/pantufa.log
+            pacing_qemu="$(command -v qemu-system-x86_64)"
+            if [[ "$FIRMWARE" == bios ]]; then
+              pacing_qemu="$RUNNER_TEMP/kitty-qemu-pantufa-overrun"
+              cat > "$pacing_qemu" <<'EOF'
+          #!/usr/bin/env bash
+          exec qemu-system-x86_64 "$@" -icount shift=3,align=off,sleep=off
+          EOF
+              chmod +x "$pacing_qemu"
+            fi
+            KITTY_QEMU="$pacing_qemu" run_case pantufa-overrun --cpus 1 --features selftest-pantufa-overrun \
+              --expect '[pantufa] overrun pacing self-test enabled' \
+              --expect '[boot] boot complete' \
+              --expect '[pantufa] animation complete'
+            awk '
+              /\[boot\] boot complete/ { boot = NR }
+              /\[pantufa\] animation complete/ { animation = NR }
+              END { exit !(boot && animation > boot) }
+            ' build/serial-logs/pantufa-overrun.log
           fi
 
           run_case preemption --features selftest-preempt \
