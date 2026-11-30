@@ -1,8 +1,11 @@
-//! Validated ATA geometry and read-only command encoding for AHCI.
-//! This layer performs no MMIO, DMA, allocation or host I/O.
+//! Safe AHCI reads over granted MMIO and DMA capabilities.
+//! Geometry and read-only commands are validated without allocation.
 
 #![no_std]
 #![forbid(unsafe_code)]
+
+mod queue;
+pub use queue::{DMA_BYTES, QueueError, ReadQueue, stop_all};
 
 const LBA_LIMIT: u64 = 1 << 48;
 

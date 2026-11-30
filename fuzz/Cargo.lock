@@ -60,6 +60,9 @@ version = "0.1.0"
 [[package]]
 name = "kitty-ahci"
 version = "0.1.0"
+dependencies = [
+ "kitty-hal",
+]
 
 [[package]]
 name = "kitty-fat32"
@@ -81,6 +84,10 @@ dependencies = [
  "kitty-vfs",
  "libfuzzer-sys",
 ]
+
+[[package]]
+name = "kitty-hal"
+version = "0.1.0"
 
 [[package]]
 name = "kitty-initrd"
