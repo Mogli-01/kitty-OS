@@ -106,6 +106,11 @@ fn probe_virtio_common(address: kitty_pci::Address, layout: kitty_pci::VirtioBlo
         "[pci] virtio-blk features accepted: VERSION_1, RO {} (queue not started)\n",
         features & (1 << 5) != 0
     ));
+    #[cfg(feature = "selftest-virtio-blk-read")]
+    if let Err(error) = super::virtio_block_test::read_sector(&mut function, &registers, layout) {
+        crate::console::debug_print(format_args!("[pci] virtio-blk read test failed: {error}\n"));
+        return false;
+    }
     crate::console::debug_print(format_args!(
         "[pci] virtio-blk common MMIO verified: {} queues, status {:#04x}, MSI-X config {:#06x}\n",
         common.num_queues, common.status, common.msix_config
