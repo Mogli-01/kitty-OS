@@ -5,13 +5,16 @@ use kitty_storage::{
     ReadError, ReadSectors, SectorReader,
     gpt::{Gpt, HeaderCopy},
 };
+#[cfg(feature = "selftest-sector-storage")]
 use kitty_vfs::{File, InitrdFs, Inode};
 
 const SECTOR_BYTES: usize = 512;
 
 /// Immutable file from the validated initrd, exposed only in whole sectors.
+#[cfg(feature = "selftest-sector-storage")]
 struct Image<'a>(File<'a>);
 
+#[cfg(feature = "selftest-sector-storage")]
 impl ReadSectors for Image<'_> {
     fn sector_bytes(&self) -> u32 {
         SECTOR_BYTES as u32
@@ -32,6 +35,7 @@ impl ReadSectors for Image<'_> {
     }
 }
 
+#[cfg(feature = "selftest-sector-storage")]
 pub(super) fn check(root: &InitrdFs<'_>) {
     use crate::console::debug_print;
 
@@ -43,6 +47,7 @@ pub(super) fn check(root: &InitrdFs<'_>) {
     }
 }
 
+#[cfg(feature = "selftest-sector-storage")]
 fn read_fixture(root: &InitrdFs<'_>) -> Result<HeaderCopy, &'static str> {
     let Ok(Inode::File(image)) = root.lookup("/test/storage.img") else {
         return Err("missing test image");
@@ -51,7 +56,11 @@ fn read_fixture(root: &InitrdFs<'_>) -> Result<HeaderCopy, &'static str> {
         return Err("partial sector in test image");
     }
 
-    let disk = SectorReader::new(Image(image)).map_err(|_| "invalid sector geometry")?;
+    verify(Image(image))
+}
+
+fn verify(device: impl ReadSectors) -> Result<HeaderCopy, &'static str> {
+    let disk = SectorReader::new(device).map_err(|_| "invalid sector geometry")?;
     let sector_bytes = disk.sector_bytes();
     let gpt = Gpt::read(disk, sector_bytes).map_err(|_| "invalid GPT")?;
     let partition = gpt.partition(1).ok_or("missing test partition")?;
@@ -75,4 +84,66 @@ fn read_fixture(root: &InitrdFs<'_>) -> Result<HeaderCopy, &'static str> {
         return Err("read past the end of the test file");
     }
     Ok(gpt.header_copy())
+}
+
+#[cfg(feature = "selftest-virtio-storage")]
+pub(super) fn read_disk<M: kitty_hal::DmaMemory>(
+    queue: &mut kitty_pci::VirtioBlockQueue<'_, M>,
+    notify: &impl kitty_hal::RegisterBlock,
+    notify_offset: u64,
+    capacity: u64,
+) -> Result<&'static str, &'static str> {
+    use core::cell::RefCell;
+
+    struct Disk<'a, 'dma, M: kitty_hal::DmaMemory, N> {
+        queue: RefCell<&'a mut kitty_pci::VirtioBlockQueue<'dma, M>>,
+        notify: &'a N,
+        offset: u64,
+        capacity: u64,
+    }
+
+    impl<M: kitty_hal::DmaMemory, N: kitty_hal::RegisterBlock> ReadSectors for Disk<'_, '_, M, N> {
+        fn sector_bytes(&self) -> u32 {
+            SECTOR_BYTES as u32
+        }
+
+        fn sector_count(&self) -> u64 {
+            self.capacity
+        }
+
+        fn read_sectors(&self, first: u64, out: &mut [u8]) -> Result<(), ReadError> {
+            let count = (out.len() / SECTOR_BYTES) as u64;
+            if !out.len().is_multiple_of(SECTOR_BYTES)
+                || first
+                    .checked_add(count)
+                    .is_none_or(|end| end > self.capacity)
+            {
+                return Err(ReadError);
+            }
+            let mut queue = self.queue.try_borrow_mut().map_err(|_| ReadError)?;
+            for (index, sector) in out.as_chunks_mut::<SECTOR_BYTES>().0.iter_mut().enumerate() {
+                queue
+                    .read_sector(
+                        first + index as u64,
+                        sector,
+                        self.notify,
+                        self.offset,
+                        10_000_000,
+                    )
+                    .map_err(|_| ReadError)?;
+            }
+            Ok(())
+        }
+    }
+
+    let source = Disk {
+        queue: RefCell::new(queue),
+        notify,
+        offset: notify_offset,
+        capacity,
+    };
+    match verify(source)? {
+        HeaderCopy::Primary => Ok("Primary"),
+        HeaderCopy::Backup => Ok("Backup"),
+    }
 }

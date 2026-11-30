@@ -3081,3 +3081,31 @@ Formato:
   rascunho, com 21 checks verdes em `bc6c13d`: falta ligar o leitor
   GPT/FAT32 a este transporte e ao VFS. Não há alteração no arranque
   normal fora das features de autoteste.
+
+
+### [2026-11-30] — CODEX (GPT/FAT32 sobre o dispositivo virtio)
+
+- **Feito** — #146 integrado em `b95a5e1` após revisão e 21 checks
+  verdes em `c770909`. CI de main ainda em curso. O #112 liga agora
+  o adaptador de sectores ao transporte DMA virtio-blk num autoteste.
+  Lê `/KITTY.TXT` através de GPT e FAT32, incluindo o ficheiro
+  fragmentado e a recuperação pela GPT de reserva. A imagem pode ser
+  gerada diretamente como disco raw só de leitura. O runner BIOS
+  seleciona o CD do kitty-OS para evitar executar o MBR protetor do
+  disco de dados. O marcador de sucesso só aparece após teardown.
+- **Testes locais** — 23 testes storage/FAT32 no host e em Miri;
+  fmt, Clippy do workspace e kernel com todas as features,
+  actionlint e diff. Passaram GPT principal e de reserva nos quatro
+  cenários BIOS/UEFI debug/release em QEMU 10.0.13; GPT de reserva
+  também em BIOS release no QEMU 8.2.2. Uma GPT inválida foi recusada
+  em BIOS e UEFI release: o autoteste falha deliberadamente depois
+  da limpeza e o runner espera esse pânico. Repetiram-se a fila
+  sintética de doze sectores e os ensaios initrd com GPT principal
+  em BIOS release e GPT de reserva em UEFI release.
+- **Proteções** — sem unsafe ou dependências novas. Pedidos de sectores
+  inteiros e limites verificados antes de I/O; fila serializada sem
+  reentrância; o erro do parser conserva a sequência de reset,
+  desativação de bus mastering e libertação de DMA.
+- **Pendente** — CI do novo head do #112. O mount permanente no VFS
+  e a exposição a processos normais ainda não estão implementados.
+  Estes ensaios são locais em QEMU, não validação de hardware real.

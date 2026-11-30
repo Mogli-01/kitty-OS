@@ -256,7 +256,13 @@ jobs:
           EOF
             cat > "$bridge_qemu" <<'EOF'
           #!/usr/bin/env bash
-          exec qemu-system-x86_64 "$@" -nic none \
+          # The GPT data fixture has an MBR signature but contains no OS.
+          # SeaBIOS must boot the kitty-OS CD instead of executing its MBR.
+          boot_args=()
+          for arg in "$@"; do
+            if [[ "$arg" == -cdrom ]]; then boot_args=(-boot order=d); fi
+          done
+          exec qemu-system-x86_64 "$@" "${boot_args[@]}" -nic none \
             -device pcie-root-port,id=rp1,chassis=1,slot=1 -device e1000e,bus=rp1,addr=0 \
             -drive "if=none,format=raw,id=kittyblk,file=$KITTY_TEST_DISK,readonly=on" \
             -device "virtio-blk-pci,drive=kittyblk,$KITTY_VIRTIO_PCI_MODE"
@@ -415,6 +421,23 @@ jobs:
             python3 tests/storage/make_fixture.py "$storage_fixture" --backup-only
             run_case sector-storage-backup --features selftest-sector-storage --initrd "$storage_fixture" \
               --expect '[storage] GPT/FAT32 sector read verified (Backup GPT)'
+            python3 tests/storage/make_fixture.py --raw "$KITTY_TEST_DISK"
+            KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
+              run_case virtio-storage-primary --features selftest-virtio-storage \
+              --expect '[storage] virtio GPT/FAT32 read verified (Primary GPT), DMA freed after reset'
+            python3 tests/storage/make_fixture.py --raw "$KITTY_TEST_DISK" --backup-only
+            KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
+              run_case virtio-storage-backup --features selftest-virtio-storage \
+              --expect '[storage] virtio GPT/FAT32 read verified (Backup GPT), DMA freed after reset'
+            truncate -s 0 "$KITTY_TEST_DISK"
+            truncate -s 2M "$KITTY_TEST_DISK"
+            KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
+              run_case virtio-storage-invalid --features selftest-virtio-storage --expect-panic \
+              --expect '[pci] virtio-blk read test failed: invalid GPT'
+            if grep -Fq '[storage] virtio GPT/FAT32 read verified' build/serial-logs/virtio-storage-invalid.log; then
+              echo 'Invalid disk unexpectedly passed the GPT/FAT32 read test' >&2
+              exit 1
+            fi
           fi
           shell_flags=(--cpus 1)
           if [[ "$PROFILE" == release ]]; then shell_flags=(--cpus 4 --pantufa); fi

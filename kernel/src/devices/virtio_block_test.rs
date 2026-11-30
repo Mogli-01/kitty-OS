@@ -1,4 +1,4 @@
-//! QEMU-only sector read through the safe virtio split queue.
+//! QEMU-only synthetic sector or GPT/FAT32 reads through the virtio split queue.
 
 use crate::arch::x86_64::pci::claim::PciFunction;
 use crate::arch::x86_64::pci::claim::dma::DmaReach;
@@ -56,8 +56,14 @@ pub(super) fn read_sector(
         if common.read::<u8>(base + 20) != Some(15) {
             return Err("DRIVER_OK refused");
         }
+        #[cfg(feature = "selftest-virtio-storage")]
+        let result = super::storage_test::read_disk(&mut queue, notify, notify_offset, capacity)?;
+        #[cfg(not(feature = "selftest-virtio-storage"))]
+        let result = "sectors";
+        #[cfg(not(feature = "selftest-virtio-storage"))]
         let mut bytes = [0; 512];
         // Reuse the queue beyond its eight ring entries.
+        #[cfg(not(feature = "selftest-virtio-storage"))]
         for sector in 0..12 {
             queue
                 .read_sector(sector, &mut bytes, notify, notify_offset, POLLS)
@@ -69,7 +75,7 @@ pub(super) fn read_sector(
                 }
             }
         }
-        Ok(())
+        Ok(result)
     })();
     // Stop the device before returning any DMA page, even after a timeout.
     common
@@ -85,7 +91,14 @@ pub(super) fn read_sector(
     function
         .free_dma(memory)
         .map_err(|_| "DMA release refused")?;
-    tested?;
+    let result = tested?;
+    #[cfg(feature = "selftest-virtio-storage")]
+    crate::console::debug_print(format_args!(
+        "[storage] virtio GPT/FAT32 read verified ({result} GPT), DMA freed after reset\n"
+    ));
+    #[cfg(not(feature = "selftest-virtio-storage"))]
+    let _ = result;
+    #[cfg(not(feature = "selftest-virtio-storage"))]
     crate::console::debug_print(format_args!(
         "[pci] virtio-blk sector reads verified: 12 sectors, ring reused, DMA freed after reset\n"
     ));

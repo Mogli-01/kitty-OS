@@ -1054,6 +1054,19 @@ os dados e o fim do ficheiro correspondem ao esperado. O marcador
 identifica a cópia GPT usada. A CI testa as duas cópias em imagens
 distintas, uma das quais contém apenas a GPT de reserva.
 
+O ensaio `selftest-virtio-storage` usa a mesma verificação através de
+uma fila DMA virtio-blk moderna. A imagem produzida por
+`python3 tests/storage/make_fixture.py --raw disco.img` é ligada como
+um dispositivo só de leitura; `--backup-only` omite a GPT principal.
+O adaptador valida pedidos inteiros e os limites antes de submeter cada
+sector. Conserva a geometria durante a utilização e serializa o acesso
+à fila. O marcador `[storage] virtio GPT/FAT32 read verified` só é
+emitido depois de confirmar reset e libertar a memória DMA. Uma GPT
+inválida é recusada pelo mesmo caminho de teardown. Em BIOS, o runner
+seleciona o CD do kitty-OS: o MBR protetor do disco de teste tem uma
+assinatura válida mas não contém um sistema arrancável. Estes ensaios
+não instalam um novo mount permanente na raiz VFS.
+
 ## Planeadas (assinaturas propostas, podem mudar)
 
 | Interface | Fornece | Usa | Fase |

@@ -1,4 +1,4 @@
-"""Generate the USTAR fixture for the read-only sector test in QEMU."""
+"""Generate a GPT/FAT32 disk or USTAR fixture for read-only QEMU tests."""
 
 import argparse
 import struct
@@ -92,6 +92,7 @@ def write_fat32(image):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--raw", action="store_true", help="write a raw disk instead of USTAR")
     parser.add_argument("--backup-only", action="store_true", help="omit the primary GPT")
     args = parser.parse_args()
     with tempfile.TemporaryFile(dir=args.archive.parent) as image:
@@ -99,6 +100,11 @@ def main():
         write_gpt(image, args.backup_only)
         write_fat32(image)
         image.seek(0)
+        if args.raw:
+            with args.archive.open("wb") as disk:
+                while chunk := image.read(1024 * 1024):
+                    disk.write(chunk)
+            return
         entry = tarfile.TarInfo("test/storage.img")
         entry.size = IMAGE_BYTES
         with tarfile.open(args.archive, "w", format=tarfile.USTAR_FORMAT) as archive:
