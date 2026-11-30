@@ -3,6 +3,6 @@ name = "kitty-crypto"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
-description = "kitty-OS cryptography (educational, NOT audited): SHA-256, ChaCha20, Poly1305, ChaCha20-Poly1305"
+description = "kitty-OS cryptography (educational, NOT audited): SHA-256, SHA-512, ChaCha20, Poly1305, ChaCha20-Poly1305"
 
 [dependencies]

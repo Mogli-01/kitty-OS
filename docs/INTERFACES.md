@@ -1625,6 +1625,7 @@ audit_read(h_audit, buf, max) -> n        // devolve eventos inteiros; o primeir
 **Disponível hoje** (D-066, D-081), no `kitty-crypto`, usado pelo kernel e testável no host:
 ```rust
 kitty_crypto::sha256::sha256(data) -> [u8; 32]   // ou Sha256::new / update / finish
+kitty_crypto::sha512::sha512(data) -> [u8; 64]   // ou Sha512::new / update / finish (para o Ed25519)
 kitty_crypto::chacha20::xor_stream(key, counter, nonce, data) -> Result<(), CounterOverflow>
 kitty_crypto::poly1305::mac(key: &[u8; 32], msg) -> [u8; 16]        // chave de uso único
 kitty_crypto::aead::seal(key: &[u8; 32], nonce: &[u8; 12], aad, data: &mut [u8]) -> Result<[u8; 16], CounterOverflow>
