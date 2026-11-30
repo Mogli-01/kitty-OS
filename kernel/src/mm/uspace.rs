@@ -10,13 +10,20 @@
 //! - W^X, never global;
 //! - regular user pages are fresh zeroed frames. DISPLAY pages are a
 //!   borrowed, scrubbed framebuffer range and carry no frame reference.
+//!   Shared memory pages (Phase 12a) belong to their object: the mapping
+//!   keeps the object alive and carries no frame reference either.
 //!
-//! Dropping a `UserSpace` frees every page and table of the user half.
+//! Dropping a `UserSpace` frees every page and table of the user half, and
+//! only then lets go of the shared memory objects it mapped.
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 use super::addr::{PAGE_SIZE, PhysAddr, VirtAddr};
 use super::hhdm;
 use super::paging::{AddressSpace, CacheType, MapError, MapFlags, USER_END, UserAudit};
 use super::pmm;
+use super::shared::SharedMemory;
 use super::vmm;
 use crate::arch::x86_64::boot::FramebufferRegion;
 use crate::arch::x86_64::cpu;
@@ -50,6 +57,16 @@ pub struct UserSpace {
     /// `None` only during `drop`.
     space: Option<AddressSpace>,
     display: Option<DisplayMapping>,
+    /// Shared memory mappings (Phase 12a).
+    shared: Vec<SharedMapping>,
+    /// Where this space starts looking for room for shared memory (random,
+    /// so mapping addresses are not the same in every process).
+    shared_base: u64,
+}
+
+struct SharedMapping {
+    base: u64,
+    memory: Arc<SharedMemory>,
 }
 
 struct DisplayMapping {
@@ -63,6 +80,14 @@ struct DisplayMapping {
 const DISPLAY_WINDOW_START: u64 = 0x0000_6000_0000_0000;
 const DISPLAY_WINDOW_END: u64 = DISPLAY_WINDOW_START + (1 << 32);
 
+// Shared memory: a 64 GiB window below DISPLAY; each space starts at a
+// random page within its first 4 GiB.
+const SHARED_WINDOW_START: u64 = 0x0000_5000_0000_0000;
+const SHARED_WINDOW_END: u64 = SHARED_WINDOW_START + (1 << 36);
+const SHARED_RANDOM_PAGES: u64 = 1 << 20;
+/// Most shared memory mappings one address space may hold.
+pub const MAX_SHARED_MAPPINGS: usize = 64;
+
 impl UserSpace {
     /// A new address space with an empty user half.
     pub fn new() -> Result<Self, MapError> {
@@ -71,7 +96,92 @@ impl UserSpace {
         Ok(Self {
             space: Some(space),
             display: None,
+            shared: Vec::new(),
+            shared_base: SHARED_WINDOW_START + crate::rng::below(SHARED_RANDOM_PAGES) * PAGE_SIZE,
         })
+    }
+
+    /// Maps every page of `memory`, user-readable and, if `writable`,
+    /// user-writable; never executable. Returns the base address. Each
+    /// mapping is followed by an unmapped guard page.
+    pub(crate) fn map_shared(
+        &mut self,
+        memory: Arc<SharedMemory>,
+        writable: bool,
+    ) -> Result<u64, MapError> {
+        if self.shared.len() >= MAX_SHARED_MAPPINGS {
+            return Err(MapError::TooLarge);
+        }
+        self.shared
+            .try_reserve(1)
+            .map_err(|_| MapError::OutOfMemory)?;
+        let pages = memory.pages();
+        let base = self.find_shared_space(pages).ok_or(MapError::TooLarge)?;
+        let space = self.space.as_mut().ok_or(MapError::OutOfMemory)?;
+        let flags = MapFlags {
+            writable,
+            executable: false,
+            user: true,
+            global: false,
+            cache: CacheType::WriteBack,
+        };
+        for i in 0..pages {
+            let result = VirtAddr::new(base + i * PAGE_SIZE)
+                .filter(|v| v.is_user())
+                .zip(memory.frame(i))
+                .ok_or(MapError::UserInKernelHalf)
+                .and_then(|(virt, phys)| space.map_4k(virt, phys, flags));
+            if let Err(error) = result {
+                space.unmap_shared_pages(base, i, |p| memory.frame(p));
+                return Err(error);
+            }
+        }
+        self.shared.push(SharedMapping { base, memory });
+        Ok(base)
+    }
+
+    /// Removes the shared memory mapping that starts at `base`; every CPU
+    /// has forgotten it on return. Returns the object (the caller drops it,
+    /// outside its locks).
+    pub(crate) fn unmap_shared(&mut self, base: u64) -> Option<Arc<SharedMemory>> {
+        let index = self.shared.iter().position(|m| m.base == base)?;
+        let mapping = self.shared.swap_remove(index);
+        let Some(space) = self.space.as_mut() else {
+            panic!("a shared mapping lost its address space")
+        };
+        let memory = &mapping.memory;
+        space.unmap_shared_pages(base, memory.pages(), |p| memory.frame(p));
+        Some(mapping.memory)
+    }
+
+    /// First free run of `pages` pages plus a guard page in the shared
+    /// window, from this space's random start.
+    fn find_shared_space(&self, pages: u64) -> Option<u64> {
+        let space = self.space.as_ref()?;
+        let span = pages.checked_add(1)?.checked_mul(PAGE_SIZE)?;
+        let mut candidate = self.shared_base;
+        'search: loop {
+            let end = candidate.checked_add(span)?;
+            if end > SHARED_WINDOW_END {
+                return None;
+            }
+            for mapping in &self.shared {
+                let other_end = mapping.base + (mapping.memory.pages() + 1) * PAGE_SIZE;
+                if candidate < other_end && mapping.base < end {
+                    candidate = other_end;
+                    continue 'search;
+                }
+            }
+            // Anything else mapped here (an image placed at this height):
+            // restart past it, leaving a guard page before us too.
+            for page in (candidate..end).step_by(PAGE_SIZE as usize) {
+                if space.translate(VirtAddr::new(page)?).is_some() {
+                    candidate = page + 2 * PAGE_SIZE;
+                    continue 'search;
+                }
+            }
+            return Some(candidate);
+        }
     }
 
     /// Physical address of the PML4 (what CR3 gets).
@@ -234,8 +344,12 @@ impl Drop for UserSpace {
     fn drop(&mut self) {
         let lease = self.revoke_display();
         if let Some(space) = self.space.take() {
+            // Shared pages are not OWNED: the teardown only drops them from
+            // the tables. No CPU has this space loaded (asserted there), so
+            // the objects may let go of their frames afterwards.
             space.destroy_user();
         }
+        self.shared.clear();
         drop(lease);
     }
 }

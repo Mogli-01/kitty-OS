@@ -3505,3 +3505,51 @@ Formato:
 - **Próximo passo** — integrar este complemento no #157 após CI verde,
   verificar o novo head desse PR e só depois integrar em main. Acompanhar
   a CI de main. Hardware real permanece por validar.
+
+### [2026-11-30] — CLAUDE (Fase 12a: memória partilhada)
+- **Feito:**
+  - objeto MEMORY (`mm/shared.rs`, `proc/memory.rs`) e syscalls 15–18: `mem_create`, `mem_map`, `mem_unmap`, `mem_size`. Tipo 7 no `handle_info`;
+  - o objeto é dono das páginas e os mapeamentos guardam um `Arc` (D-074). As páginas partilhadas nunca são executáveis. Um handle sem `WRITE` só dá mapeamentos só de leitura;
+  - os endereços são escolhidos pelo kernel, a partir de um ponto aleatório por processo, com uma página de guarda;
+  - limites: 16 MiB por objeto, 64 MiB no sistema, 64 mapeamentos por processo;
+  - autoteste em cada arranque com dois processos em Ring 3 (marcador `[shm] self-test passed`).
+- **Testes locais (UEFI):**
+  - arranque normal em debug e release, com 1 e 4 CPUs;
+  - `test-memory` e o scheduler com o temporizador do local APIC e 4 CPUs.
+  - Experiências negativas feitas à mão: um mapeamento sempre de escrita e objetos não largados no `Drop` são ambos apanhados. BIOS não testado localmente (falta `xorriso`).
+- **Revisão de segurança:** 0 problemas altos ou médios. Corrigidos: a reserva de páginas é verificada página a página, a contagem desce depois de as páginas serem devolvidas, e há guarda antes de um mapeamento. Fica para a Fase 15: um processo pode ocupar sozinho o limite de 64 MiB (falta quota por processo).
+- **PRs abertos:** este (`claude/fase12a-memoria-partilhada`) e o #157 (MSI-X).
+- **Proteções de segurança alteradas:** nova forma de dois processos partilharem memória, sempre controlada por direitos e nunca executável.
+- **Próximo passo para o Codex:**
+  - acrescentar as syscalls 15–18 ao `kitty-syscall`, com os tipos de erro (`docs/INTERFACES.md`);
+  - fuzzing das syscalls de memória partilhada (Fase 12 do ROADMAP);
+  - na ronda de red team da Fase 12: tentar mapear em escrita com um handle só de leitura, ou fazer sobreviver páginas depois de fechar tudo.
+- **Avisos:** sem `unsafe` novo. A próxima tarefa minha é a 12b (canais de mensagens com transferência de handles).
+
+### [2026-11-30] — CODEX (revisão e integração da memória partilhada)
+
+- **Integração** — #157 integrado em main `b055cf9` após os 21 checks
+  verdes no head `912a681`, incluindo o complemento #158. Os quatro
+  workflows de main passaram nesse SHA.
+  Este ramo combina #159 (`29bdd28`) e main por merge normal `2c3b1ae`,
+  preservando os HANDOFFs, sem push direto para o ramo do Claude.
+- **Revisão** — #160: a verificação da reserva por `stats` e a alocação
+  eram operações PMM separadas. `alloc_frame_reserving` verifica a
+  contagem e retira o frame sob o mesmo lock. O autoteste real do PMM
+  verifica recusa na fronteira e com reserva máxima, sucesso até à
+  fronteira, recusa seguinte e devolução da página. Sem unsafe novo.
+- **Regressão visual** — na captura original BIOS/debug da CI do #159,
+  os novos logs tinham feito scroll de `Hello from kitty-OS`. O teste
+  visual passa a usar uma feature só de teste que pára após desenhar a
+  saudação e publica um marcador apenas na série. A referência não muda.
+  O cenário de arranque completo continua separado e exige `[shm]`.
+- **Testes locais** — QEMU 8.2.2: quatro capturas BIOS/UEFI debug/release
+  iguais à referência; oito arranques completos nesses perfis/firmwares,
+  com 1/4 CPUs, incluindo direitos, page fault do leitor e libertação de
+  todas as páginas. `test-memory` passou em BIOS e UEFI/release.
+  Passaram 21 testes host e 21 em Miri, fmt incluindo fuzz, Clippy
+  workspace/all-targets e kernel/all-features, actionlint e diff.
+- **Próximo passo** — CI deste complemento, merge no #159, CI no novo
+  head e merge em main autorizado pelo utilizador. Voltar a verificar
+  main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
+  por processo continuam nas etapas seguintes. Hardware real não testado.

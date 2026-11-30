@@ -99,6 +99,7 @@ pub fn run() -> Result<Report, &'static str> {
     input()?;
     random()?;
     aslr()?;
+    let shared_before = shared_memory()?;
     if !super::fs::selftest_paths() {
         return Err("open_at accepted a path that leaves its directory");
     }
@@ -109,6 +110,14 @@ pub fn run() -> Result<Report, &'static str> {
     }
 
     settle();
+    // The shared memory test's processes are released once their CPUs have
+    // reaped them (with several CPUs, not necessarily by now).
+    if !wait_until(
+        || crate::mm::shared::total_pages() == shared_before,
+        1_000_000,
+    ) {
+        return Err("shared memory pages outlived every handle and mapping");
+    }
     if pmm::stats().free_frames != free_before {
         return Err("frames leaked by dead processes");
     }
@@ -637,6 +646,112 @@ pub fn random() -> Result<(), &'static str> {
     }
     drop(process);
     Ok(())
+}
+
+// --------------------------------------------------------------- 12a ---
+
+/// MEMORY from ring 3: a writer with every right maps the object and
+/// writes it; a reader with READ + MAP only cannot map it writable, sees
+/// the writer's data through a read-only mapping and faults when it
+/// stores; every `mem_*` error path; and when both processes are gone,
+/// every shared page is freed (the writer's own object too). Returns the
+/// count of shared pages from before, for `run` to check once the dead
+/// processes are reaped.
+pub fn shared_memory() -> Result<u64, &'static str> {
+    use crate::mm::shared::{SharedMemory, total_pages};
+    use crate::syscall::errno::{E_INVAL, E_PERM, E_TOOBIG};
+    const MAGIC: [u64; 2] = [0x5348_4152_4544_0001, 0x5348_4152_4544_0002];
+    let rx = |program| {
+        build_test_elf(
+            &[
+                (0x40_0000, RX, test_program(program), 0x1000),
+                (0x40_1000, RW, &[], 0x1000),
+            ],
+            0x40_0000,
+        )
+    };
+    let before = total_pages();
+    let memory = Arc::new(
+        SharedMemory::new(2, super::RESERVE_FRAMES).map_err(|_| "no shared memory object")?,
+    );
+    let writer = super::spawn::spawn_test_from_kernel(
+        &rx(TestProgram::SharedWriter),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Memory(Arc::clone(&memory)), super::memory::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the shared memory writer")?;
+    wait_until(|| writer.status() != Status::Running, 1_000_000);
+    if writer.status() != Status::Exited(9) {
+        return Err("the shared memory writer did not exit(9)");
+    }
+    let w = |i: u64| writer.peek_u64(DATA_BASE + 8 * i).unwrap_or(u64::MAX) as i64;
+    let rights = i64::from(super::memory::RIGHTS.bits());
+    let checks: [(u64, i64, &str); 11] = [
+        (0, 8192, "mem_size did not report 8192 bytes"),
+        (1, E_INVAL, "mem_map with an unknown flag was not E_INVAL"),
+        (3, (7 << 32) | rights, "handle_info did not report MEMORY"),
+        (4, E_INVAL, "mem_create(0) was not E_INVAL"),
+        (5, E_TOOBIG, "mem_create(32 MiB) was not E_TOOBIG"),
+        (6, 2, "mem_create(100) did not return handle 2"),
+        (8, 0, "mem_unmap failed"),
+        (9, E_INVAL, "mem_unmap of a removed mapping was not E_INVAL"),
+        (10, E_INVAL, "mem_map of a CONSOLE handle was not E_INVAL"),
+        (11, E_INVAL, "mem_size of a CONSOLE handle was not E_INVAL"),
+        (
+            13,
+            E_PERM,
+            "a writable map through a read-only dup was not E_PERM",
+        ),
+    ];
+    for (slot, want, why) in checks {
+        if w(slot) != want {
+            return Err(why);
+        }
+    }
+    if w(2) <= 0 || w(7) <= 0 || w(12) <= 0 {
+        return Err("mem_map or handle_dup failed");
+    }
+    // Through the writer's own (retained) mapping: the data is there, and
+    // the mapping is a guard-separated user range, never executable.
+    let base = w(14) as u64;
+    if writer.peek_u64(base) != Some(MAGIC[0]) || writer.peek_u64(base + 4096) != Some(MAGIC[1]) {
+        return Err("the writer's data did not reach the shared pages");
+    }
+    if writer.peek_u64(base + 8192).is_some() {
+        return Err("no guard page after a shared mapping");
+    }
+
+    let reader = super::spawn::spawn_test_from_kernel(
+        &rx(TestProgram::SharedReader),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (
+                Object::Memory(Arc::clone(&memory)),
+                Rights::READ.union(Rights::MAP)
+            )
+        ],
+    )
+    .map_err(|_| "could not start the shared memory reader")?;
+    wait_until(|| reader.status() != Status::Running, 1_000_000);
+    let r = |i: u64| reader.peek_u64(DATA_BASE + 8 * i).unwrap_or(u64::MAX);
+    if r(0) as i64 != E_PERM {
+        return Err("a READ + MAP handle mapped the object writable");
+    }
+    if r(1) as i64 <= 0 || [r(2), r(3)] != MAGIC {
+        return Err("the reader did not see the writer's data");
+    }
+    if reader.status() != Status::Fault(VEC_PF) {
+        return Err("a store into a read-only shared mapping did not fault");
+    }
+
+    // Both processes (with their retained spaces) and the kernel's handle
+    // gone: no shared page may stay alive.
+    drop(writer);
+    drop(reader);
+    drop(memory);
+    Ok(before)
 }
 
 // ---------------------------------------------------------------- 8b ---

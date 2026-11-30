@@ -108,6 +108,10 @@ Princípios:
 | 12 | `process_status(h)` | `READ` | 0 a correr; `1<<32 \| código` terminou; `2<<32 \| vetor` falha; `3<<32` morto |
 | 13 | `input_read(h, buf, max)` | `READ` no INPUT | eventos de 24 B (máx. 32; bloqueia até ≥ 1) |
 | 14 | `display_map(h, out)` | `MAP` no DISPLAY | 0 e descrição de 40 B em `out` (Fase 10) |
+| 15 | `mem_create(len)` | — (cria um objeto próprio) | handle MEMORY com `READ\|WRITE\|MAP\|TRANSFER\|DUP` (Fase 12a; máx. 16 MiB) |
+| 16 | `mem_map(h, flags)` | `READ` + `MAP` no MEMORY; `WRITE` se `flags` = 1 | endereço do mapeamento (nunca executável) |
+| 17 | `mem_unmap(addr)` | — (o próprio espaço) | 0; `E_INVAL` se `addr` não for o início de um mapeamento |
+| 18 | `mem_size(h)` | qualquer handle MEMORY | tamanho em bytes |
 
 - **Grants do `process_spawn`:** `n` (≤ 64) registos de 16 bytes `{handle: u32, rights: u32, flags: u32, 0: u32}`, com `flags = 1` (`SPAWN_COPY`) ou `2` (`SPAWN_MOVE`). A lista é copiada **uma vez** para o kernel. O handle `i` do filho é o grant `i`.
 - **Caminhos do `open_at`:** sempre relativos ao diretório do handle, só com componentes simples (sem vazio, `.`, `..` nem NUL) e com no máximo 255 bytes. Um processo não consegue sair do diretório que lhe deram.

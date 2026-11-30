@@ -91,6 +91,17 @@ pub mod nr {
     pub const INPUT_READ: u64 = 13;
     /// `display_map(h, out) -> 0` (needs MAP on DISPLAY, out is 40 bytes).
     pub const DISPLAY_MAP: u64 = 14;
+    /// `mem_create(len) -> h` (Phase 12a): a new zeroed MEMORY object of
+    /// `len` bytes rounded up to pages, at most 16 MiB; the handle has
+    /// READ, WRITE, MAP, TRANSFER and DUP
+    pub const MEM_CREATE: u64 = 15;
+    /// `mem_map(h, flags) -> address` (needs READ + MAP, and WRITE for
+    /// flag 1 = writable): maps the whole object, never executable
+    pub const MEM_MAP: u64 = 16;
+    /// `mem_unmap(address) -> 0`: removes the mapping starting there
+    pub const MEM_UNMAP: u64 = 17;
+    /// `mem_size(h) -> bytes` (any MEMORY handle)
+    pub const MEM_SIZE: u64 = 18;
 }
 
 /// Largest buffer for one console call (docs/FASE6.md §6).
@@ -152,6 +163,10 @@ pub fn dispatch(number: u64, args: [u64; 6]) -> i64 {
         nr::PROCESS_STATUS => process_status(&process, a0).unwrap_or_else(|e| e),
         nr::INPUT_READ => input_read(&process, a0, a1, a2).unwrap_or_else(|e| e),
         nr::DISPLAY_MAP => with_handle(a0, |h| process.display_map(h, a1)),
+        nr::MEM_CREATE => process.mem_create(a0).unwrap_or_else(|e| e),
+        nr::MEM_MAP => with_handle(a0, |h| process.mem_map(h, a1)),
+        nr::MEM_UNMAP => process.mem_unmap(a0).unwrap_or_else(|e| e),
+        nr::MEM_SIZE => with_handle(a0, |h| process.mem_size(h)),
         nr::RANDOM_FILL => random_fill(a0, a1).unwrap_or_else(|e| e),
         nr::CLOCK_NOW => E_NOSYS,
         _ => E_NOSYS,

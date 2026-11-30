@@ -55,6 +55,10 @@ pub fn kmain(mut boot: BootInfo) -> ! {
     console::init(boot.framebuffer.take());
 
     kprintln!("Hello from kitty-OS");
+    if cfg!(feature = "selftest-boot-banner") {
+        console::debug_print(format_args!("[boot] banner capture ready\n"));
+        arch::halt_forever();
+    }
     if let Some(loader) = boot.bootloader {
         kprintln!("[boot] loaded by {} {}", loader.name, loader.version);
     }
@@ -423,6 +427,9 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
             kprintln!("[rng] random_fill self-test passed from ring 3");
             kprintln!(
                 "[aslr] self-test passed: static PIE relocated at a random base, random stacks, bad relocations refused"
+            );
+            kprintln!(
+                "[shm] self-test passed: MEMORY shared between two processes, read-only handle cannot write, every page freed"
             );
         }
         Err(why) => panic!("user-mode self-test failed: {}", why),

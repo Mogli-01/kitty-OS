@@ -322,6 +322,30 @@ impl AddressSpace {
         frames
     }
 
+    /// Revokes `pages` pages of a shared-memory mapping from `base`, also a
+    /// partially installed prefix. These pages hold no PMM references (the
+    /// object owns its frames): page `i` must still map `expected(i)`. Every
+    /// CPU has forgotten them when this returns, so the caller may then drop
+    /// its reference to the object.
+    pub(super) fn unmap_shared_pages(
+        &mut self,
+        base: u64,
+        pages: u64,
+        expected: impl Fn(u64) -> Option<PhysAddr>,
+    ) {
+        for i in 0..pages {
+            let frame = base
+                .checked_add(i * PAGE_SIZE)
+                .and_then(VirtAddr::new)
+                .and_then(|virt| self.clear_4k(virt).ok());
+            assert!(
+                frame.is_some() && frame == expected(i),
+                "shared memory mapping changed before revocation"
+            );
+        }
+        crate::arch::x86_64::tlb::shootdown_pages(base, pages);
+    }
+
     /// Revokes a range recorded by DISPLAY, including a partially installed
     /// prefix. These pages hold no PMM references. The caller keeps the
     /// framebuffer lease until every CPU has acknowledged the shootdown.

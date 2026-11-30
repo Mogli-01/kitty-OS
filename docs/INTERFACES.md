@@ -1051,6 +1051,20 @@ Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscall
 - **Do lado do kernel (driver de teclado):** `console::input_push(&[u8])`, que é seguro em IRQ e não usa heap. O buffer tem 4 KiB e, quando está cheio, descarta os bytes novos (`console::input_dropped()`).
 - **Marcador:** `[syscall] self-test passed`. Também aparece `[user] hello from ring 3 via syscall`, escrito pelo próprio programa.
 
+### Memória partilhada: objeto MEMORY (Fase 12a, D-074) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: CODEX (`kitty-syscall`, compositor e aplicações).
+- **Syscalls** (tabela em `docs/FASE6.md` §3):
+  - `mem_create(len) -> h` (15): páginas a zeros, `len` arredondado para cima a 4 KiB. O handle tem `READ|WRITE|MAP|TRANSFER|DUP`. `E_INVAL` com 0, `E_TOOBIG` acima de 16 MiB, `E_NOMEM` sem memória ou acima do limite do sistema (64 MiB vivos ao todo);
+  - `mem_map(h, flags) -> endereço` (16): mapeia o objeto inteiro. Exige `READ` e `MAP`; com `flags = 1` o mapeamento é de escrita e exige também `WRITE`. Outros bits de `flags` dão `E_INVAL`. **Nunca é executável.** O endereço é escolhido pelo kernel, a partir de um ponto aleatório por processo, e há sempre uma página de guarda a seguir. No máximo 64 mapeamentos por processo;
+  - `mem_unmap(addr) -> 0` (17): `addr` tem de ser o início de um mapeamento, senão `E_INVAL`;
+  - `mem_size(h) -> bytes` (18): qualquer handle MEMORY.
+- `handle_info` dá o tipo **7** (MEMORY).
+- **Reserva física:** a triagem `can_commit` não é uma reserva. Para cada página do objeto, `alloc_frame_reserving(RESERVE_FRAMES)` verifica a contagem e aloca sob o mesmo lock PMM; devolve `None` se consumir a reserva. O autoteste do PMM verifica a recusa no limite e a devolução da página.
+- **Partilhar:** um handle MEMORY passa-se como qualquer outro, por `process_spawn` (COPY/MOVE) e, na 12b, por canais. Para dar acesso só de leitura: `handle_dup(h, READ|MAP|…)` sem `WRITE`. Quem recebe esse handle só consegue mapeamentos só de leitura; uma escrita é uma falta de página.
+- **Vida:** o mapeamento mantém o objeto vivo depois de o handle ser fechado (como num ficheiro mapeado). As páginas voltam ao kernel quando não há handles nem mapeamentos.
+- **Conteúdo não é de confiança:** dois processos podem escrever a mesma página ao mesmo tempo. Quem lê dados de outro processo copia-os primeiro e só depois os valida (nunca valida e depois lê de novo).
+- **Marcador:** `[shm] self-test passed: MEMORY shared between two processes, read-only handle cannot write, every page freed`, em cada arranque.
+
 ### INPUT: `input::push` e `input_read` (Fase 6e) — INSTÁVEL
 Fornece: CLAUDE (`kernel/src/input.rs`, D-065). Usa: CODEX (driver PS/2 e, mais tarde, USB HID e o compositor).
 ```rust
@@ -1330,7 +1344,6 @@ sectores nem publica um segundo mount de disco.
 | `process_spawn(imagem: Handle, handles: UserSlice<(Handle, Rights)>) -> Handle` — a única forma de dar autoridade a um processo novo (D-058) | CLAUDE | CODEX (init, shell) | 6 |
 | `open_at(dir: Handle, caminho, rights) -> Handle`, sem caminhos globais; o VFS recusa sair do diretório do handle (D-058) | CLAUDE (syscall) + CODEX (VFS) | ambos | 7 |
 | `struct InputEvent` unificado (teclado + rato: tipo, código, valor, timestamp) e `input::push(InputEvent)` chamada pelos drivers | CODEX (formato) + CLAUDE (entrega) | ambos | 11 |
-| Syscalls de memória partilhada: `shm_create(size) -> Handle`, `shm_map(h, CacheType) -> UserPtr`, `shm_unmap` | CLAUDE | CODEX | 12 |
 | Syscalls de canais: `channel_create() -> (Handle, Handle)`, `channel_send(h, bytes, handles)`, `channel_recv(h, …)` (bloqueante e não bloqueante), tamanho máximo fixo por mensagem | CLAUDE | CODEX | 12 |
 | Objetos `DISPLAY` (`display_map(h, out) -> framebuffer WC + geometria`, exige `MAP`) e `INPUT` (`input_read(h, …)`); os handles são dados pelo kernel ao `init`, sem syscall de "abrir" (D-058) | CLAUDE | CODEX (compositor) | 10–11 |
 | Protocolo compositor ↔ aplicações (criar janela, anexar buffer, damage, eventos, foco) | CLAUDE (spec) | CODEX (implementação) | 13 |
