@@ -19,3 +19,10 @@ path = "fuzz_targets/psf2.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "window_protocol"
+path = "fuzz_targets/window_protocol.rs"
+test = false
+doc = false
+bench = false

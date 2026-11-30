@@ -10,6 +10,7 @@ mod buffering;
 mod cursor;
 mod damage;
 pub mod font;
+pub mod window_protocol;
 mod windows;
 pub use buffering::DoubleBuffer;
 pub use cursor::Cursor;

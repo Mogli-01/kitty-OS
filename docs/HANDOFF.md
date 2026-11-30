@@ -3579,3 +3579,25 @@ Formato:
   - ligar a pilha de janelas, o damage e o cursor (D-125, D-127, D-139) às regras de foco e de input da especificação;
   - até haver espera em vários objetos, o protótipo pode ler sem bloquear e ceder com `yield`.
 - **Próximo passo meu:** no kernel, esperar em vários objetos (input + canais) e `clock_now`; depois a revisão de segurança do compositor.
+
+### [2026-11-30] — CODEX (descodificação D-077)
+
+- **Feito** — `kitty_gfx::window_protocol` descodifica as mensagens de
+  controlo e os pedidos da aplicação com tipos separados, sem alocações.
+  Valida o tamanho exato, a versão, a quantidade de handles, os slots,
+  os campos reservados, os retângulos e o texto permitido.
+- **Validação local** — 43 testes no host e 43 em Miri. Fmt, Clippy do
+  workspace e Clippy de `kitty-gfx` no alvo `x86_64-unknown-none`
+  passaram. O alvo de fuzzing executou 2 167 613 casos com
+  AddressSanitizer e fica ligado ao workflow de gráficos.
+- **Integração** — ramo `codex/fase13-window-protocol` baseado na
+  especificação do #166. O #162 precisa de revisão na transferência de
+  INPUT: o caminho por canal não implementa a limpeza da fila prevista
+  no contrato de troca de dono. O #163 depende do #162. O #167 tinha
+  quatro checks QEMU em debug com falha.
+- **Próximo passo** — codificar pedidos e eventos e ligar o protocolo
+  ao compositor quando a interface de canais estiver pronta. O
+  compositor fica responsável por validar os direitos e o tipo de cada
+  handle, impor a ordem do HELLO e gerir janelas e buffers.
+- **Proteções de segurança alteradas** — validação do formato antes de
+  aplicar pedidos. Sem dependências ou blocos `unsafe` novos.
