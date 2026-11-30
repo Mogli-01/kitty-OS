@@ -85,8 +85,9 @@ const DISPLAY_WINDOW_END: u64 = DISPLAY_WINDOW_START + (1 << 32);
 const SHARED_WINDOW_START: u64 = 0x0000_5000_0000_0000;
 const SHARED_WINDOW_END: u64 = SHARED_WINDOW_START + (1 << 36);
 const SHARED_RANDOM_PAGES: u64 = 1 << 20;
-/// Most shared memory mappings one address space may hold.
-pub const MAX_SHARED_MAPPINGS: usize = 64;
+/// Most shared memory mappings one address space may hold (128: the
+/// compositor maps every client buffer, D-077).
+pub const MAX_SHARED_MAPPINGS: usize = 128;
 
 impl UserSpace {
     /// A new address space with an empty user half.

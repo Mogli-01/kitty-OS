@@ -72,7 +72,8 @@ pub mod nr {
     pub const CONSOLE_WRITE: u64 = 5;
     /// `console_read(h, buf, len) -> bytes read`, blocks (needs READ)
     pub const CONSOLE_READ: u64 = 6;
-    /// `clock_now() -> ms` (reserved: E_NOSYS until the clock lands)
+    /// `clock_now() -> ns` since the scheduler timer started (resolution
+    /// one tick); `E_NOENT` without a timer. No handle: it grants nothing
     pub const CLOCK_NOW: u64 = 7;
     /// `random_fill(buf, len) -> bytes` (Phase 8a): up to 512 random bytes
     /// per call from the kernel CSPRNG; no handle (it grants no authority)
@@ -114,6 +115,11 @@ pub mod nr {
     /// `channel_recv(h, buf, len, handles, max, flags) -> bytes | n << 32`
     /// (needs READ): blocks unless flag 1; handle numbers as u32s
     pub const CHANNEL_RECV: u64 = 21;
+    /// `object_wait(handles, n, timeout_ms) -> ready mask` (Phase 13):
+    /// `n` (<= 16) u32 handles with READ, CHANNEL or INPUT; bit i set when
+    /// handle i is readable; 0 when the timeout ran out (0 = poll,
+    /// u64::MAX = forever; a finite one needs a timer, else E_INVAL)
+    pub const OBJECT_WAIT: u64 = 22;
 }
 
 /// Largest buffer for one console call (docs/FASE6.md §6).
@@ -185,7 +191,10 @@ pub fn dispatch(number: u64, args: [u64; 6]) -> i64 {
             .unwrap_or_else(|e| e),
         nr::CHANNEL_RECV => process.channel_recv(args).unwrap_or_else(|e| e),
         nr::RANDOM_FILL => random_fill(a0, a1).unwrap_or_else(|e| e),
-        nr::CLOCK_NOW => E_NOSYS,
+        nr::CLOCK_NOW => crate::time::monotonic_ns()
+            .and_then(|ns| i64::try_from(ns).ok())
+            .unwrap_or(E_NOENT),
+        nr::OBJECT_WAIT => process.object_wait(a0, a1, a2).unwrap_or_else(|e| e),
         _ => E_NOSYS,
     }
 }

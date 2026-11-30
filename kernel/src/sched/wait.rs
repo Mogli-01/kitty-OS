@@ -30,6 +30,48 @@ use super::ThreadId;
 use crate::arch::x86_64::cpu;
 use crate::sync::{IrqSpinLock, preempt};
 
+/// Blocks the current thread until `ready()`, woken by **any** of
+/// `queues` (Phase 13, `object_wait`). Same rules and the same
+/// register-then-check order as [`WaitQueue::wait_until`], on every queue:
+/// a wake-up from any of them is never lost. On return the thread is on
+/// none of them; a `wake_one` it absorbed without needing it is passed on.
+pub fn wait_any(queues: &[&WaitQueue], mut ready: impl FnMut() -> bool) {
+    assert!(
+        cpu::interrupts_enabled() && preempt::enabled(),
+        "wait_any: needs interrupts enabled and no lock held"
+    );
+    let leave = |me| {
+        for queue in queues {
+            if !queue.remove(me) {
+                queue.wake_one();
+            }
+        }
+    };
+    loop {
+        cpu::disable_interrupts();
+        let me = super::current();
+        for queue in queues {
+            let mut waiters = queue.waiters.lock();
+            if !waiters.contains(&me) {
+                waiters.push_back(me);
+            }
+        }
+        if ready() {
+            leave(me);
+            cpu::enable_interrupts();
+            return;
+        }
+        if super::block_current() {
+            cpu::enable_interrupts();
+        } else {
+            for queue in queues {
+                queue.remove(me);
+            }
+            cpu::enable_interrupts_and_halt();
+        }
+    }
+}
+
 /// A queue of threads waiting for something.
 pub struct WaitQueue {
     waiters: IrqSpinLock<VecDeque<ThreadId>>,

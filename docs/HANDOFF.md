@@ -3591,3 +3591,23 @@ Formato:
 - **Proteções de segurança alteradas:** nenhuma.
 - **Para o Codex:** se quiserem um `cargo xtask bench-ipc` (como o `bench-syscall`), o marcador `[ipc] latency` já está na série. A Fase 12 fica completa do meu lado; falta o fuzzing das syscalls 15–21.
 - **Avisos:** os ciclos variam bastante no TCG; o teste nunca falha por números altos.
+
+### [2026-11-30] — CLAUDE (Fase 13, kernel: relógio e espera em vários objetos)
+- **Feito** (D-078):
+  - `clock_now` (syscall 7), que devolve ns desde o arranque do temporizador, ou `E_NOENT` se não houver temporizador;
+  - `object_wait(handles, n, timeout_ms)` (syscall 22), que espera em até 16 CHANNEL/INPUT, devolve uma máscara e aceita timeout. Assenta no `sched::wait::wait_any`, numa fila acordada em cada tick e numa fila de `kill` por processo;
+  - 128 mapeamentos de MEMORY por processo;
+  - autoteste em cada arranque, com o marcador `[wait] self-test passed`.
+- **Testes locais (UEFI):**
+  - debug e release, com 1 e 4 CPUs;
+  - temporizador do local APIC, `test-memory`, `selftest-preempt` e `selftest-xapic`;
+  - `test-shell --pantufa`, com 1 e 4 CPUs.
+  - Experiência negativa: o kill sem acordar é apanhado.
+- **PRs abertos:** este (`claude/fase13-kernel`, assente no #163, que assenta no #162), mais #165 e #166.
+- **Proteções de segurança alteradas:** nenhuma nova. Os processos passam a poder dormir com prazo e em vários objetos, sempre com `READ` em cada um.
+- **Para o Codex:**
+  - as syscalls 7 e 22 no `kitty-syscall`;
+  - o compositor pode dormir com `object_wait([INPUT, clientes…], n, prazo_da_frame)`.
+- **Avisos:**
+  - a fila do temporizador acorda toda a gente com prazo em cada tick. É barato com poucos processos à espera; só se muda com uma medição;
+  - o #166 também acrescenta uma linha "Kernel para o compositor" (TODO) ao ROADMAP. Ao fundir os dois, fica a versão FEITO deste PR.

@@ -187,6 +187,17 @@ pub fn grant() -> Option<Arc<InputGrant>> {
 
 /// Wakes a blocked reader so it can re-check `cancel` (its process is
 /// being killed).
+/// Whether a read would return at once (events or the lost marker).
+pub fn readable() -> bool {
+    let ring = RING.lock();
+    ring.len > 0 || ring.lost
+}
+
+/// The queue readers wait on (for `object_wait`).
+pub fn wait_queue() -> &'static WaitQueue {
+    &WAIT
+}
+
 pub fn wake_readers() {
     WAIT.wake_all();
 }

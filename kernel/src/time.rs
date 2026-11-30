@@ -12,10 +12,31 @@
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::sched;
+use crate::sched::wait::WaitQueue;
 
 static TICK_HZ: AtomicU32 = AtomicU32::new(0);
 /// Tick count when the rate was registered: time 0.
 static ORIGIN: AtomicU64 = AtomicU64::new(0);
+/// Threads with a deadline (`object_wait` with a timeout): woken on every
+/// tick to look at the clock.
+static TIMERS: WaitQueue = WaitQueue::new();
+
+/// The queue woken on every scheduler tick (for deadlines).
+pub fn timer_queue() -> &'static WaitQueue {
+    &TIMERS
+}
+
+/// Called by `sched::tick` (interrupt context): wakes the threads that
+/// wait for a deadline. Nothing to do when nobody waits.
+pub(crate) fn on_tick() {
+    TIMERS.wake_all();
+}
+
+/// Nanoseconds since the scheduler timer started (resolution: one tick),
+/// or `None` without one. What `clock_now` returns to user space.
+pub fn monotonic_ns() -> Option<u64> {
+    monotonic_ms().map(|ms| ms.saturating_mul(1_000_000))
+}
 
 /// Called **only by the driver that calls `sched::tick`**, once its timer
 /// runs at `hz` (1..=10_000; other values are ignored). The first call

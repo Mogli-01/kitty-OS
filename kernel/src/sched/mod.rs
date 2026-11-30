@@ -555,6 +555,8 @@ pub fn yield_now() {
 /// Called only on the scheduler CPU with interrupts disabled.
 pub fn tick() {
     TICKS.fetch_add(1, Ordering::Relaxed);
+    // Deadlines (`object_wait`) are checked by their own threads.
+    crate::time::on_tick();
     let me = smp::this_cpu();
     use_tick(me);
     // Only the boot CPU has a timer: it passes the tick on to every other

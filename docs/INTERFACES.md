@@ -1055,7 +1055,7 @@ Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscall
 Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: CODEX (`kitty-syscall`, compositor e aplicações).
 - **Syscalls** (tabela em `docs/FASE6.md` §3):
   - `mem_create(len) -> h` (15): páginas a zeros, `len` arredondado para cima a 4 KiB. O handle tem `READ|WRITE|MAP|TRANSFER|DUP`. `E_INVAL` com 0, `E_TOOBIG` acima de 16 MiB, `E_NOMEM` sem memória ou acima do limite do sistema (64 MiB vivos ao todo);
-  - `mem_map(h, flags) -> endereço` (16): mapeia o objeto inteiro. Exige `READ` e `MAP`; com `flags = 1` o mapeamento é de escrita e exige também `WRITE`. Outros bits de `flags` dão `E_INVAL`. **Nunca é executável.** O endereço é escolhido pelo kernel, a partir de um ponto aleatório por processo, e há sempre uma página de guarda a seguir. No máximo 64 mapeamentos por processo;
+  - `mem_map(h, flags) -> endereço` (16): mapeia o objeto inteiro. Exige `READ` e `MAP`; com `flags = 1` o mapeamento é de escrita e exige também `WRITE`. Outros bits de `flags` dão `E_INVAL`. **Nunca é executável.** O endereço é escolhido pelo kernel, a partir de um ponto aleatório por processo, e há sempre uma página de guarda a seguir. No máximo 128 mapeamentos por processo (o compositor mapeia os buffers de todos os clientes, D-077);
   - `mem_unmap(addr) -> 0` (17): `addr` tem de ser o início de um mapeamento, senão `E_INVAL`;
   - `mem_size(h) -> bytes` (18): qualquer handle MEMORY.
 - `handle_info` dá o tipo **7** (MEMORY).
@@ -1095,6 +1095,18 @@ Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, ini
   - um processo morto enquanto espera em `recv` acaba na mesma.
 - **Marcador:** `[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable`, em cada arranque.
 - **Latência (12c, D-076):** `[ipc] latency: ~N cycles per send + receive in one process, ~M cycles per round trip between two processes`, em cada arranque. É uma medida, não um limite: o teste não falha por valores altos. Com o ecrã de arranque ativo, aparece `[ipc] latency: not measured (boot screen running)`.
+
+### Relógio e espera em vários objetos (Fase 13, D-078) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/time.rs`, `kernel/src/proc/wait.rs`, `sched::wait::wait_any`). Usa: CODEX (compositor, `kitty-syscall`).
+- **`clock_now() -> ns`** (7): nanossegundos desde que o temporizador do scheduler arrancou, com a resolução de um tick (10 ms a 100 Hz). Sem temporizador dá `E_NOENT`. Não recebe handle, porque não dá autoridade sobre nada. Mais tarde (TSC calibrado) a resolução melhora, sem mudar a ABI.
+- **`object_wait(handles, n, timeout_ms) -> máscara`** (22):
+  - `handles` aponta para `n` (≤ 16) handles `u32`, cada um com `READ`, de um CHANNEL ou do INPUT. Outro tipo dá `E_INVAL`;
+  - devolve a máscara dos que estão **prontos**: o bit `i` corresponde ao handle `i`. Um CHANNEL está pronto com uma mensagem na fila **ou** com a outra ponta fechada (o `recv` dá então `E_CLOSED`). O INPUT está pronto com eventos ou com o marcador de perda;
+  - **não consome nada:** só diz quem ler a seguir. Ler continua a ser `channel_recv`/`input_read`;
+  - `timeout_ms = 0` só verifica; `u64::MAX` espera sem limite. Um valor finito precisa de temporizador (senão `E_INVAL`) e, quando acaba, a função devolve 0;
+  - um processo morto enquanto espera acaba na mesma.
+- Com isto, o compositor dorme até haver input **ou** uma mensagem de qualquer cliente (D-077).
+- **Marcador:** `[wait] self-test passed: clock_now, object_wait masks and timeout, blocked waiter woken by another process and killable`, em cada arranque.
 
 ### INPUT: `input::push` e `input_read` (Fase 6e) — INSTÁVEL
 Fornece: CLAUDE (`kernel/src/input.rs`, D-065). Usa: CODEX (driver PS/2 e, mais tarde, USB HID e o compositor).

@@ -147,6 +147,18 @@ impl Endpoint {
         1 - self.side
     }
 
+    /// Whether a receive would not block: a message waits, or the other
+    /// end is closed (`object_wait`).
+    pub(super) fn readable(&self) -> bool {
+        let state = self.channel.state.lock();
+        !state.queues[self.side].is_empty() || !state.open[self.peer()]
+    }
+
+    /// The queue receivers of this side wait on.
+    pub(super) fn wait_queue(&self) -> &WaitQueue {
+        &self.channel.waiters[self.side]
+    }
+
     /// Whether `other` is an end of the same channel.
     fn same_channel(&self, other: &Endpoint) -> bool {
         Arc::ptr_eq(&self.channel, &other.channel)

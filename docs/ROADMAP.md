@@ -180,6 +180,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Foco, encaminhamento do input e "secure attention key" (combinação de teclas que só o compositor vê) | CLAUDE | TODO |
 | Composição das janelas, cursor, cliques | CODEX | Composição com alfa, cursor por software e seleção por ordem das janelas em revisão. Encaminhamento de cliques pendente |
 | Redesenhar só as zonas alteradas (dirty rectangles) | CODEX | Registo e apresentação parcial em revisão no ramo `codex/zonas-alteradas` |
+| Kernel para o compositor: esperar em vários objetos, `clock_now` e 128 mapeamentos de MEMORY por processo | CLAUDE | FEITO (D-078): `object_wait` (CHANNEL e INPUT, máscara, timeout, kill) e `clock_now`, verificados em Ring 3 em cada arranque. Quotas por processo na Fase 15 |
 | Revisão de segurança do compositor (isolamento entre janelas, ver SECURITY.md) | CLAUDE | TODO |
 
 ## Fase 14 — Toolkit e aplicações
