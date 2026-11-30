@@ -67,6 +67,9 @@ version = "0.1.0"
 [[package]]
 name = "kitty-pci"
 version = "0.1.0"
+dependencies = [
+ "kitty-hal",
+]
 
 [[package]]
 name = "kitty-pit"

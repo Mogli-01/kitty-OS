@@ -261,12 +261,24 @@ pub trait kitty_hal::PortBlock {            // portas I/O, por offset da base
     fn read8(&self, offset: u16) -> Option<u8>;
     fn write8(&self, offset: u16, value: u8) -> Option<()>;
 }
-pub trait kitty_hal::RegisterBlock { /* read32/write32/read64/write64 por offset */ }
+pub trait kitty_hal::RegisterBlock {
+    // Valores inteiros, por offset em bytes, com alinhamento natural.
+    fn read8(&self, offset: u64) -> Option<u8>;
+    fn write8(&self, offset: u64, value: u8) -> Option<()>;
+    fn read16(&self, offset: u64) -> Option<u16>;
+    fn write16(&self, offset: u64, value: u16) -> Option<()>;
+    // Também read32/write32/read64/write64.
+}
 pub fn arch::legacy::claim(d: LegacyDevice) -> Option<LegacyPorts>; // impl PortBlock
 // LegacyDevice::I8042 → offsets 0 (0x60, dados) e 4 (0x64, estado/comando)
 // LegacyDevice::Pit   → offsets 0–3 (0x40–0x43) · LegacyDevice::Cmos → 0–1
 // LegacyDevice::Com2  → offsets 0–7 (0x2F8–0x2FF), IRQ ISA 3 (#72, D-061)
 ```
+Os acessos de 8 e 16 bits têm implementações por omissão que devolvem
+`None`. As concessões APIC continuam limitadas a 32 bits. O
+`MmioRegion` permite as quatro larguras, com limites e alinhamento
+verificados. Um acesso estreito toca apenas no registo pedido.
+
 Cada dispositivo só pode ser reclamado uma vez (o `Drop` liberta-o). Offsets
 fora da lista devolvem `None`. **Escritas filtradas:** na porta de comando do
 i8042 (offset 4) só passam `0x20, 0x60, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAD,
@@ -295,7 +307,7 @@ pub fn devices::init(platform: &Platform<'_>);
 
 pub fn arch::apic::local_apic() -> Result<LocalApicRegisters, ApicError>;
 pub fn arch::apic::io_apic(phys: u64) -> Result<IoApicRegisters, ApicError>;
-// ambos: impl kitty_hal::RegisterBlock (32 bits; 64 bits → None)
+// ambos: impl kitty_hal::RegisterBlock (32 bits; outras larguras → None)
 // ApicError: Disabled, X2Apic, NotDeclared, Implausible, InUse, MapFailed
 ```
 - **Local APIC:** a base vem do MSR IA32_APIC_BASE. Se o APIC estiver
@@ -438,6 +450,13 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   a configuração moderna apenas quando encontra as capacidades
   obrigatórias. A CI exercita os modos moderno e legado do QEMU.
   [Virtio 1.2, secção 4.1.4](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)
+- **Registos comuns do virtio-blk:** depois de validar os BAR e mapear
+  o BAR indicado por `layout.common.bar`, o driver chama
+  `layout.common_config(&registers)`. Obtém `VirtioBlockCommon` com
+  `status` (8 bits), `num_queues` e `msix_config` (16 bits).
+  A feature `selftest-virtio-blk-mmio` reclama a função, valida as
+  regiões e confirma estes acessos. Mantém bus mastering desligado.
+  A série regista `[pci] virtio-blk common MMIO verified:`.
 - **Fila dividida do virtio-blk:** `VirtioSplitQueueLayout::new(queue_size)`
   calcula o comprimento e o alinhamento em bytes da tabela de
   descritores e dos anéis disponível e usado. O tamanho selecionado
