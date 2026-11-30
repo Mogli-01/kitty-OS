@@ -125,17 +125,23 @@ impl Msix {
 }
 
 /// Reads the table and PBA location of the MSI-X capability at `cap`.
-pub(super) fn locate(m: &Mechanism, address: PciAddress, cap: u8) -> Layout {
-    let control = m.read32(address, cap);
-    let table = m.read32(address, cap + 4);
-    let pba = m.read32(address, cap + 8);
-    Layout {
+pub(super) fn locate(
+    m: &Mechanism,
+    address: PciAddress,
+    cap: u8,
+) -> Result<Layout, super::BadCapabilityList> {
+    let [control_at, table_at, pba_at] =
+        super::msix_layout::registers(cap).ok_or(super::BadCapabilityList)?;
+    let control = m.read32(address, control_at);
+    let table = m.read32(address, table_at);
+    let pba = m.read32(address, pba_at);
+    Ok(Layout {
         cap,
         entries: (((control & TABLE_SIZE) >> 16) + 1) as u16,
         table_bar: (table & 0x7) as u8,
         table_offset: table & !0x7,
         pba_bar: (pba & 0x7) as u8,
-    }
+    })
 }
 
 /// (BAR index, offset, length in bytes) of an MSI-X table.

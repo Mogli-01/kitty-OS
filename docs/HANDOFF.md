@@ -3479,3 +3479,28 @@ Formato:
 - **Avisos:**
   - Sem `unsafe` novo: o bloco `map_mmio` do `claim.rs` passou a mapear também um intervalo dentro do BAR (a tabela, para o núcleo). A linha está atualizada no UNSAFE.md.
   - Uma função com a tabela MSI-X no mesmo BAR dos registos (NVMe) ainda não se pode usar: esse BAR é recusado inteiro (D-072).
+
+### [2026-11-30] — CODEX (integração e validação MSI-X)
+
+- **Integração** — #156 integrado em `2a1faf1` após 21 checks verdes
+  no head `bee4195`. O #157 do Claude estava no head `146f999`, também
+  com 21 checks verdes, mas ainda sem o ensaio MSI-X na matriz QEMU.
+  O ramo `codex/msix-integracao-validacao` combina main e esse head,
+  preservando ambos os HANDOFFs, sem push direto para o ramo do Claude.
+- **Correção de revisão** — a capability MSI-X necessita de doze bytes.
+  A leitura de `cap + 4/+8` podia transbordar num registo truncado no fim
+  do espaço convencional. Os offsets são agora verificados antes de
+  reservar a função ou escrever na configuração; devolve NotClaimable.
+  O cálculo puro partilha o código usado pelo kernel e pelos testes.
+- **Testes locais** — 21 testes xtask no host e 21 em Miri, incluindo
+  os limites da capability e todos os offsets possíveis. Passaram fmt,
+  Clippy workspace/all-targets e kernel/all-features. QEMU 8.2.2:
+  MSI-X em BIOS/UEFI debug/release com 1 e 4 CPUs, oito arranques,
+  leitura por DMA concluída na MSI-X, EOI e libertação dos vetores.
+  A CI passa a executar o mesmo cenário em todos os perfis/firmwares.
+- **Proteções** — sem unsafe ou dependências novas. BARs de tabela/PBA,
+  máscaras, vetores e exclusão MSI/MSI-X revistos. Nenhuma reprodução
+  ofensiva; apenas validação de limites e ensaios no QEMU autorizado.
+- **Próximo passo** — integrar este complemento no #157 após CI verde,
+  verificar o novo head desse PR e só depois integrar em main. Acompanhar
+  a CI de main. Hardware real permanece por validar.
