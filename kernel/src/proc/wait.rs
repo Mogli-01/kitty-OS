@@ -24,8 +24,8 @@ use crate::mm::user::{UserSlice, copy_from_user};
 use crate::sched::wait::{WaitQueue, wait_any};
 use crate::syscall::errno::{E_AGAIN, E_BADHANDLE, E_FAULT, E_INVAL, E_NOMEM, E_PERM, E_TOOBIG};
 
-/// Most objects in one `object_wait`.
-pub const MAX_OBJECTS: usize = 16;
+/// Room for the compositor's 24 clients, control channel and input.
+pub const MAX_OBJECTS: usize = 32;
 /// `timeout_ms` that never expires.
 pub const FOREVER: u64 = u64::MAX;
 

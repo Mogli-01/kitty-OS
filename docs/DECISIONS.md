@@ -1784,7 +1784,7 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
 ### D-078 — Fase 13 (kernel): relógio, espera em vários objetos e mais mapeamentos (2026-11-30, CLAUDE)
 Pré-requisitos do compositor (D-077).
 - **`clock_now`** (syscall 7, que estava reservada): devolve ns desde o arranque do temporizador, com a resolução de um tick. Sem temporizador dá `E_NOENT`, e nunca inventa um valor. Não recebe handle (como o `random_fill`): ler o tempo não dá autoridade. O `rdtsc` já está disponível em Ring 3, por isso isto não acrescenta resolução para ataques de timing.
-- **`object_wait`** (syscall 22): espera até um de vários objetos (≤ 16, CHANNEL ou INPUT, com `READ`) estar pronto, com um timeout opcional. Devolve uma máscara e não consome nada.
+- **`object_wait`** (syscall 22): espera até um de vários objetos (CHANNEL ou INPUT, com `READ`) estar pronto, com um timeout opcional. Devolve uma máscara e não consome nada. O limite passou de 16 para 32 para acomodar os 24 canais de clientes, o canal de controlo e o INPUT da D-077.
   - **Como dorme:** com o `wait_any`, uma generalização do `WaitQueue::wait_until`. A thread regista-se em **todas** as filas (a de cada objeto, a fila de `kill` do processo e, com timeout, a fila do temporizador) e só **depois** verifica a condição. A ordem é a mesma que torna o `wait_until` seguro com vários CPUs, por isso nenhum wake-up se perde. À saída retira-se de todas, e passa à frente um `wake_one` que tenha absorvido sem precisar dele.
   - **Timeout:** o kernel não tinha forma de acordar uma thread num prazo (o `sleep_ms` só cedia o CPU). Agora há uma fila acordada em cada tick do scheduler; quem tem um prazo regista-se nela e verifica o relógio sozinho. Com poucos processos à espera é barato; se for preciso, uma lista ordenada por prazo vem depois de uma medição.
   - **Kill:** cada processo tem uma fila de `kill`, e o `Process::kill` acorda-a. Nenhum processo fica preso a esperar.
@@ -1800,7 +1800,7 @@ Pré-requisitos do compositor (D-077).
   - a máscara com dois canais;
   - uma ponta fechada conta como pronta;
   - um timeout de 50 ms que espera mesmo (medido com o `clock_now`);
-  - os erros (CONSOLE, 17 objetos, handle inválido);
+  - a máscara com o bit 31 e os erros (CONSOLE, 33 objetos, handle inválido);
   - um processo bloqueado em dois canais é acordado pelo `send` de outro processo, com o bit certo;
   - um processo bloqueado sem limite é morto.
   - Experiência negativa feita à mão: sem acordar a fila de `kill`, o teste falha ("could not be killed").

@@ -1100,13 +1100,14 @@ Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, ini
 Fornece: CLAUDE (`kernel/src/time.rs`, `kernel/src/proc/wait.rs`, `sched::wait::wait_any`). Usa: CODEX (compositor, `kitty-syscall`).
 - **`clock_now() -> ns`** (7): nanossegundos desde que o temporizador do scheduler arrancou, com a resolução de um tick (10 ms a 100 Hz). Sem temporizador dá `E_NOENT`. Não recebe handle, porque não dá autoridade sobre nada. Mais tarde (TSC calibrado) a resolução melhora, sem mudar a ABI.
 - **`object_wait(handles, n, timeout_ms) -> máscara`** (22):
-  - `handles` aponta para `n` (≤ 16) handles `u32`, cada um com `READ`, de um CHANNEL ou do INPUT. Outro tipo dá `E_INVAL`;
+  - `handles` aponta para `n` (≤ 32) handles `u32`, cada um com `READ`, de um CHANNEL ou do INPUT. Outro tipo dá `E_INVAL`; acima de 32, devolve `E_TOOBIG`;
   - devolve a máscara dos que estão **prontos**: o bit `i` corresponde ao handle `i`. Um CHANNEL está pronto com uma mensagem na fila **ou** com a outra ponta fechada (o `recv` dá então `E_CLOSED`). O INPUT está pronto com eventos ou com o marcador de perda;
   - **não consome nada:** só diz quem ler a seguir. Ler continua a ser `channel_recv`/`input_read`;
   - `timeout_ms = 0` só verifica; `u64::MAX` espera sem limite. Um valor finito precisa de temporizador (senão `E_INVAL`) e, quando acaba, a função devolve 0. O prazo é arredondado para cima até ao tick seguinte, por isso nunca acaba antes do tempo (pode acabar até um tick depois);
   - `n = 0` com um timeout finito funciona como um `sleep`; `n = 0` sem limite dá `E_INVAL`;
   - um processo morto enquanto espera acaba na mesma.
-- Com isto, o compositor dorme até haver input **ou** uma mensagem de qualquer cliente (D-077).
+- O compositor pode incluir na mesma espera os 24 canais de clientes,
+  o canal de controlo e o INPUT previstos na D-077.
 - **Marcador:** `[wait] self-test passed: clock_now, object_wait masks and timeout, blocked waiter woken by another process and killable`, em cada arranque.
 
 ### INPUT: `input::push` e `input_read` (Fase 6e) — INSTÁVEL

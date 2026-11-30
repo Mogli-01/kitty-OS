@@ -993,14 +993,15 @@ pub fn object_waits() -> Result<(), &'static str> {
     if timer && w(0) < 0 {
         return Err("clock_now failed with a timer running");
     }
-    let checks: [(u64, i64, &str); 7] = [
+    let checks: [(u64, i64, &str); 8] = [
         (1, 0, "object_wait reported an empty channel as ready"),
         (2, 1, "object_wait missed a queued message"),
         (3, 0b10, "object_wait gave the wrong mask for two channels"),
         (6, E_INVAL, "object_wait accepted a CONSOLE handle"),
-        (7, E_TOOBIG, "object_wait accepted 17 objects"),
+        (7, E_TOOBIG, "object_wait accepted 33 objects"),
         (8, E_BADHANDLE, "object_wait accepted a bad handle"),
         (9, 1, "a closed peer was not reported as readable"),
+        (10, 1 << 31, "object_wait missed the last of 32 handles"),
     ];
     for (slot, want, why) in checks {
         if w(slot) != want {
