@@ -967,12 +967,29 @@ pub fn object_waits() -> Result<(), &'static str> {
         alloc::vec![(Object::Console, super::CONSOLE_RIGHTS)],
     )
     .map_err(|_| "could not start the object_wait process")?;
-    wait_until(|| solo.status() != Status::Running, 1_000_000);
+    let timer = crate::time::tick_rate().is_some();
+    if timer {
+        // The user test waits for PIT/APIC ticks. A fixed number of
+        // cooperative yields can run out before those ticks are delivered.
+        // Let the timer interrupt an idle CPU between checks and retain a
+        // separate TSC budget, as in the multi-process PIE self-test.
+        let start = cpu::rdtsc();
+        while solo.status() == Status::Running {
+            if cpu::rdtsc().wrapping_sub(start) >= 20_000_000_000 {
+                return Err("the timed object_wait process never finished");
+            }
+            sched::yield_now();
+            if solo.status() == Status::Running {
+                cpu::enable_interrupts_and_halt();
+            }
+        }
+    } else if !wait_until(|| solo.status() != Status::Running, 1_000_000) {
+        return Err("the object_wait process never finished without a timer");
+    }
     if solo.status() != Status::Exited(14) {
         return Err("the object_wait process did not exit(14)");
     }
     let w = |i: u64| solo.peek_u64(DATA_BASE + 8 * i).unwrap_or(u64::MAX) as i64;
-    let timer = crate::time::tick_rate().is_some();
     if timer && w(0) < 0 {
         return Err("clock_now failed with a timer running");
     }
