@@ -1099,7 +1099,7 @@ kitty_ut_wait_start:
     mov [r12 + 48], rax
     mov eax, 22
     lea rdi, [r12 + 1792]
-    mov esi, 17
+    mov esi, 33
     xor edx, edx
     syscall
     mov [r12 + 56], rax
@@ -1119,6 +1119,21 @@ kitty_ut_wait_start:
     xor edx, edx
     syscall
     mov [r12 + 72], rax
+    // The highest supported bit must survive the syscall return. Fill
+    // the first 31 entries with the unready endpoint, then the ready one.
+    cld
+    lea rdi, [r12 + 0x800]
+    mov eax, [r12 + 1536]
+    mov ecx, 31
+    rep stosd
+    mov eax, [r12 + 1544]
+    stosd
+    mov eax, 22
+    lea rdi, [r12 + 0x800]
+    mov esi, 32
+    xor edx, edx
+    syscall
+    mov [r12 + 80], rax
     mov eax, 0
     mov edi, 14
     syscall

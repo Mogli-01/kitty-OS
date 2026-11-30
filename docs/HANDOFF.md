@@ -3634,3 +3634,16 @@ Formato:
   de devolver falha.
 - **Integração** — complemento ao #167. Mantém as verificações de máscara,
   timeout, fecho e kill, sem alterar a syscall ou os seus resultados.
+
+### [2026-11-30] — CODEX (capacidade de espera do compositor)
+
+- **Feito** — `object_wait` aceita 32 handles. Assim, os 24 canais de
+  clientes, o canal de controlo e o INPUT previstos na D-077 cabem numa
+  única espera. O limite está documentado na ABI.
+- **Validação local** — QEMU 10.0.13 em UEFI debug e BIOS release
+  com quatro CPUs. O autoteste em Ring 3 valida o bit 31 e a recusa
+  de um 33.º handle, além dos cenários anteriores. Fmt e Clippy do
+  kernel com todas as features passaram.
+- **Integração** — assenta na correção do autoteste do #170.
+  Mantém as verificações de tipos e direitos e a espera continua
+  com um limite fixo. Sem código `unsafe` adicional.
