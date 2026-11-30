@@ -20,6 +20,8 @@
 
 pub mod aead;
 pub mod chacha20;
+pub mod ed25519;
+pub(crate) mod field25519;
 pub mod poly1305;
 pub mod sha256;
 pub mod sha512;
