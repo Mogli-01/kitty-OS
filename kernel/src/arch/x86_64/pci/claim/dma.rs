@@ -641,6 +641,16 @@ pub fn qemu_selftest(
     if &model != b"QEMU" {
         return Err("the device did not write the IDENTIFY data by DMA");
     }
+    #[cfg(feature = "selftest-ahci-identify")]
+    let identification = {
+        let mut bytes = [0; 512];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            *byte = buffer
+                .read::<u8>(DATA + index as u64)
+                .ok_or("IDENTIFY byte read refused")?;
+        }
+        bytes
+    };
     let (live, _) = stats();
     function
         .free_dma(buffer)
@@ -653,6 +663,22 @@ pub fn qemu_selftest(
         || function.bus_master_enabled() != Ok(false)
     {
         return Err("bus mastering came back after a DMA page was freed");
+    }
+    #[cfg(feature = "selftest-ahci-identify")]
+    {
+        let geometry = kitty_ahci::Identify::parse(&identification)
+            .map_err(|_| "ATA IDENTIFY geometry refused after DMA cleanup")?;
+        geometry
+            .read_dma_ext(geometry.sector_count() - 1, 1)
+            .map_err(|_| "last ATA sector command refused")?;
+        if geometry.read_dma_ext(geometry.sector_count(), 1).is_ok() {
+            return Err("ATA command beyond the device was accepted");
+        }
+        crate::console::debug_print(format_args!(
+            "[ahci] ATA geometry verified: {} bytes/sector, {} sectors, read DMA EXT encoded after DMA cleanup\n",
+            geometry.sector_bytes(),
+            geometry.sector_count()
+        ));
     }
     Ok((port, vector.0))
 }

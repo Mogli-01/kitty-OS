@@ -21,9 +21,9 @@ jobs:
         run: |
           rustup toolchain install
           rustup component add miri
-      - run: cargo clippy -p kitty-acpi -p kitty-fat32 -p kitty-initrd -p kitty-shell -p kitty-storage -p kitty-vfs --all-targets --locked -- -D warnings
-      - run: cargo test -p kitty-acpi -p kitty-fat32 -p kitty-initrd -p kitty-shell -p kitty-storage -p kitty-vfs --locked
-      - run: cargo miri test -p kitty-acpi -p kitty-fat32 -p kitty-initrd -p kitty-shell -p kitty-storage -p kitty-vfs --locked
+      - run: cargo clippy -p kitty-acpi -p kitty-ahci -p kitty-fat32 -p kitty-initrd -p kitty-shell -p kitty-storage -p kitty-vfs --all-targets --locked -- -D warnings
+      - run: cargo test -p kitty-acpi -p kitty-ahci -p kitty-fat32 -p kitty-initrd -p kitty-shell -p kitty-storage -p kitty-vfs --locked
+      - run: cargo miri test -p kitty-acpi -p kitty-ahci -p kitty-fat32 -p kitty-initrd -p kitty-shell -p kitty-storage -p kitty-vfs --locked
       - name: Check allocator size classes on the host
         run: |
           mkdir -p build
@@ -63,6 +63,10 @@ jobs:
         env:
           CARGO_NET_OFFLINE: 'true'
         run: cargo fuzz run gpt -- -max_total_time=15 -timeout=5 -max_len=1025
+      - name: Fuzz ATA geometry and read command bounds under AddressSanitizer
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: cargo fuzz run ata_identify -- -max_total_time=15 -timeout=5 -max_len=1024
       - name: Fuzz the allocator layout policy under AddressSanitizer
         env:
           CARGO_NET_OFFLINE: 'true'

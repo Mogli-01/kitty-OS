@@ -8,6 +8,7 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+kitty-ahci = { path = "../drivers/ahci" }
 kitty-acpi = { path = "../drivers/acpi" }
 kitty-fat32 = { path = "../fs/fat32" }
 kitty-shell = { path = "../userland/shell" }
@@ -64,6 +65,13 @@ bench = false
 [[bin]]
 name = "syscall_args"
 path = "fuzz_targets/syscall_args.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ata_identify"
+path = "fuzz_targets/ata_identify.rs"
 test = false
 doc = false
 bench = false

@@ -82,6 +82,7 @@ selftest-ps2-keyboard = ["selftest-ps2-input"]
 # Checks the known file and directory in the xtask initrd fixture.
 selftest-initrd = []
 selftest-pci-enumeration = []
+selftest-ahci-identify = ["selftest-pci-claim", "dep:kitty-ahci"]
 # Reads a GPT/FAT32 image from the initrd through logical sectors.
 selftest-sector-storage = ["dep:kitty-fat32", "dep:kitty-storage"]
 virtio-block = ["dep:kitty-storage"]
@@ -98,6 +99,7 @@ limine = "0.6.5"
 kitty-hal = { path = "../hal" }
 kitty-crypto = { path = "../crypto" }
 kitty-acpi = { path = "../drivers/acpi", optional = true }
+kitty-ahci = { path = "../drivers/ahci", optional = true }
 kitty-apic = { path = "../drivers/apic", optional = true }
 
 kitty-pci = { path = "../drivers/pci" }

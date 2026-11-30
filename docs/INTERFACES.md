@@ -1194,6 +1194,29 @@ seleciona o CD do kitty-OS: o MBR protetor do disco de teste tem uma
 assinatura válida mas não contém um sistema arrancável. Estes ensaios
 não instalam um novo mount permanente na raiz VFS.
 
+### Geometria ATA e FIS de leitura AHCI — INSTÁVEL
+
+`kitty_ahci::Identify::parse(&[u8]) -> Result<Identify, Error>` aceita
+exatamente 512 bytes de IDENTIFY DEVICE, com DMA/LBA e suporte válido
+LBA48. Recusa capacidade zero ou acima de 2^48 sectores. O checksum da
+resposta é verificado se a assinatura opcional A5 estiver presente.
+`sector_bytes()` devolve 512, 1024, 2048 ou 4096; o word 106 legado a
+zero representa 512. Nos restantes casos exige a validade de word 106
+antes de interpretar words 117/118. Dispositivos packet são recusados.
+
+`read_dma_ext(first, count: u16)` devolve uma Register Host-to-Device FIS
+de 20 bytes para READ DMA EXT (0x25), port multiplier 0. Exige count de
+1 a 65535 e o intervalo inteiro dentro da capacidade. Não produz comandos
+de escrita. O chamador terá de reservar/limitar a DMA e os PRDT; esta
+camada não faz I/O nem conhece endereços físicos.
+
+`selftest-ahci-identify` inclui o ensaio de posse PCI/DMA/MSI existente.
+Depois da paragem e libertação DMA, valida a resposta ATA real e a FIS
+do último sector, recusando o primeiro sector fora da capacidade.
+A CI liga uma imagem ATA sintética através de snapshot descartável para
+os dois firmwares/perfis. Esta etapa ainda não executa leituras AHCI de
+sectores nem publica um segundo mount de disco.
+
 ## Planeadas (assinaturas propostas, podem mudar)
 
 | Interface | Fornece | Usa | Fase |
