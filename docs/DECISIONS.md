@@ -1953,3 +1953,4 @@ No `kitty-crypto` (D-066), educativos e não auditados (D-056). São a base do d
   - o mesmo digest com qualquer forma de partir a mensagem.
   - O kernel corre o teste de resposta conhecida no arranque.
   - Experiência negativa: com uma constante alterada, 4 testes falham.
+- **Revisão de segurança:** o algoritmo está correto; o revisor recalculou as 88 constantes e os vetores de forma independente. Faltava apagar o estado no `drop`, como já faz o SHA-256. No Ed25519, esse estado final é a chave privada expandida. Corrigido.

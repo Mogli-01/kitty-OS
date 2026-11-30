@@ -155,7 +155,7 @@ impl Sha512 {
         }
     }
 
-    /// The digest. Wipes the buffered input.
+    /// The digest. The hash state and the buffered input are wiped.
     pub fn finish(mut self) -> [u8; DIGEST_LEN] {
         let bits = u128::from(self.total) << 3;
         let mut tail = [0u8; 2 * BLOCK];
@@ -184,6 +184,17 @@ impl Sha512 {
             *o = s.to_be_bytes();
         }
         out
+    }
+}
+
+impl Drop for Sha512 {
+    fn drop(&mut self) {
+        // The state and the buffered block are derived from the message
+        // (in Ed25519, the final state is the expanded secret key): wipe
+        // them, also after `finish` (security review of D-082).
+        self.state = [0; 8];
+        core::hint::black_box(&self.state);
+        crate::wipe(&mut self.block);
     }
 }
 
