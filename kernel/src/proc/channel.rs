@@ -38,10 +38,10 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::Process;
-use super::handles::{Object, Rights};
+use super::handles::{HandleTable, Object, Rights};
 use crate::mm::user::{UserSlice, copy_from_user, copy_to_user};
 use crate::sched::wait::WaitQueue;
-use crate::sync::IrqSpinLock;
+use crate::sync::{IrqSpinLock, SpinLockGuard};
 use crate::syscall::errno::{
     E_AGAIN, E_BADHANDLE, E_BUSY, E_CLOSED, E_FAULT, E_INVAL, E_NOMEM, E_PERM, E_TOOBIG,
 };
@@ -353,6 +353,12 @@ impl Process {
             if carries && state.in_flight[peer] > 0 {
                 return Err(E_BUSY);
             }
+            // Every outstanding reservation can publish without growing
+            // the queue after its sender has given up its handles.
+            let pending = state.reserved[peer];
+            state.queues[peer]
+                .try_reserve(pending + 1)
+                .map_err(|_| E_NOMEM)?;
             state.reserved[peer] += 1;
             if carries {
                 state.carrying[peer] += 1;
@@ -373,13 +379,15 @@ impl Process {
             carries,
         };
         if !state.open[peer] {
-            // Closed meanwhile: the message (and its handles) is dropped.
+            // The queue accepted the send before the peer closed, and
+            // the handles have already moved. Report success, as for a
+            // queued send discarded by a later close.
             if carries {
                 state.carrying[peer] = state.carrying[peer].saturating_sub(1);
             }
             drop(state);
-            bury(VecDeque::from([message]));
-            return Err(E_CLOSED);
+            drop(message);
+            return Ok(0);
         }
         state.queues[peer].push_back(message);
         drop(state);
@@ -437,6 +445,14 @@ impl Process {
         }
         drop(table);
         drop(space);
+        // A moved INPUT changes reader, just as in process_spawn. Clear
+        // the old reader's events before publishing the queued message.
+        if out
+            .iter()
+            .any(|(object, _)| matches!(object, Object::Input(_)))
+        {
+            crate::input::flush();
+        }
         // The clones (never the last references: the table had them).
         drop(travelling);
         Ok(())
@@ -454,22 +470,25 @@ impl Process {
         UserSlice::new(list, max * 4).map_err(|_| E_FAULT)?;
         let endpoint = self.endpoint(handle, Rights::READ)?;
         let side = endpoint.side;
-        let message = loop {
-            let room = self.handles.lock().room();
+        loop {
             {
+                // Keep the reservation valid until the handles are
+                // installed. The lock order is table, then channel.
+                let mut table = self.handles.lock();
                 let mut state = endpoint.channel.state.lock();
                 if let Some(front) = state.queues[side].front() {
                     if front.bytes.len() > len || front.handles.len() > max {
                         return Err(E_TOOBIG);
                     }
-                    if front.handles.len() > room {
-                        return Err(E_NOMEM);
-                    }
+                    table
+                        .reserve_entries(front.handles.len())
+                        .map_err(|_| E_NOMEM)?;
                     if let Some(message) = state.queues[side].pop_front() {
                         if message.carries {
                             state.carrying[side] = state.carrying[side].saturating_sub(1);
                         }
-                        break message;
+                        drop(state);
+                        return self.deliver(message, buf, list, table);
                     }
                 }
                 if !state.open[endpoint.peer()] {
@@ -491,41 +510,42 @@ impl Process {
             if self.is_killed() {
                 return Err(E_AGAIN);
             }
-        };
-        self.deliver(message, buf, list)
+        }
     }
 
     /// Inserts the message's handles and copies it out. A bad user pointer
     /// loses the message: the handles just inserted are closed again. No
     /// object is ever dropped under the table lock.
-    fn deliver(&self, mut message: Message, buf: u64, list: u64) -> Result<i64, i64> {
+    fn deliver(
+        &self,
+        mut message: Message,
+        buf: u64,
+        list: u64,
+        mut table: SpinLockGuard<'_, HandleTable>,
+    ) -> Result<i64, i64> {
         let handles = message.release();
         let count = handles.len();
         let mut numbers = [0u8; MAX_HANDLES * 4];
         let mut inserted = [0u32; MAX_HANDLES];
         let mut done = 0;
-        let mut refused = Vec::new();
-        refused.try_reserve_exact(count).map_err(|_| E_NOMEM)?;
-        {
-            let mut table = self.handles.lock();
-            for (object, rights) in handles {
-                match table.insert_or_return(object, rights) {
-                    Ok(h) => {
-                        if let (Some(n), Some(slot)) = (
-                            numbers.get_mut(done * 4..done * 4 + 4),
-                            inserted.get_mut(done),
-                        ) {
-                            n.copy_from_slice(&h.to_le_bytes());
-                            *slot = h;
-                        }
-                        done += 1;
+        let mut refused: [Option<Object>; MAX_HANDLES] = Default::default();
+        for ((object, rights), rejected) in handles.into_iter().zip(&mut refused) {
+            match table.insert_or_return(object, rights) {
+                Ok(h) => {
+                    if let (Some(n), Some(slot)) = (
+                        numbers.get_mut(done * 4..done * 4 + 4),
+                        inserted.get_mut(done),
+                    ) {
+                        n.copy_from_slice(&h.to_le_bytes());
+                        *slot = h;
                     }
-                    // Room was checked; only a racing insert could fail.
-                    Err(object) => refused.push(object),
+                    done += 1;
                 }
+                Err(object) => *rejected = Some(object),
             }
         }
-        let lost = !refused.is_empty();
+        drop(table);
+        let lost = refused.iter().any(Option::is_some);
         drop(refused);
         let copied = !lost
             && UserSlice::new(buf, message.bytes.len())
@@ -535,13 +555,11 @@ impl Process {
                 .and_then(|out| copy_to_user(out, numbers.get(..count * 4).unwrap_or(&[])))
                 .is_ok();
         if !copied {
-            let mut closed = Vec::new();
+            let mut closed: [Option<(Object, Rights)>; MAX_HANDLES] = Default::default();
             {
                 let mut table = self.handles.lock();
-                for &h in inserted.iter().take(done) {
-                    if let Ok(entry) = table.take(h) {
-                        closed.push(entry);
-                    }
+                for (&h, slot) in inserted.iter().zip(&mut closed).take(done) {
+                    *slot = table.take(h).ok();
                 }
             }
             drop(closed);
