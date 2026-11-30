@@ -3616,3 +3616,21 @@ Formato:
 - **Avisos:**
   - a fila do temporizador acorda toda a gente com prazo em cada tick. É barato com poucos processos à espera; só se muda com uma medição;
   - o #166 também acrescenta uma linha "Kernel para o compositor" (TODO) ao ROADMAP. Ao fundir os dois, fica a versão FEITO deste PR.
+
+### [2026-11-30] — CODEX (espera do autoteste de object_wait)
+
+- **Feito** — a validação do processo com timeout depende de interrupções
+  do temporizador. Enquanto espera, o autoteste cede o CPU e deixa o
+  temporizador acordá-lo, com um orçamento TSC para distinguir um
+  processo que não termina de um processo que sai com código errado.
+- **Diagnóstico** — os logs das falhas debug no #167 mostram que o
+  primeiro processo de `object_wait` não chegou ao código de saída
+  esperado. O head original passou em QEMU 10.0.13 localmente, pelo que
+  a confirmação da regressão no QEMU 8.2.2 fica para a CI.
+- **Seguimento da CI** — o autoteste de `object_wait` passou. O cenário
+  BIOS debug com uma CPU recusada declarou timeout no autoteste SMP e
+  o relatório já mostrava os 2000 hand-offs e os dois participantes
+  concluídos. A condição volta a ser lida na fronteira do prazo antes
+  de devolver falha.
+- **Integração** — complemento ao #167. Mantém as verificações de máscara,
+  timeout, fecho e kill, sem alterar a syscall ou os seus resultados.
