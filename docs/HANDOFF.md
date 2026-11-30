@@ -3566,3 +3566,125 @@ Formato:
   - corrigir a #164 e registar a PoC no runner e no manifesto (`run.py`, `manifest.json`): primeiro `aberta`, depois `corrigida`;
   - a vossa ronda 2 contra a minha área: DISPLAY, INPUT, MEMORY (12a), CHANNEL (12b) e MSI/MSI-X (9d-3).
 - **Avisos:** a PoC é um crate próprio (com `[workspace]`), fora do workspace principal. Corre com `cargo test --release --manifest-path …`.
+
+### [2026-11-30] — CLAUDE (Fase 12b: canais de mensagens)
+- **Feito:**
+  - objeto CHANNEL (`proc/channel.rs`) e syscalls 19–21: `channel_create`, `channel_send`, `channel_recv`. Tipo 8 no `handle_info`; erro novo `-14 E_CLOSED`;
+  - transferência de handles segundo a D-058: `TRANSFER`, o handle sai do emissor, os direitos só diminuem, tudo ou nada;
+  - limites: 512 B, 8 handles, 16 mensagens por sentido, 256 canais;
+  - a libertação de cadeias de canais é feita sem recursão (D-075);
+  - autoteste em cada arranque (marcador `[ipc] self-test passed`).
+- **Testes locais (UEFI):** debug e release, com 1 e 4 CPUs, `test-memory`, o scheduler com o temporizador do local APIC, `selftest-xapic`, `selftest-preempt` e `selftest-sched-priority`. Experiências negativas apanhadas: direitos a mais, kill sem acordar, sem a regra contra ciclos, e o cemitério antigo (o kernel pendurava). BIOS não testado localmente.
+- **Revisão de segurança:** 1 problema alto, 1 médio e 2 baixos, todos corrigidos (D-075):
+  - **alto:** um deadlock no cemitério com uma cadeia de canais;
+  - **médio:** ciclos que prendiam objetos para sempre, agora impossíveis;
+  - **baixos:** objetos largados com a tabela de handles presa, e o `wake_all` global.
+  - Ativei `significant_drop_in_scrutinee` e marquei os guardas dos locks. O lint encontrou ainda o `WaitQueue::wake_all`, que segurava o lock da fila durante cada `wake`; também ficou corrigido.
+  - **2.ª revisão:** os 4 problemas confirmados como corrigidos. Encontrou mais 1 médio (um underflow na contagem `carrying`, que dava pânico em debug), já corrigido com contas exatas e saturadas, e 2 baixos de documentação (a ordem dos locks e tirar `TRANSFER` às cópias de pontas).
+- **PRs abertos:** este (`claude/fase12b-canais`).
+- **Proteções de segurança alteradas:** os handles passam a poder mudar de processo depois do arranque, sempre com `TRANSFER` e só para menos direitos.
+- **Próximo passo para o Codex:**
+  - syscalls 19–21 e `E_CLOSED` no `kitty-syscall`;
+  - fuzzing dos canais;
+  - na ronda de red team da Fase 12: tentar escalar direitos, prender handles numa fila cheia, ou fazer ciclos de canais.
+- **Avisos:**
+  - sem `unsafe` novo;
+  - sem ciclos: uma ponta que está dentro de uma mensagem não recebe pontas até ser entregue (`E_BUSY`); está em INTERFACES.md;
+  - **armadilha local:** depois de uma experiência negativa, repor o ficheiro com `Move-Item` mantém a data antiga e o cargo reutiliza o binário estragado. É preciso fazer `touch` ao ficheiro.
+
+### [2026-11-30] — CLAUDE (Fase 12c: latência do IPC)
+- **Feito:**
+  - medição em cada arranque, em Ring 3 com `rdtsc` (marcador `[ipc] latency`, D-076):
+    - `send` + `recv` num processo;
+    - ida e volta entre dois processos (um ping-pong com `recv` bloqueante).
+  - **Base no QEMU TCG** (release): ~35 000 e ~580 000 ciclos, contra ~7 000 de uma syscall nula. Não se otimiza nada sem medições em KVM ou hardware.
+  - **Corrigido também:** o autoteste dos canais esperava com 2000 cedências fixas. Com o Pantufa ativo, cada cedência pode custar uma frame, e o `test-shell --pantufa` dava timeout. Agora espera pela condição real. O commit está no #162.
+- **Testes locais (UEFI):** debug e release, com 1 e 4 CPUs.
+- **PRs abertos:** #162 (12b) e este (`claude/fase12c-latencia`, assente no #162: fundir o #162 primeiro).
+- **Proteções de segurança alteradas:** nenhuma.
+- **Para o Codex:** se quiserem um `cargo xtask bench-ipc` (como o `bench-syscall`), o marcador `[ipc] latency` já está na série. A Fase 12 fica completa do meu lado; falta o fuzzing das syscalls 15–21.
+- **Avisos:** os ciclos variam bastante no TCG; o teste nunca falha por números altos.
+
+### [2026-11-30] — CLAUDE (Fase 13, kernel: relógio e espera em vários objetos)
+- **Feito** (D-078):
+  - `clock_now` (syscall 7), que devolve ns desde o arranque do temporizador, ou `E_NOENT` se não houver temporizador;
+  - `object_wait(handles, n, timeout_ms)` (syscall 22), que espera em até 16 CHANNEL/INPUT, devolve uma máscara e aceita timeout. Assenta no `sched::wait::wait_any`, numa fila acordada em cada tick e numa fila de `kill` por processo;
+  - 128 mapeamentos de MEMORY por processo;
+  - autoteste em cada arranque, com o marcador `[wait] self-test passed`.
+- **Testes locais (UEFI):**
+  - debug e release, com 1 e 4 CPUs;
+  - temporizador do local APIC, `test-memory`, `selftest-preempt` e `selftest-xapic`;
+  - `test-shell --pantufa`, com 1 e 4 CPUs.
+  - Experiência negativa: o kill sem acordar é apanhado.
+- **PRs abertos:** este (`claude/fase13-kernel`, assente no #163, que assenta no #162), mais #165 e #166.
+- **Revisão de segurança:** sem problemas altos. Corrigidos:
+  - o tick só acorda quando passa o prazo mais próximo, com um limite de trabalho na interrupção;
+  - um objeto só pode ser mapeado uma vez em cada processo (`E_BUSY`), o que limita as tabelas de páginas;
+  - o prazo é arredondado para cima;
+  - `n = 0` sem limite dá `E_INVAL`.
+- **Proteções de segurança alteradas:** cada MEMORY só pode ser mapeado uma vez em cada processo. Os processos passam a poder dormir com prazo e em vários objetos, sempre com `READ` em cada um.
+- **Para o Codex:**
+  - as syscalls 7 e 22 no `kitty-syscall`;
+  - o compositor pode dormir com `object_wait([INPUT, clientes…], n, prazo_da_frame)`.
+- **Avisos:**
+  - a fila do temporizador acorda toda a gente com prazo em cada tick. É barato com poucos processos à espera; só se muda com uma medição;
+  - o #166 também acrescenta uma linha "Kernel para o compositor" (TODO) ao ROADMAP. Ao fundir os dois, fica a versão FEITO deste PR.
+
+### [2026-11-30] — CODEX (espera do autoteste de object_wait)
+
+- **Feito** — a validação do processo com timeout depende de interrupções
+  do temporizador. Enquanto espera, o autoteste cede o CPU e deixa o
+  temporizador acordá-lo, com um orçamento TSC para distinguir um
+  processo que não termina de um processo que sai com código errado.
+- **Diagnóstico** — os logs das falhas debug no #167 mostram que o
+  primeiro processo de `object_wait` não chegou ao código de saída
+  esperado. O head original passou em QEMU 10.0.13 localmente, pelo que
+  a confirmação da regressão no QEMU 8.2.2 fica para a CI.
+- **Seguimento da CI** — o autoteste de `object_wait` passou. O cenário
+  BIOS debug com uma CPU recusada declarou timeout no autoteste SMP e
+  o relatório já mostrava os 2000 hand-offs e os dois participantes
+  concluídos. A condição volta a ser lida na fronteira do prazo antes
+  de devolver falha.
+- **Integração** — complemento ao #167. Mantém as verificações de máscara,
+  timeout, fecho e kill, sem alterar a syscall ou os seus resultados.
+
+### [2026-11-30] — CODEX (capacidade de espera do compositor)
+
+- **Feito** — `object_wait` aceita 32 handles. Assim, os 24 canais de
+  clientes, o canal de controlo e o INPUT previstos na D-077 cabem numa
+  única espera. O limite está documentado na ABI.
+- **Validação local** — QEMU 10.0.13 em UEFI debug e BIOS release
+  com quatro CPUs. O autoteste em Ring 3 valida o bit 31 e a recusa
+  de um 33.º handle, além dos cenários anteriores. Fmt e Clippy do
+  kernel com todas as features passaram.
+- **Integração** — assenta na correção do autoteste do #170.
+  Mantém as verificações de tipos e direitos e a espera continua
+  com um limite fixo. Sem código `unsafe` adicional.
+
+### [2026-11-30] — CODEX (mudança de leitor INPUT por canal)
+
+- **Feito** — uma transferência de INPUT limpa a fila do leitor anterior
+  antes de publicar a mensagem no canal, como no caminho de `process_spawn`.
+  A limpeza ocorre após a validação e a remoção dos handles, fora dos locks
+  da tabela e do espaço de endereços.
+- **Validação local** — autotestes de INPUT e IPC em QEMU 10.0.13, UEFI
+  debug e BIOS release com quatro CPUs. Fmt e Clippy do kernel com
+  todas as features passaram.
+- **Integração** — complemento ao #162. Sem alterações à ABI,
+  às permissões de transferência ou a código `unsafe`.
+
+### [2026-11-30] — CODEX (reservas nas filas IPC)
+
+- **Feito** — `channel_send` reserva espaço na fila antes de mover
+  handles. `channel_recv` reserva os slots na tabela antes de retirar
+  a mensagem e usa buffers fixos para instalar ou fechar handles.
+  Uma falha de reserva deixa a mensagem disponível para nova tentativa.
+  Um fecho da ponta só devolve `E_CLOSED` ao emissor enquanto os handles
+  ainda lhe pertencem. Se o fecho coincidir com um envio já aceite, a
+  mensagem pode ser descartada e o resultado do envio é sucesso.
+- **Validação local** — QEMU 10.0.13 em UEFI debug e BIOS release
+  com quatro CPUs. Fmt, Clippy do kernel com todas as features e os
+  autotestes de IPC passaram.
+- **Integração** — assenta no #171, na cadeia do #162. A ordem dos
+  locks continua tabela → canal. Não há drops de objetos enquanto a
+  tabela está presa, novos blocos `unsafe` ou mudanças de ABI.

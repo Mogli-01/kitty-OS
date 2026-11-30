@@ -22,7 +22,7 @@ use super::Process;
 use super::handles::{Object, Rights};
 use crate::mm::addr::PAGE_SIZE;
 use crate::mm::shared::{self, SharedError, SharedMemory};
-use crate::syscall::errno::{E_BADHANDLE, E_INVAL, E_NOMEM, E_PERM, E_TOOBIG};
+use crate::syscall::errno::{E_BADHANDLE, E_BUSY, E_INVAL, E_NOMEM, E_PERM, E_TOOBIG};
 
 /// Rights of a new MEMORY handle (the creator holds every one).
 pub const RIGHTS: Rights = Rights::READ
@@ -86,7 +86,11 @@ impl Process {
             return Err(E_NOMEM);
         }
         let space = address_space.as_mut().ok_or(E_BADHANDLE)?;
-        let base = space.map_shared(memory, writable).map_err(|_| E_NOMEM)?;
+        let base = space.map_shared(memory, writable).map_err(|e| match e {
+            // Already mapped in this space (one mapping per object).
+            crate::mm::paging::MapError::AlreadyMapped => E_BUSY,
+            _ => E_NOMEM,
+        })?;
         i64::try_from(base).map_err(|_| E_INVAL)
     }
 

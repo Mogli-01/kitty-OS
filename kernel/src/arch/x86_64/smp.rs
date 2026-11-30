@@ -534,7 +534,8 @@ pub fn call_on(index: usize, function: fn(u64) -> u64, argument: u64) -> Option<
     ipi::send(index, ipi::VECTOR_CALL);
     let start = cpu::rdtsc();
     let result = loop {
-        if let Some(r) = CALL.lock().as_ref().and_then(|c| c.result) {
+        let done = CALL.lock().as_ref().and_then(|c| c.result);
+        if let Some(r) = done {
             break Some(r);
         }
         if cpu::rdtsc().wrapping_sub(start) > CALL_TIMEOUT {

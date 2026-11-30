@@ -78,6 +78,7 @@ impl<T> IrqSpinLock<T> {
 /// leave them off on the original). It is `!Send` because the inner
 /// `SpinLockGuard` is, and `Sync` only when `T: Sync` (same reason as
 /// `SpinLockGuard`); the compile-time assertions below keep it that way.
+#[clippy::has_significant_drop]
 pub struct IrqSpinLockGuard<'a, T> {
     guard: ManuallyDrop<SpinLockGuard<'a, T>>,
     were_enabled: bool,
