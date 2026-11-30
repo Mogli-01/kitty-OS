@@ -1260,6 +1260,42 @@ seleciona o CD do kitty-OS: o MBR protetor do disco de teste tem uma
 assinatura válida mas não contém um sistema arrancável. Estes ensaios
 não instalam um novo mount permanente na raiz VFS.
 
+### Fila AHCI só de leitura — INSTÁVEL
+
+`kitty_ahci::ReadQueue<M: DmaMemory>` conserva uma concessão de 8192
+bytes, contígua e abaixo de 4 GiB. Valida todos os endereços e devolve a
+concessão se a construção falhar. Usa uma lista alinhada a 1024 bytes,
+uma área FIS a 256, uma tabela a 128 e um PRDT para um sector lógico.
+Só usa o slot 0, sem NCQ, polling limitado e sem interrupções.
+
+O núcleo reclama a função PCI e mantém bus mastering desligado.
+`stop_all(registers, polls)` ativa AHCI, desliga as fontes de interrupção
+e confirma ST/CR e FRE/FR parados em todos os ports implementados.
+`configure` também recusa motores ativos, comandos antigos, links
+inativos e assinaturas diferentes de disco SATA. Só depois do sucesso
+o chamador pode ligar bus mastering e chamar `identify`/`read_sector`.
+
+`identify` valida a resposta ATA; `read_sector` exige exatamente o tamanho
+de um sector e valida o LBA antes de tocar no dispositivo. Só publica
+bytes após CI concluído, ausência de erro e PRDBC igual ao pedido. Mesmo
+uma falha de acesso ao buffer DMA deixa o destino inalterado. Um pedido
+falhado torna a fila inutilizável; um erro de limites antes da submissão
+permite continuar. A cópia temporária ocupa o tamanho do sector, para
+que sectores de 512 bytes não consumam uma frame de 4096 na stack.
+
+`into_dma` não pára o dispositivo. No teardown, confirmar `stop_all`,
+desligar bus mastering e só então libertar/reutilizar a concessão. Se a
+paragem não for confirmada, o núcleo conserva/perde a concessão, sem a
+entregar ao alocador. Não há implementação de escrita.
+
+`selftest-ahci-read` usa o q35 e o port SATA 1 sintético: IDENTIFY, doze
+sectores lidos duas vezes, último sector, pedidos fora dos limites e
+paragem/libertação. Verifica a contagem de DMA e a recusa de reativação
+da função retirada. `selftest-ahci-storage` adapta a fila a `ReadSectors`
+e verifica GPT/FAT32, interface VFS e ficheiro com montagem partilhada;
+a GPT inválida só causa o pânico esperado depois do cleanup. Esta etapa
+não mantém um controlador AHCI global nem concede handles AHCI a processos.
+
 ### Geometria ATA e FIS de leitura AHCI — INSTÁVEL
 
 `kitty_ahci::Identify::parse(&[u8]) -> Result<Identify, Error>` aceita
@@ -1279,7 +1315,7 @@ camada não faz I/O nem conhece endereços físicos.
 `selftest-ahci-identify` inclui o ensaio de posse PCI/DMA/MSI existente.
 Depois da paragem e libertação DMA, valida a resposta ATA real e a FIS
 do último sector, recusando o primeiro sector fora da capacidade.
-A CI liga uma imagem ATA sintética através de snapshot descartável para
+A CI liga uma cópia descartável da imagem ATA, com escritas recusadas, para
 os dois firmwares/perfis. Esta etapa ainda não executa leituras AHCI de
 sectores nem publica um segundo mount de disco.
 

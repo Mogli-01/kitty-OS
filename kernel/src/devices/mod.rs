@@ -13,6 +13,8 @@
 //! crate-level lint. See docs/INTERFACES.md ("Interrupções (Fase 4)").
 
 #![forbid(unsafe_code)]
+#[cfg(feature = "selftest-ahci-read")]
+mod ahci_test;
 #[cfg(feature = "xapic")]
 mod apic;
 mod initrd;
@@ -23,6 +25,7 @@ mod ps2;
 #[cfg(feature = "boot-splash")]
 mod splash;
 #[cfg(any(
+    feature = "selftest-ahci-storage",
     feature = "selftest-sector-storage",
     feature = "selftest-virtio-storage",
     feature = "selftest-virtio-persistent"
@@ -100,6 +103,8 @@ pub fn init(_platform: &Platform<'_>) {
     init_scheduler_timer();
     ps2::init();
     uart::init();
+    #[cfg(feature = "selftest-ahci-read")]
+    ahci_test::check();
 }
 
 fn init_scheduler_timer() {

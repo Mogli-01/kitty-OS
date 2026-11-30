@@ -3413,6 +3413,46 @@ Formato:
   e a ligação ao VFS. Próximo passo: uma leitura DMA limitada por PRDT,
   com timeout, estado de falha e teardown confirmado.
 
+
+
+### [2026-11-30] — CODEX (leituras AHCI por DMA)
+
+- **Feito** — `ReadQueue<M>` conserva 8 KiB contíguos abaixo de 4 GiB,
+  um slot e um PRDT. Valida motores/port, geometria, LBA e tamanho antes
+  da submissão; polling limitado, PRDBC exato e fila inutilizada após
+  falha. O destino só recebe dados após sucesso completo. Implementação
+  `2cce545`, seguida da integração de main. Apenas dependência local HAL;
+  sem unsafe ou dependências externas.
+- **Testes locais** — dez testes host e dez em Miri: sectores 512/4096,
+  concessões inválidas, motores antigos, registos recusados, reutilização,
+  limites, timeout, erro de dispositivo/transferência, erro de acesso
+  DMA sem publicação parcial e recusa de novos pedidos após falha.
+  Fuzz ATA repetido: 1389182 execuções em 16 s sem falhas. Passaram build
+  bare metal, fmt (incluindo fuzz), Clippy workspace/all-targets e kernel/
+  all-features, fetch fuzz locked offline, actionlint e diff.
+- **QEMU** — QEMU 10.0.13: leituras de doze sectores duas vezes e último
+  sector em BIOS/UEFI debug/release, com quatro CPUs; percurso AHCI →
+  sectores → GPT → FAT32/VFS nas cópias principal/reserva nos mesmos
+  oito cenários. Ausência de disco e GPT inválida recusadas com cleanup.
+  QEMU 8.2.2: leituras BIOS release e GPT de reserva BIOS/UEFI release.
+  Confirma paragem, bus mastering off, concessão devolvida e função
+  retirada sem reativação. A imagem fonte manteve o hash esperado.
+- **Fixture UEFI** — OVMF reparava a GPT principal na snapshot de teste.
+  A CI usa agora cópia descartável e blkdebug com `iotype=write`, para
+  recusar escritas sem recusar leituras. Assim o marker confirma Backup
+  também em UEFI. Tentativas anteriores com snapshot não contam como
+  validação da GPT de reserva em UEFI.
+- **Estado** — #155 integrado em `8f75779` após CI verde no head
+  `f263b0a`. Segurança, memória e parsers de main passaram; BIOS debug
+  da CI geral falhou no autoteste SMP antes dos handles de disco.
+  O diagnóstico já mostrava `turn=2000`, `players_done=2`, nenhuma thread
+  pronta nem TLB pendente. A corrida entre conclusão e verificação do
+  prazo está a ser investigada separadamente. #153/#154 têm main verde.
+- **Pendente** — CI deste PR, correção/validação do autoteste SMP e
+  integração. Controlador AHCI permanente e handles AHCI ainda por ligar.
+  A lógica de transporte é genérica; o teste do núcleo usa q35/port 1.
+  Hardware real não foi testado.
+
 ### [2026-11-30] — CLAUDE (Fase 9d-3b: MSI-X)
 - **Feito:**
   - `claim/msix.rs`: `enable_msix(entry, handler)`, `disable_msix_entry`, `disable_msix`, `msix_enabled` e `msix_entries`. O núcleo escolhe o vetor e compõe a mensagem. O MSI-X liga-se com todas as entradas mascaradas, e cada entrada só é desmascarada depois de a mensagem se ler de volta.
