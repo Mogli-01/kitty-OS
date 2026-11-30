@@ -154,7 +154,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | FEITO (#88 e #93). Animação opcional de seis segundos, com o gato a piscar e uma barra de progresso |
 | Identidade "kitty": arte e animação de arranque do Pantufa (crate `kitty-pantufa`, D-157) | CLAUDE | FEITO (#89, #93). Arte de arranque ligada ao framebuffer |
 | Identidade "kitty": arte das restantes cenas (sala do wallpaper, desligar, kernel panic, poses e cabeça) em `kitty-pantufa` | CLAUDE | Arte e testes do crate integrados (#97). Ligação das cenas ao sistema pendente |
-| Identidade "kitty": mostrar o ecrã de arranque no framebuffer com `kitty-pantufa` (fases reais, sem espera no arranque) | CODEX | Validado em QEMU sobre a lease do #94 (#90, #93). Entrega ao login pendente da interface gráfica |
+| Identidade "kitty": mostrar o ecrã de arranque no framebuffer com `kitty-pantufa` (fases reais, sem espera no arranque) | CODEX | Ligado à lease do #94 (#90, #93). Em investigação um timeout de Pantufa no arranque BIOS release da CI; cinco ensaios locais passaram. Entrega ao login pendente da interface gráfica |
 
 ## Fase 11 — Input
 | Tarefa | Dono | Estado |

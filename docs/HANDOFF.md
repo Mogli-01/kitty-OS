@@ -3144,3 +3144,30 @@ Formato:
   com AddressSanitizer passou durante 15 segundos por alvo (43 725 e
   287 537 execuções, respetivamente). A primeira CI teve ainda um
   timeout no ensaio IRQ0/PIT em BIOS release; diagnóstico em curso.
+
+
+### [2026-11-30] — CODEX (diagnóstico do bloqueio com Pantufa)
+
+- **Estado** — #147 integrado em `4b68e9e` depois de 21 checks
+  verdes no head `82de7ea`. Os workflows de segurança, memória e
+  parsers de main passaram, mas a matriz BIOS release teve timeout
+  no arranque com Pantufa. O #148 (`a10124e`) está aberto e tem a
+  mesma falha; permanece por integrar.
+- **Correção do diagnóstico anterior** — os registos atribuíram
+  inicialmente o timeout ao IRQ0/PIT. A ordem do runner e a
+  compilação do crate Pantufa identificam o cenário `pantufa`,
+  imediatamente depois de `double-fault`. A última mensagem é a
+  validação das entradas de user mode, antes dos testes de processos.
+  Os três ensaios PIT locais passaram, mas não reproduzem este caso.
+- **Validação** — cinco arranques Pantufa BIOS release com os mesmos
+  pacotes QEMU 8.2.2/SeaBIOS da CI passaram localmente. O ensaio com
+  marcadores da primeira frame e do warmup de processos também passou.
+  Clippy do workspace e fmt passaram. Ainda não há correção confirmada.
+- **Progresso guardado** — o controlador virtio persistente está no
+  commit local `b363d9c`, ramo `codex/virtio-controlador`, worktree
+  `/dev/shm/kitty-virtio-controlador`. A primeira leitura GPT de
+  reserva após os testes de processos passou em UEFI release.
+  Falta concluir a matriz, a documentação e criar o PR.
+- **Próximo passo** — recolher o ponto de paragem com os marcadores
+  na CI, corrigir o bloqueio de arranque e repetir a matriz afetada.
+  Retomar a integração do #148 só depois de validação verde.
