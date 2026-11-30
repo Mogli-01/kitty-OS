@@ -3627,6 +3627,11 @@ Formato:
   primeiro processo de `object_wait` não chegou ao código de saída
   esperado. O head original passou em QEMU 10.0.13 localmente, pelo que
   a confirmação da regressão no QEMU 8.2.2 fica para a CI.
+- **Seguimento da CI** — o autoteste de `object_wait` passou. O cenário
+  BIOS debug com uma CPU recusada declarou timeout no autoteste SMP e
+  o relatório já mostrava os 2000 hand-offs e os dois participantes
+  concluídos. A condição volta a ser lida na fronteira do prazo antes
+  de devolver falha.
 - **Integração** — complemento ao #167. Mantém as verificações de máscara,
   timeout, fecho e kill, sem alterar a syscall ou os seus resultados.
 
