@@ -85,5 +85,18 @@ fuzz_target!(|input: &[u8]| {
             assert_eq!(view.read_exact_at(length, &mut []), Ok(()));
             assert_eq!(view.read_exact_at(length - 2, &mut bytes), Ok(()));
         }
+        let number = u32::from(selector % 5);
+        match gpt.into_partition(number) {
+            Ok(view) => {
+                let mut bytes = [0xA5; 2];
+                let length = view.byte_len();
+                assert_eq!(view.read_exact_at(length - 1, &mut bytes), Err(ReadError));
+                assert_eq!(bytes, [0xA5; 2]);
+                assert_eq!(view.read_exact_at(u64::MAX, &mut bytes), Err(ReadError));
+                assert_eq!(view.read_exact_at(length, &mut []), Ok(()));
+                assert_eq!(view.read_exact_at(length - 2, &mut bytes), Ok(()));
+            }
+            Err(table) => assert!(table.partition(number).is_none()),
+        }
     }
 });

@@ -3268,3 +3268,30 @@ Formato:
 - **Pendente** — CI e integração do novo PR. Mount permanente no VFS
   e handles de processos ainda por implementar. Hardware real não
   foi testado. Implementação inicial guardada em `b363d9c`.
+
+
+### [2026-11-30] — CODEX (vista de partição com posse do leitor)
+
+- **Feito** — `Gpt::into_partition` transfere o leitor para uma vista
+  limitada que sobrevive à tabela GPT. Um número inexistente devolve
+  a tabela intacta para nova escolha. A API emprestada mantém-se.
+  O ensaio GPT/FAT32 do núcleo monta agora esta vista com posse.
+  Implementação em `88743b3`, seguida da integração de main.
+- **Testes locais** — 25 testes host e os mesmos 25 em Miri para
+  storage/FAT32; leitores não Clone, sectores de 512/4096 bytes,
+  GPT de reserva, nova escolha após erro e limites sem alterar o destino.
+  Fuzzing GPT: 315822 execuções em 16 s, sem falhas.
+  QEMU 10.0.13 BIOS/UEFI release com GPT principal e de reserva;
+  controlador persistente em UEFI release com quatro CPUs, GPT de
+  reserva e dois leitores. Passaram fmt (incluindo fuzz), Clippy do
+  workspace com todos os alvos e do kernel com todas as features,
+  fetch do lockfile fuzz offline, actionlint e diff.
+- **Integração** — #149 (`69da43a`) e #148 (`d2146d8`) têm os quatro
+  workflows de main verdes. #150 integrado em `d40b576` após 21
+  checks verdes no head `4af3d40`; CI de main ainda em curso.
+- **Proteções** — sem unsafe, dependências novas ou alterações de
+  permissões. A estabilidade do leitor continua a ser exigida.
+- **Pendente** — CI e integração desta vista; montagem permanente
+  e handles de processos continuam por implementar. Próximo passo:
+  conservar a montagem FAT32 e validar o orçamento de stack antes
+  de abrir o caminho de processos. Hardware real não foi testado.
