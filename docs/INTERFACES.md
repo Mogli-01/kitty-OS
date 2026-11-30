@@ -1086,11 +1086,12 @@ Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, ini
   - **Ao dar cópias de uma ponta (`handle_dup`), tira-se o `TRANSFER`:** quem tiver uma cópia com `TRANSFER` pode deixá-la numa fila que nunca é lida e assim bloquear esse lado para receber pontas.
 - **Filas:**
   - 16 mensagens por sentido. Com a fila cheia, `send` devolve `E_AGAIN` e nunca bloqueia;
+  - se a reserva de memória da fila falhar, `send` devolve `E_NOMEM` antes de retirar os handles do emissor;
   - as mensagens já enviadas continuam a poder ser lidas depois de o emissor fechar a sua ponta. Só quando a fila está vazia é que `recv` devolve `E_CLOSED`;
   - um `send` para uma ponta fechada devolve `E_CLOSED`, e os handles da mensagem são fechados.
 - **Receção:**
   - se a mensagem não couber em `len`/`max`, devolve `E_TOOBIG` e a mensagem fica na fila;
-  - se não houver lugar na tabela de handles, devolve `E_NOMEM` e a mensagem também fica;
+  - se não houver lugar ou falhar a reserva de memória da tabela de handles, devolve `E_NOMEM` e a mensagem também fica;
   - se um ponteiro de user for inválido, a mensagem perde-se (`E_FAULT`), e os handles inseridos são fechados outra vez;
   - um processo morto enquanto espera em `recv` acaba na mesma.
 - **Marcador:** `[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable`, em cada arranque.
