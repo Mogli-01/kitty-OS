@@ -12,8 +12,17 @@
 //! - `A` and `R` must be canonical encodings of points on the curve
 //!   (`y < p`); `R` is compared **as bytes** with the recomputed point,
 //!   so a non-canonical `R` never matches;
+//! - `A` and `R` must not have small order (`[8]P` = identity): with a
+//!   small-order public key the cofactorless equation no longer depends
+//!   on the message, so one signature would pass for **any** message
+//!   (security review of D-083); a small-order `R` is refused too, as
+//!   libsodium does;
 //! - the equation checked is the cofactorless `[S]B = R + [k]A`, which
 //!   RFC 8032 allows ("sufficient, but not required").
+//!
+//! Even so, a signature only means something under a public key that
+//! came from a trusted place (built into the kernel): whoever chooses
+//! the key chooses what verifies.
 //!
 //! Points use extended coordinates (X:Y:Z:T), `x = X/Z`, `y = Y/Z`,
 //! `xy = T/Z`, with the formulas of RFC 8032 §5.1.4 (a = −1). The curve
@@ -33,8 +42,11 @@ pub const SIGNATURE_LEN: usize = 64;
 /// public, the reasons help debugging and tests).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VerifyError {
-    /// The public key is not a canonical point on the curve.
+    /// The public key is not a canonical point on the curve, or has
+    /// small order.
     BadPublicKey,
+    /// `R` is not a canonical point on the curve, or has small order.
+    BadR,
     /// `S ≥ L` (malleable) .
     BadScalar,
     /// The equation does not hold: wrong key, message or signature.
@@ -127,6 +139,16 @@ impl Point {
             }
         }
         r
+    }
+
+    /// Whether `[8]P` is the identity (P is one of the 8 points of small
+    /// order): X = 0 and Y = Z.
+    fn has_small_order(&self, c: &Curve) -> bool {
+        let mut p = *self;
+        for _ in 0..3 {
+            p = p.add(&p, c);
+        }
+        p.x.is_zero() && p.y.equals(&p.z)
     }
 
     /// The 32-byte encoding: `y`, with the low bit of `x` on top.
@@ -255,7 +277,14 @@ pub fn verify(
     if !less(&limbs(&s), &L) {
         return Err(VerifyError::BadScalar);
     }
-    let a = Point::decode(public_key, &c).ok_or(VerifyError::BadPublicKey)?;
+    let a = Point::decode(public_key, &c)
+        .filter(|a| !a.has_small_order(&c))
+        .ok_or(VerifyError::BadPublicKey)?;
+    let mut r = [0u8; 32];
+    r.copy_from_slice(r_bytes);
+    Point::decode(&r, &c)
+        .filter(|r| !r.has_small_order(&c))
+        .ok_or(VerifyError::BadR)?;
     let b = base_point(&c).ok_or(VerifyError::Mismatch)?;
     let mut h = Sha512::new();
     h.update(r_bytes);
@@ -717,6 +746,74 @@ mod tests {
             .copied()
             .unwrap_or(INVALID[0]);
         assert_eq!(verify(a, m, s), Err(VerifyError::BadScalar));
+    }
+
+    /// The 8 points of small order (and two non-canonical twins).
+    const SMALL_ORDER: [&str; 8] = [
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000080",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+    ];
+
+    fn base_encoding() -> [u8; 32] {
+        let c = Curve::new();
+        base_point(&c).map(|b| b.encode()).unwrap_or([0; 32])
+    }
+
+    #[test]
+    fn small_order_public_key_cannot_sign_everything() {
+        // Before the fix: A = identity, R = B, S = 1 verified for any
+        // message (security review of D-083).
+        let mut sig = [0u8; 64];
+        sig[..32].copy_from_slice(&base_encoding());
+        sig[32] = 1;
+        for hex in SMALL_ORDER {
+            let a = crate::sha256::hex32(hex);
+            for msg in [&b"evil binary"[..], b"another", b""] {
+                assert!(verify(&a, msg, &sig).is_err(), "A = {hex}");
+            }
+        }
+    }
+
+    #[test]
+    fn small_order_or_bad_r_is_refused() {
+        let (a, m, s) = VALID[3];
+        for hex in SMALL_ORDER {
+            let mut sig = *s;
+            sig[..32].copy_from_slice(&crate::sha256::hex32(hex));
+            assert!(verify(a, m, &sig).is_err(), "R = {hex}");
+        }
+        // R with its sign bit flipped, and "-0" (x = 0 with the sign set).
+        let mut sig = *s;
+        sig[31] ^= 0x80;
+        assert!(verify(a, m, &sig).is_err());
+        let mut minus_zero = crate::sha256::hex32(SMALL_ORDER[0]);
+        minus_zero[31] |= 0x80;
+        let mut sig = *s;
+        sig[..32].copy_from_slice(&minus_zero);
+        assert_eq!(verify(a, m, &sig), Err(VerifyError::BadR));
+        assert_eq!(verify(&minus_zero, m, s), Err(VerifyError::BadPublicKey));
+    }
+
+    #[test]
+    fn scalar_edges() {
+        let (a, m, s) = VALID[3];
+        let mut sig = *s;
+        for (o, limb) in sig[32..].chunks_mut(8).zip(L) {
+            o.copy_from_slice(&limb.to_le_bytes());
+        }
+        assert_eq!(verify(a, m, &sig), Err(VerifyError::BadScalar), "S = L");
+        sig[32..].fill(0xff);
+        assert_eq!(
+            verify(a, m, &sig),
+            Err(VerifyError::BadScalar),
+            "S = 2^256 - 1"
+        );
     }
 
     #[test]

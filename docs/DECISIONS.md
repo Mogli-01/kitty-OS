@@ -1963,11 +1963,16 @@ No `kitty-crypto` (D-066), educativos e não auditados (D-056). São a base do d
 - **Verificação estrita:**
   - **`S < L`:** sem esta verificação, `S + L` é uma segunda assinatura válida da mesma mensagem (maleabilidade). A experiência negativa confirmou-o: sem ela, a assinatura S + L é aceite;
   - **A e R canónicos e na curva:** `y < p`. O R é comparado **byte a byte** com o ponto recalculado, por isso um R não canónico nunca coincide;
+  - **A e R sem ordem pequena:** recusados se `[8]P` for a identidade. Com uma chave de ordem pequena, a equação sem cofator deixa de depender da mensagem. Por exemplo, com A = identidade, R = B e S = 1, a mesma assinatura verificava para **qualquer** mensagem. Foi encontrado pela revisão de segurança e provado com o código real; não era explorável com a chave embutida, mas a verificação dizia-se estrita. Os 8 pontos de ordem pequena ficam nos testes;
   - **equação sem cofator,** `[S]B = R + [k]A`, que a RFC 8032 permite ("sufficient, but not required"). Para binários assinados por nós, as duas formas aceitam as mesmas assinaturas honestas.
+  - **Uma assinatura só vale tanto como a origem da chave pública:** ela tem de vir de um sítio de confiança, embutida no kernel. Quem escolhe a chave escolhe o que é aceite.
 - **Testes** (`cargo test -p kitty-crypto`, 25 no crate):
   - RFC 8032 §7.1 TEST 1 (também a partir de `tests/crypto/vectors`) e TEST 2;
   - 9 assinaturas válidas, com mensagens de 0 a 500 bytes, geradas com uma referência de inteiros de precisão arbitrária. Essa referência reproduz os TEST 1 e 2, incluindo a chave pública e a assinatura;
   - 7 inválidas: mensagem, R ou S alterados, S + L, outra chave, A não canónico e A fora da curva;
+  - os 8 pontos de ordem pequena como A, com a falsificação universal recusada, e como R;
+  - R com o sinal trocado e o "−0" como R e como A;
+  - S = L e S = 2²⁵⁶ − 1;
   - redução módulo L (L → 0, L + 1 → 1, 2⁵¹² − 1);
   - aritmética do corpo (inversos, p − 1, p recusado).
   - O kernel corre o TEST 1, o TEST 2 e duas recusas em cada arranque. Em debug, o arranque continua a demorar cerca de 13 s.

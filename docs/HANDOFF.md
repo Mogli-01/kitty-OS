@@ -3820,6 +3820,7 @@ Formato:
   - `cargo test -p kitty-crypto`;
   - arranque UEFI debug com 4 CPUs;
   - experiência negativa feita (sem `S < L`, a assinatura maleável é aceite e os testes apanham-no).
+- **Revisão de segurança:** 1 problema médio, corrigido. Uma chave pública de ordem pequena aceitava a mesma assinatura para qualquer mensagem (falsificação universal). Agora A e R de ordem pequena são recusados, e os 8 pontos de ordem pequena ficam nos testes. Foram também acrescentados testes para S = L, S = 2²⁵⁶−1, R com o sinal trocado e "−0".
 - **PRs abertos:** este (`claude/fase16-ed25519`).
 - **Proteções de segurança alteradas:** nenhuma ativa ainda.
 - **A seguir (meu):** binários assinados. O ELF loader recusa programas sem assinatura válida (`E_BADSIG`), e o xtask assina no host com uma chave que nunca entra no repositório. É preciso decidir onde vai a assinatura no ficheiro e o modo de desenvolvimento.
