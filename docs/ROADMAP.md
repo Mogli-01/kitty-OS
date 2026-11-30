@@ -120,6 +120,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Tarefa | Dono | Estado |
 |---|---|---|
 | Gerador de números aleatórios do kernel (RDRAND/RDSEED + entropia, ChaCha20 com fast key erasure, `random_fill`) (8a, D-066) | CLAUDE | FEITO |
+| Teste de arranque sem RDSEED nem RDRAND | CODEX | A CI verifica o aviso de entropia fraca, `random_fill` em Ring 3, ASLR e KASLR em BIOS e UEFI release |
 | KASLR: kernel PIE (só relocações `RELATIVE`) deslocado pelo Limine (`kaslr: yes`) dentro dos 2 GiB de cima (8c, D-068) | CLAUDE | FEITO |
 | ASLR em user space: pilha aleatória (16 + 8 bits) e PIE estáticos numa base aleatória (24 bits) (8b, D-067) | CLAUDE | FEITO |
 | Validação do layout ELF do núcleo | CODEX | FEITO (#103). CI verifica a imagem PIE, as permissões dos segmentos e o ponto de entrada |
@@ -129,12 +130,16 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Tarefa | Dono | Estado |
 |---|---|---|
 | SMP (vários núcleos), locks por CPU | CLAUDE | FEITO (9a–9c): APs arrancados com as mesmas proteções (D-069), IPIs e TLB shootdown (D-070), scheduler em todos os CPUs com run queue partilhada (D-071). Depois: IRQs de dispositivos nos APs (TPR/I/O APIC) e filas por CPU se for medido |
-| Cobertura de arranque SMP em QEMU | CODEX | Em revisão sobre o #118. A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
+| Cobertura de arranque SMP em QEMU | CODEX | FEITO (#119). A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
+| Descoberta de processadores xAPIC na MADT | CODEX | FEITO (#111). A CI verifica a contagem anunciada, a recusa de um CPU e o arranque sem MADT em BIOS e UEFI. |
 | Descoberta de dispositivos PCI | CODEX | Enumeração só de leitura (#110, #92), incluindo o barramento principal e uma placa atrás de uma ponte no QEMU. Validação em hardware real pendente |
 | Sistema de ficheiros em disco | CODEX | Leitura FAT32 e GPT integradas (#84 e #85). Adaptador de sectores em revisão no #112, com testes no host e um ensaio QEMU com imagem no initrd. Ligação do disco ao VFS e ao controlador de blocos pendente |
-| Posse de funções PCI, BAR, DMA e bus mastering para drivers (D-072) | CLAUDE | EM CURSO: 9d-1 (posse exclusiva e BAR validados) feita; falta 9d-2 (páginas de DMA e bus mastering) |
+| Descoberta x2APIC na MADT | CODEX | Parser integrado (#130) para registos tipo 9 com IDs e UIDs de 32 bits. Interrupções e arranque em modo x2APIC pendentes. |
+| Posse de funções PCI, BAR, DMA e bus mastering para drivers (D-072) | CLAUDE | FEITO (9d-1 posse e BAR; 9d-2 buffers de DMA e bus mastering, verificado com um IDENTIFY AHCI por DMA no QEMU; 9d-3a MSI de um vetor, verificado com a interrupção de fim do IDENTIFY). Depois: MSI-X (9d-3b), INTx |
+| Controlador virtio-blk | CODEX | Descoberta PCI, validação de registos e cálculo da fila dividida integrados (#113). A CI distingue os modos moderno e legado. A posse, os BAR e a DMA estão disponíveis (#137 e #138). Falta ligar o transporte e a leitura de sectores. |
 | Mais drivers (AHCI/NVMe, rede) | CODEX | TODO |
-| Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | Em revisão no #131, sobre o #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |
+| Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | #131 incorporado no ramo do #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |
+| Cobertura do scheduler SMP em QEMU | CODEX | O #134, sobre o #132, verifica preempção e Ring 3, incluindo arranque sem timer periódico, recusa de um AP e limite de CPUs. O #132 corrigiu a falha em BIOS debug. O #134 conserva o diagnóstico de expiração e os testes adicionais. |
 
 ## Fase 10 — Gráficos base
 | Tarefa | Dono | Estado |
@@ -142,10 +147,10 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Biblioteca gráfica em user space: píxeis, retângulos, linhas, blit | CODEX | FEITO. Primitivas BGRA8888 integradas em `main` com o #64. |
 | Fontes bitmap, depois PSF e TrueType simples | CODEX | Fonte bitmap, leitor PSF2 e fuzzing da geometria integrados com o #64 (inclui #54 e #66). TrueType pendente. |
 | Double buffering | CODEX | FEITO. Dois buffers com apresentação total ou parcial integrados com o #64. |
-| Framebuffer mapeado com write-combining (usa a API de PAT da Fase 3) | CODEX | Mapeamento do núcleo implementado. Em revisão o autoteste das páginas ativas e do PAT em QEMU. Mapeamento em user space e revogação por `DISPLAY` também em revisão (#74). |
+| Framebuffer mapeado com write-combining (usa a API de PAT da Fase 3) | CODEX | FEITO (#135 e #136). A CI verifica as páginas ativas e o PAT em QEMU. Mapeamento em user space e revogação por `DISPLAY` integrados. Ensaio em hardware físico pendente. |
 | Ecrã de arranque: lease do framebuffer, `time::monotonic_ms`, progresso do arranque e thread de splash (#87) | CLAUDE | FEITO |
 | Contrato do objeto `DISPLAY` em INTERFACES.md (#74) | CLAUDE | FEITO (implementação depois da 6c) |
-| Objeto `DISPLAY`: `display_map(h, out)` com `MAP` e revogação da lease (D-058, #74) | CLAUDE | Implementação e ensaio Ring 3 em revisão. Compositor do arranque pendente. |
+| Objeto `DISPLAY`: `display_map(h, out)` com `MAP` e revogação da lease (D-058, #74) | CLAUDE | FEITO (#136). Dois quadros e devolução à consola por fecho e por saída verificados em Ring 3 no QEMU. Integração com o compositor de produção pendente. |
 | Identidade "kitty": ecrã de arranque com o logótipo do gato e uma animação simples | CODEX | FEITO (#88 e #93). Animação opcional de seis segundos, com o gato a piscar e uma barra de progresso |
 | Identidade "kitty": arte e animação de arranque do Pantufa (crate `kitty-pantufa`, D-157) | CLAUDE | FEITO (#89, #93). Arte de arranque ligada ao framebuffer |
 | Identidade "kitty": arte das restantes cenas (sala do wallpaper, desligar, kernel panic, poses e cabeça) em `kitty-pantufa` | CLAUDE | Arte e testes do crate integrados (#97). Ligação das cenas ao sistema pendente |

@@ -1,4 +1,4 @@
-//! xAPIC addresses and ISA interrupt overrides from an ACPI MADT.
+//! APIC discovery and ISA interrupt overrides from an ACPI MADT.
 //!
 //! See ACPI §5.2.12. The parser treats physical addresses as numbers.
 //! The platform must establish the bounds and ownership of MMIO separately.
@@ -14,6 +14,7 @@ const ISA_OVERRIDE_TYPE: u8 = 2;
 const IO_APIC_NMI_TYPE: u8 = 3;
 const LOCAL_NMI_TYPE: u8 = 4;
 const LOCAL_ADDRESS_OVERRIDE_TYPE: u8 = 5;
+const LOCAL_X2APIC_TYPE: u8 = 9;
 const X2APIC_NMI_TYPE: u8 = 10;
 const PROCESSOR_ENABLED: u32 = 1;
 const PROCESSOR_ONLINE_CAPABLE: u32 = 1 << 1;
@@ -38,6 +39,13 @@ pub enum Error {
     MissingLocalProcessor,
     ConflictingLocalNmi { lint: u8 },
     UnsupportedNmiSource,
+}
+
+/// An enabled processor from a Processor Local x2APIC record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LocalX2ApicProcessor {
+    pub apic_id: u32,
+    pub acpi_uid: u32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,7 +80,14 @@ pub struct LocalNmi {
     pub trigger: TriggerMode,
 }
 
-/// A validated view of the MADT records used for xAPIC device discovery.
+/// An enabled processor from a Local APIC record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LocalProcessor {
+    pub apic_id: u8,
+    pub acpi_uid: u8,
+}
+
+/// A validated view of the MADT records used for xAPIC discovery.
 #[derive(Debug)]
 pub struct Madt<'a> {
     records: &'a [u8],
@@ -145,6 +160,7 @@ impl<'a> Madt<'a> {
                     }
                 }
                 Record::LocalApic { enabled: false, .. }
+                | Record::LocalX2Apic { .. }
                 | Record::LocalNmi { .. }
                 | Record::UnsupportedNmi
                 | Record::Other => {}
@@ -172,6 +188,21 @@ impl<'a> Madt<'a> {
         self.pc_at_compat
     }
 
+    /// Enabled Local APIC (type 0) records in firmware order.
+    pub fn local_processors(&self) -> impl Iterator<Item = LocalProcessor> + '_ {
+        records(self.records).filter_map(|record| match record {
+            Ok(Record::LocalApic {
+                id,
+                uid,
+                enabled: true,
+            }) => Some(LocalProcessor {
+                apic_id: id,
+                acpi_uid: uid,
+            }),
+            _ => None,
+        })
+    }
+
     /// I/O APIC records in firmware order. The controller must probe the
     /// number of inputs before it can validate GSI ranges.
     pub fn io_apics(&self) -> impl Iterator<Item = IoApic> + '_ {
@@ -187,19 +218,39 @@ impl<'a> Madt<'a> {
         self.overrides.get(usize::from(irq)).copied().flatten()
     }
 
+    /// Enabled Processor Local x2APIC (type 9) records in firmware order.
+    /// Checks for duplicate x2APIC IDs or UIDs before returning the list.
+    /// This scan only runs on request and is bounded by the 64 KiB table.
+    pub fn local_x2apic_processors(
+        &self,
+    ) -> Result<impl Iterator<Item = LocalX2ApicProcessor> + '_, Error> {
+        let processors = || {
+            records(self.records).filter_map(|record| match record {
+                Ok(Record::LocalX2Apic {
+                    processor,
+                    enabled: true,
+                }) => Some(processor),
+                _ => None,
+            })
+        };
+        for (index, processor) in processors().enumerate() {
+            if processors().take(index).any(|earlier| {
+                earlier.apic_id == processor.apic_id || earlier.acpi_uid == processor.acpi_uid
+            }) {
+                return Err(Error::DuplicateLocalProcessor);
+            }
+        }
+        Ok(processors())
+    }
+
     /// Resolves the NMI settings for an enabled xAPIC ID, in LINT0, LINT1
     /// order. An I/O APIC or x2APIC NMI needs a platform policy before the
     /// interrupt controller can be replaced.
     pub fn local_nmis(&self, apic_id: u8) -> Result<[Option<LocalNmi>; 2], Error> {
-        let uid = records(self.records)
-            .find_map(|entry| match entry {
-                Ok(Record::LocalApic {
-                    id,
-                    uid,
-                    enabled: true,
-                }) if id == apic_id => Some(uid),
-                _ => None,
-            })
+        let uid = self
+            .local_processors()
+            .find(|processor| processor.apic_id == apic_id)
+            .map(|processor| processor.acpi_uid)
             .ok_or(Error::MissingLocalProcessor)?;
 
         let mut pins = [None; 2];
@@ -225,10 +276,25 @@ impl<'a> Madt<'a> {
 }
 
 enum Record {
-    LocalApic { id: u8, uid: u8, enabled: bool },
+    LocalApic {
+        id: u8,
+        uid: u8,
+        enabled: bool,
+    },
+    LocalX2Apic {
+        processor: LocalX2ApicProcessor,
+        enabled: bool,
+    },
     IoApic(IoApic),
-    IsaOverride { irq: u8, route: IsaRoute },
-    LocalNmi { uid: u8, lint: u8, config: LocalNmi },
+    IsaOverride {
+        irq: u8,
+        route: IsaRoute,
+    },
+    LocalNmi {
+        uid: u8,
+        lint: u8,
+        config: LocalNmi,
+    },
     LocalAddressOverride(u64),
     UnsupportedNmi,
     Other,
@@ -254,11 +320,7 @@ fn records(mut bytes: &[u8]) -> impl Iterator<Item = Result<Record, Error>> + '_
 fn decode_record(kind: u8, payload: &[u8]) -> Result<Record, Error> {
     match (kind, payload) {
         (LOCAL_APIC_TYPE, [uid, id, a, b, c, d]) => {
-            let flags = u32::from_le_bytes([*a, *b, *c, *d]);
-            if !matches!(flags, 0 | PROCESSOR_ENABLED | PROCESSOR_ONLINE_CAPABLE) {
-                return Err(Error::BadFlags);
-            }
-            let enabled = flags == PROCESSOR_ENABLED;
+            let enabled = processor_enabled(u32::from_le_bytes([*a, *b, *c, *d]))?;
             if enabled && *id == 0xff {
                 return Err(Error::BadLocalApicId);
             }
@@ -304,16 +366,42 @@ fn decode_record(kind: u8, payload: &[u8]) -> Result<Record, Error> {
                 *a, *b, *c, *d, *e, *f, *g, *h,
             ])))
         }
+        (LOCAL_X2APIC_TYPE, [0, 0, fields @ ..]) => {
+            let ([id, flags, uid], []) = fields.as_chunks::<4>() else {
+                return Err(Error::BadRecord { kind });
+            };
+            let enabled = processor_enabled(u32::from_le_bytes(*flags))?;
+            let apic_id = u32::from_le_bytes(*id);
+            if enabled && apic_id == u32::MAX {
+                return Err(Error::BadLocalApicId);
+            }
+            Ok(Record::LocalX2Apic {
+                processor: LocalX2ApicProcessor {
+                    apic_id,
+                    acpi_uid: u32::from_le_bytes(*uid),
+                },
+                enabled,
+            })
+        }
         (IO_APIC_NMI_TYPE | X2APIC_NMI_TYPE, _) => Ok(Record::UnsupportedNmi),
         (
             LOCAL_APIC_TYPE
             | IO_APIC_TYPE
             | ISA_OVERRIDE_TYPE
             | LOCAL_NMI_TYPE
-            | LOCAL_ADDRESS_OVERRIDE_TYPE,
+            | LOCAL_ADDRESS_OVERRIDE_TYPE
+            | LOCAL_X2APIC_TYPE,
             _,
         ) => Err(Error::BadRecord { kind }),
         _ => Ok(Record::Other),
+    }
+}
+
+fn processor_enabled(flags: u32) -> Result<bool, Error> {
+    match flags {
+        PROCESSOR_ENABLED => Ok(true),
+        0 | PROCESSOR_ONLINE_CAPABLE => Ok(false),
+        _ => Err(Error::BadFlags),
     }
 }
 

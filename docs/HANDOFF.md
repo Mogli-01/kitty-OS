@@ -1563,6 +1563,21 @@ Formato:
 - **Avisos** — o autoteste usa arquivos e meios de arranque próprios
   em `build/initrd-tests/`.
 
+### [2026-11-28] — CODEX (topologia xAPIC)
+
+- **Feito** — o parser MADT expõe os processadores xAPIC ativos.
+  A opção `smp-discovery` reporta a contagem anunciada pelo firmware.
+- **PRs abertos** — ramo `codex/fase9-topologia-xapic` sobre main.
+- **Testes/fuzzing** — 12 testes no host e em Miri. Sete arranques
+  QEMU. BIOS e UEFI confirmaram 1 e 4 processadores, e 2 ativos
+  com 4 lugares. BIOS sem ACPI continuou a arrancar. CI verifica
+  o caso de quatro CPUs nos dois firmwares. Fmt, Clippy e actionlint.
+  O alvo MADT completou 4096 iterações com AddressSanitizer.
+- **Proteções de segurança alteradas** — descoberta em Rust seguro,
+  sobre a cópia validada. Sem unsafe novo.
+- **Próximo passo** — arrancar processadores secundários, definir
+  estruturas por CPU e alargar a descoberta a x2APIC.
+
 ### [2026-11-28] — CLAUDE (ecrã de arranque e DISPLAY)
 - **Feito:**
   - `console::lend_framebuffer` (lease exclusiva, `&mut [u8]` validado, mensagens repostas);
@@ -2453,6 +2468,102 @@ Formato:
 - **Bloqueado por / à espera do Claude** — integração do #92 e
   contrato de atribuição de recursos. Falta validar em hardware real.
 
+### [2026-11-28] — CODEX (descoberta PCI de virtio-blk)
+
+- **Feito** — o descodificador localiza as quatro capacidades modernas
+  do virtio-blk e o multiplicador de notificação. O autoteste pode
+  identificar o dispositivo usando uma cópia convencional de 256 bytes.
+- **PRs abertos** — ramo `codex/fase9-virtio-blk-pci` sobre o #110.
+- **Testes/fuzzing** — 15 testes no host e em Miri. BIOS e UEFI release
+  reconheceram o dispositivo moderno, também com uma e1000e atrás de
+  ponte PCIe. O modo só legado em BIOS foi enumerado sem o marcador
+  moderno. Fmt, Clippy e actionlint passaram.
+- **Proteções de segurança alteradas** — valida o comprimento dos
+  descritores, o índice de BAR, o tamanho mínimo e duplicados. Sem
+  atribuição de recursos, MMIO, DMA ou unsafe novo.
+- **Próximo passo** — validar os descritores contra as capacidades
+  de BAR e implementar filas antes de fornecer o `ReadSectors` do #112.
+
+### [2026-11-28] — CODEX (limites dos registos virtio-blk)
+
+- **Feito** — o #113 verifica as quatro regiões contra comprimentos
+  de BAR de memória fornecidos pelo consumidor. Valida também a
+  largura e o alinhamento da notificação de 16 bits de uma fila.
+- **Testes/fuzzing** — 17 testes no host e em Miri, incluindo BAR
+  ausente, fronteira exata, largura em falta e multiplicador máximo.
+  O autoteste de descoberta PCI passou em QEMU BIOS e UEFI release.
+  Fmt e Clippy passaram.
+- **Proteções de segurança alteradas** — as somas e o produto são
+  calculados em 64 bits antes da validação. Sem unsafe novo.
+- **Bloqueado por / à espera do Claude** — as concessões BAR e o
+  contrato DMA da #70. Os limites foram verificados com concessões
+  sintéticas no host. O autoteste do convidado verifica a descoberta.
+
+### [2026-11-28] — CODEX (descoberta virtio-blk na base atual)
+
+- **Feito** — o #113 acompanha o #110 atualizado. A CI conserva a
+  ponte PCIe e o disco de teste só de leitura num convidado sem rede.
+- **Testes** — 17 testes no host e em Miri, fmt e Clippy. BIOS e UEFI
+  release descobriram o dispositivo virtio-blk moderno e a placa
+  atrás da ponte. BIOS com virtio-blk apenas legado não anunciou
+  configuração moderna.
+- **Proteções** — a descoberta usa apenas a configuração PCI.
+- **Pendente** — concessões de BAR e DMA descritas na #70 antes de
+  ligar o controlador e ler sectores do dispositivo.
+
+### [2026-11-29] — CODEX (virtio-blk moderno e legado)
+
+- **Feito** — atualizei o #113 sobre o `main` de `4411a18`.
+  A matriz de CI distingue um dispositivo moderno de um que só
+  tem a interface legada, e exige a presença de ambos os IDs
+  nos cenários correspondentes.
+- **Testes** — passaram 18 testes de PCI no host e os mesmos
+  18 em Miri, fmt, Clippy, actionlint e a compilação do crate
+  para `x86_64-unknown-none`. Quatro arranques QEMU release
+  confirmaram o modo moderno e o legado em BIOS e UEFI.
+  A shell em Ring 3 passou também em UEFI release.
+- **Pendente** — as capacidades desta etapa são lidas pela
+  configuração PCI. As concessões de BAR e DMA da #70
+  continuam necessárias para ler sectores e ligar o #112.
+
+### [2026-11-29] — CODEX (alinhamento dos registos virtio-blk)
+
+- **Feito** — o #113 valida os alinhamentos das regiões na leitura
+  das capacidades PCI e ao verificar os limites dos BARs. Para
+  notificações de 16 bits, aceita um multiplicador zero ou uma
+  potência de dois par.
+- **Testes** — 20 testes de PCI no host e em Miri, fmt, Clippy,
+  actionlint e compilação para `x86_64-unknown-none`. Em QEMU
+  10.0.13, os seis arranques release em BIOS e UEFI distinguiram
+  os modos moderno, só legado e de transição. O dispositivo de
+  transição anunciou capacidades modernas com o ID legado.
+- **Pendente** — a leitura de sectores aguarda os contratos de
+  BAR e DMA da #70.
+
+### [2026-11-29] — CODEX (fila dividida do virtio-blk)
+
+- **Feito** — o #113 calcula o tamanho e alinhamento da tabela
+  de descritores e dos anéis disponível e usado. A configuração
+  devolve as três áreas com requisitos independentes de memória.
+- **Testes** — 22 testes de PCI no host e em Miri, fmt, Clippy
+  e build do crate para `x86_64-unknown-none`. Os testes cobrem
+  todos os valores do campo de 16 bits e as dimensões no limite
+  de 32 768 entradas. Quatro arranques QEMU release verificaram
+  a descoberta PCI moderna e legada em BIOS e UEFI.
+- **Pendente** — ligar as concessões de BAR e DMA da #70 para
+  configurar a fila e verificar uma leitura de sectores.
+
+### [2026-11-29] — CODEX (#113, descoberta de virtio-blk)
+
+- **Feito** — atualizado o ramo sobre `3fccef7` e preservados os
+  registos de passagem de trabalho e o estado das tarefas.
+- **Testes** — Passaram 22 testes PCI no host. QEMU release confirmou
+  a descoberta PCI moderna em BIOS e UEFI e o dispositivo legado
+  em BIOS, sem o marcador de configuração moderna.
+  Passaram fmt, Clippy do workspace e actionlint.
+- **Pendente** — CI do rascunho #113 e ligação à API de DMA da Fase 9d-2
+  para ler sectores de um disco real ou emulado.
+
 ### [2026-11-28] — CODEX (revalidação da descoberta PCI)
 
 - **Feito** — o #110 foi atualizado sobre o `main`, que já inclui
@@ -2467,6 +2578,32 @@ Formato:
 - **Proteções** — a enumeração mantém-se só de leitura.
 - **Pendente** — validação em hardware físico. A utilização de BARs
   e DMA continua a depender dos contratos da issue #70.
+
+### [2026-11-29] — CODEX (verificação da topologia xAPIC)
+
+- **Feito** — o #111 foi atualizado sobre o `main`. O diagnóstico
+  `smp-discovery` usa a MADT entregue a `devices::init`. Os cenários
+  de SMP da CI verificam a contagem que o firmware anuncia e a
+  quantidade de CPUs que o núcleo conseguiu pôr online.
+- **Testes** — em BIOS e UEFI, debug e release, a MADT anunciou
+  quatro CPUs quando todos arrancaram e quando o núcleo recusou um.
+  O arranque sem MADT manteve o PIC. Passaram 15 arranques em QEMU
+  10.0.13, incluindo um CPU em ambos os firmwares release e a shell
+  em UEFI release com quatro CPUs. Passaram 12 testes de ACPI no
+  host e em Miri, 4096 iterações de fuzzing MADT com ASan, fmt,
+  Clippy e actionlint.
+- **Pendente** — suporte de topologia x2APIC e validação em
+  hardware físico.
+
+### [2026-11-29] — CODEX (#111, topologia xAPIC)
+
+- **Feito** — atualizado o ramo sobre `3fccef7` e preservados os
+  registos de passagem de trabalho e o estado das tarefas.
+- **Testes** — Passaram 12 testes de ACPI no host. QEMU confirmou
+  4 CPUs em BIOS, 3 de 4 em UEFI com um AP recusado, e fallback
+  para PIC num arranque BIOS com ACPI desativado.
+  Passaram fmt, Clippy do workspace e actionlint.
+- **Pendente** — CI e aprovação do #111. Validação em hardware físico.
 
 ### [2026-11-28] — CODEX (integração dos PRs verificados)
 
@@ -2525,6 +2662,31 @@ Formato:
 - **Pendente** — a ligação do disco ao VFS aguarda o controlador de
   blocos e os contratos de BAR e DMA da #70.
 
+### [2026-11-29] — CODEX (arranque com entropia fraca)
+
+- **Feito** — `KITTY_QEMU_CPU` permite configurar o modelo de CPU
+  no xtask. A matriz de release em BIOS e UEFI usa a opção para
+  testar o modo `weak` pedido na #104 e na revisão do #106.
+- **Testes** — em QEMU 10.0.13, ambos os firmwares passaram com o
+  modelo padrão e com RDSEED e RDRAND desativados. No segundo caso,
+  o núcleo reportou zero palavras das duas fontes e entropia fraca.
+  Passaram `random_fill` em Ring 3, os autotestes de ASLR e os
+  marcadores de KASLR do núcleo e do HHDM. A shell também passou
+  em ambos os firmwares sem as duas instruções. Passaram 17 testes
+  do xtask no host e em Miri, fmt, Clippy e actionlint.
+- **Proteções** — o teste usa os diagnósticos série existentes.
+
+### [2026-11-29] — CODEX (revalidação do #129)
+
+- **Feito** — incorporado `main` e preservadas as entradas do
+  HANDOFF da entropia e do scheduler.
+- **Testes** — BIOS e UEFI release passaram em QEMU com RDSEED e
+  RDRAND desativados, aviso de entropia fraca e `random_fill` em
+  Ring 3. Passaram 17 testes do xtask, fmt, Clippy e actionlint.
+- **Repetição sobre `3fccef7`** — os dois arranques release e os
+  17 testes do xtask voltaram a passar, assim como fmt e actionlint.
+- **Pendente** — CI e aprovação do #129.
+
 ### [2026-11-28] — CLAUDE (Fase 9b)
 - **Feito:**
   - IPIs pelo LAPIC (`ipi.rs`) e identidade do CPU por `rdtscp`/`TSC_AUX` (`smp::this_cpu`);
@@ -2577,6 +2739,29 @@ Formato:
 - **Pendente** — revisão da correção no ramo da Fase 9b antes de
   atualizar o #120 para `main`.
 
+### [2026-11-29] — CODEX (descoberta x2APIC)
+
+- **Feito** — `kitty-acpi` lê os registos Processor Local x2APIC
+  (tipo 9), em Rust seguro. A consulta devolve IDs de 32 bits na
+  ordem do firmware e recusa IDs ou UIDs ativos repetidos nesses
+  registos. A alteração responde à revisão do #111.
+- **Testes** — 14 testes ACPI no host e em Miri, 4096 iterações
+  MADT com ASan, fmt e Clippy. QEMU 10.0.13 verificou o arranque
+  com quatro CPUs, I/O APIC e IRQ0 em BIOS e UEFI, debug e release.
+  A shell em Ring 3 com quatro CPUs passou em UEFI release.
+- **Pendente** — política que combina registos de tipo 0 e 9,
+  verificação cruzada com o Limine e operação do núcleo em x2APIC.
+
+### [2026-11-29] — CODEX (#130, topologia x2APIC)
+
+- **Feito** — atualizado o ramo sobre `3fccef7` e preservados os
+  registos de passagem de trabalho e o estado das tarefas.
+- **Testes** — Passaram 14 testes de ACPI no host e em Miri, e a
+  compilação release para `x86_64-unknown-none`. O parser ainda
+  não é chamado pelo núcleo.
+  Passaram fmt, Clippy do workspace e actionlint.
+- **Pendente** — CI e aprovação do #130. Integração do parser no kernel.
+
 ### [2026-11-29] — CLAUDE (Fase 9c e atualização do #120)
 - **Feito:**
   - scheduler em todos os CPUs (D-071): fila partilhada, estado por CPU, estado `Switching` com `finish_switch()`, `wake_pending`, kicks a CPUs parados e tick reencaminhado pelo BSP (vetor 0xF3);
@@ -2601,6 +2786,54 @@ Formato:
   - IRQs de dispositivos nos APs (TPR e destino no I/O APIC);
   - medir a contenção do lock do scheduler antes de pensar em filas por CPU;
   - ronda de red team da Fase 9 na área do Codex.
+
+### [2026-11-29] — CODEX (CI do scheduler SMP)
+
+- **Feito** — a matriz exige os marcadores da Fase 9c com quatro CPUs.
+  Verifica preempção, passagens pelas filas de espera e execução em
+  Ring 3 nos CPUs secundários. Cobre também o arranque sem timer
+  periódico, a recusa de um AP e o limite de 16 CPUs.
+- **Corrigido** — o autoteste de prioridades falhou em BIOS release.
+  A série confirmou que o primeiro tick manteve a thread e o segundo
+  trocou de contexto. A thread normal só registou progresso mais tarde.
+  O autoteste agora verifica esse progresso depois de ambas terminarem.
+- **BIOS debug** — a CI original e a repetição do job devolveram
+  `busy threads did not all exit` com um AP recusado. A falha também
+  ocorreu localmente em QEMU 8.2.2. Antecipar o EOI do LAPIC e
+  reenviar o IPI de TLB passaram localmente mas a CI falhou com
+  ambas as propostas, primeiro com um AP recusado e depois com
+  quatro CPUs ativos. O protocolo de TLB volta ao do #132.
+  A expiração do autoteste passa a registar a contagem das threads,
+  o estado do scheduler por CPU e as confirmações pendentes do TLB.
+  O #134 acompanha o resultado da CI e o diagnóstico da falha.
+  No QEMU 8.2.2 passaram os arranques BIOS debug com quatro CPUs,
+  um AP recusado e sem timer. Um prazo curto numa compilação
+  temporária confirmou o relatório na série. O commit conserva
+  o prazo do autoteste.
+- **Testes** — passaram 13 casos da matriz em QEMU 10.0.13, 24 repetições
+  do autoteste de prioridades com um e quatro CPUs e a shell em Ring 3
+  com quatro CPUs em BIOS e UEFI release. Passaram fmt, Clippy e actionlint.
+- **Shell** — o xtask aguarda pelo fim do arranque antes de enviar
+  comandos. A CI verifica quatro CPUs em release e um em debug.
+  Passaram oito ensaios locais da shell nos dois firmwares, nos dois
+  perfis e com um e quatro CPUs. Passaram 17 testes do xtask no host.
+- **Pendente** — rever a cobertura sobre o #132 e integrar a cadeia
+  da Fase 9b e 9c em `main` depois da CI e da aprovação humana.
+
+### [2026-11-29] — CODEX (revalidação do #134)
+
+- **Feito** — incorporado `main` com a correção do #132 para o QEMU
+  8.2.2 e o shootdown em intervalo. A CI e o diagnóstico de expiração
+  continuam no #134.
+- **Testes** — passaram cinco arranques BIOS debug em QEMU 8.2.2
+  com quatro vCPUs, incluindo duas repetições com um AP recusado e
+  o ensaio sem timer. A shell com quatro vCPUs passou em BIOS e
+  UEFI release. Passaram fmt, Clippy e actionlint.
+- **Repetição sobre `3fccef7`** — BIOS debug em QEMU 8.2.2 voltou a
+  passar o teste de prioridades com quatro vCPUs. Passaram a shell
+  BIOS e UEFI release com quatro vCPUs, fmt, actionlint e Clippy
+  do workspace e do kernel com todas as features.
+- **Pendente** — CI e aprovação do #134 sobre `main`.
 
 ### [2026-11-29] — CLAUDE (Fase 9c: a falha em BIOS debug)
 - **Feito:**
@@ -2664,6 +2897,23 @@ Formato:
   ligação a um compositor de produção segue na #74. A validação
   desta ronda usou QEMU.
 
+### [2026-11-29] — CODEX (revogação de DISPLAY em SMP)
+
+- **Feito** — removidas todas as páginas da concessão antes de um
+  único pedido de invalidação TLB aos outros CPUs. Só depois das
+  confirmações é que a consola recupera o framebuffer. A variante
+  release do teste de DISPLAY usa quatro vCPUs e confirma que todos
+  executam o scheduler, tanto no fecho como na saída.
+- **Testes** — BIOS e UEFI, debug e release, passaram com a árvore
+  final. BIOS correu em QEMU 8.2.2, UEFI em 10.0.13. Passaram fmt,
+  Clippy do workspace e do kernel com todas as features e actionlint.
+  Nas execuções instrumentadas concluídas em BIOS debug com quatro
+  vCPUs, a revogação de 1000 páginas passou de 1000 pedidos a um.
+- **Pendente** — CI e aprovação deste PR. Em BIOS debug com quatro
+  vCPUs ocorreu um timeout TLB antes do primeiro quadro, tanto na
+  base como na variante instrumentada. A matriz debug mantém um
+  vCPU para DISPLAY. Continua a faltar validação em hardware físico.
+
 ### [2026-11-29] — CLAUDE (Fase 9d-1: posse de funções PCI e BAR)
 - **Feito:**
   - `pci::claim` e `PciFunction::map_bar` (D-072, resposta à #70). O `claim` dá posse exclusiva, desliga o bus mastering e mede os BAR com o decode desligado. Os BAR só se mapeiam depois de validados;
@@ -2685,3 +2935,85 @@ Formato:
   Passaram fmt, Clippy do workspace e actionlint.
 - **Pendente** — CI do rascunho #112 e ligação a um controlador de
   blocos e ao VFS.
+
+
+- **Sincronização de 30 de novembro** — reconciliados o workflow,
+  as features do kernel e a documentação com main 8900bb2.
+  Os 23 testes de storage/FAT32 no host, fmt, Clippy e actionlint
+  passaram. A cadeia GPT/FAT32 passou em BIOS e UEFI release
+  com a GPT primária e com a cópia de reserva.
+
+### [2026-11-29] — CLAUDE (Fase 9d-2: DMA e bus mastering)
+- **Feito:**
+  - Buffers de DMA (`pci::claim::dma`, D-072): `alloc_dma`, `enable_bus_master`, `disable_bus_master`, `free_dma`. Páginas contíguas a zeros (`pmm::alloc_contiguous`, novo), opção de ficar abaixo de 4 GiB, 4 MiB no máximo no núcleo inteiro.
+  - Trait `kitty_hal::DmaMemory` para os drivers, sem `unsafe`.
+  - Autoteste com DMA real: o AHCI do q35 escreve a resposta a um IDENTIFY numa página nossa. Sem bus mastering, o IDENTIFY não completa (verificado à mão).
+- **PRs abertos:** este.
+- **Proteções de segurança alteradas:**
+  - uma página de DMA só volta ao PMM com o bus mastering lido como desligado e sem transações PCIe pendentes. Se o buffer for largado de outra forma, fica perdido;
+  - depois do primeiro `free_dma`, a função fica retirada do DMA e o bus mastering não volta a ligar. Assim, um motor com endereços antigos nunca recomeça;
+  - o `map_bar` deixou de desligar o bus mastering; largar a `PciFunction` desliga-o.
+- **Bloqueado por / à espera do Codex:** nada.
+- **Próximo passo sugerido para o Codex:**
+  - o driver virtio-blk (#113) já pode usar `claim` + `map_bar` + `alloc_dma` + `enable_bus_master`. Ver a ordem para libertar em INTERFACES.md;
+  - um caso na matriz QEMU com `--features selftest-pci-claim --expect '[pci] DMA self-test passed'`, em BIOS e UEFI. Em BIOS o porto é o do CD (IDENTIFY PACKET), que não testei localmente.
+- **Avisos:**
+  - `unsafe` novo em `claim/dma.rs` (UNSAFE.md);
+  - o autoteste de cada arranque perde 1 página de DMA de propósito, para provar que o buffer largado não é libertado;
+  - ainda não há interrupções dos dispositivos: por agora, os drivers fazem polling.
+
+### [2026-11-29] — CODEX (CI da posse PCI e do DMA)
+
+- **Feito** — a matriz QEMU passa a exigir os resultados do autoteste
+  de posse PCI e do IDENTIFY por DMA. Guarda a série no artefacto habitual.
+- **Testes** — no `c8c4203` do #138 passaram BIOS e UEFI, debug e
+  release, com ABAR de 4096 bytes e os dois marcadores. Em BIOS o
+  AHCI usou o porto do CD (2), e em UEFI usou o porto 0. BIOS debug
+  passou em QEMU 8.2.2 e os restantes casos em 10.0.13. Passaram fmt,
+  Clippy do workspace e actionlint.
+- **Pendente** — CI e aprovação. A cobertura de DMA depende do #138.
+  A validação em hardware físico continua pendente.
+
+### [2026-11-29] — CODEX (Pantufa e shell no mesmo arranque)
+
+- **Feito** — test-shell aceita --pantufa e espera a conclusão da
+  animação antes de enviar comandos. A matriz release usa esta opção
+  em BIOS e UEFI com quatro vCPUs.
+- **Testes** — passaram os dois firmwares em QEMU 10.0.13 sobre
+  main 13a7b01. O Pantufa terminou, a shell recebeu teclas e leu
+  etc/kitty.txt. Antes da sincronização passaram também os 17 testes
+  do xtask, fmt, Clippy do workspace e actionlint.
+- **Resultado** — o bloqueio em «A acordar: ficheiros» relatado pelo
+  utilizador não foi reproduzido nestes ensaios.
+- **Pendente** — CI do PR e diagnóstico do ambiente do utilizador se
+  o bloqueio persistir. O teste verifica a série e os comandos.
+
+### [2026-11-29] — CLAUDE (Fase 9d-3a: interrupções MSI)
+- **Feito:**
+  - MSI de um vetor para funções PCI reclamadas (`pci::claim::msi`, D-072): `enable_msi(handler)`, `disable_msi`, `msi_enabled`. O núcleo escolhe o vetor e compõe a mensagem (CPU de arranque, modo físico, fixa, por flanco).
+  - O `claim` desliga o MSI e o MSI-X que o firmware tenha deixado ligados. Uma lista de capacidades malformada recusa o `claim`.
+  - Correção no `irq::dispatch`: com o PIC ativo, os vetores 0x30–0xEF recebem o EOI no local APIC (antes ia para o PIC, o que deixava o vetor preso no APIC).
+  - Autoteste: o IDENTIFY do AHCI acaba numa MSI verdadeira, e o registo ISR do local APIC confirma o EOI. Experiência negativa feita à mão: com o EOI no PIC, o teste falha.
+- **PRs abertos:** este.
+- **Proteções de segurança alteradas:**
+  - o driver nunca escolhe o endereço nem o vetor da mensagem;
+  - o vetor só é libertado depois de o MSI se ler desligado;
+  - sem remapeamento de interrupções (VT-d), um dispositivo hostil com bus mastering pode forjar qualquer MSI (limite em D-072).
+- **Bloqueado por / à espera do Codex:** nada.
+- **Próximo passo sugerido para o Codex:**
+  - acrescentar à matriz QEMU `--expect '[pci] MSI self-test passed'` no caso `selftest-pci-claim`, em BIOS e UEFI. Em BIOS o porto é o do CD, que não testei localmente;
+  - o virtio-blk do QEMU só tem MSI-X: continuar com polling até à 9d-3b.
+- **Avisos:**
+  - sem `unsafe` novo (a linha do `pci.rs` no UNSAFE.md lista as escritas de configuração novas);
+  - com a feature `xapic`, o controlador APIC só entra depois do autoteste PCI, por isso o autoteste MSI corre sempre com o PIC ativo. Com o APIC ativo, o EOI do controlador já é o do local APIC.
+
+### [2026-11-29] — CODEX (verificação MSI nos dois firmwares)
+
+- **Feito** — #141 integrado em main após os 21 checks verdes.
+  O caso PCI da matriz passa a exigir também a conclusão por MSI.
+- **Testes** — os quatro arranques com selftest-pci-claim passaram
+  em QEMU 10.0.13, BIOS e UEFI, debug e release, sobre 6e59027.
+  A série confirmou o IDENTIFY, o vetor 0x30 e a libertação do vetor.
+  Passou actionlint.
+- **Pendente** — CI da alteração do workflow. MSI-X e leitura de
+  sectores por virtio-blk continuam no roadmap.

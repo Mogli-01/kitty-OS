@@ -26,8 +26,9 @@
 //!   --expect <text>    require a serial marker (repeatable). Input tests
 //!                      require the marker before injecting events.
 //!
-//! Environment overrides: KITTY_QEMU (qemu binary), KITTY_OVMF (UEFI code
-//! firmware), KITTY_XORRISO (xorriso binary), KITTY_BENCH_AGAINST (baseline ELF).
+//! Environment overrides: KITTY_QEMU (qemu binary), KITTY_QEMU_CPU (CPU model),
+//! KITTY_OVMF (UEFI code firmware), KITTY_XORRISO (xorriso binary),
+//! KITTY_BENCH_AGAINST (baseline ELF).
 //!
 //! Host standard library and the project's VFS for initrd validation.
 
@@ -152,8 +153,13 @@ fn main() -> ExitCode {
         eprintln!("xtask: choose one of --splash and --pantufa");
         return ExitCode::FAILURE;
     }
-    if (opts.splash || opts.pantufa) && !matches!(cmd.as_str(), "esp" | "iso" | "run") {
-        eprintln!("xtask: use --splash or --pantufa with esp, iso or run");
+    if (opts.splash || opts.pantufa)
+        && !matches!(cmd.as_str(), "esp" | "iso" | "run")
+        && !(cmd == "test-shell" && opts.pantufa)
+    {
+        eprintln!(
+            "xtask: use --splash or --pantufa with esp, iso or run (test-shell also accepts --pantufa)"
+        );
         return ExitCode::FAILURE;
     }
     let result = match cmd.as_str() {
@@ -510,7 +516,10 @@ fn qemu_media_command(
     cmd.current_dir(root());
     // q35 = modern chipset (PCIe, AHCI). `-cpu max` exposes every feature
     // TCG/KVM can emulate, including SMEP/SMAP/UMIP/NX needed by later phases.
-    cmd.args(["-machine", "q35", "-cpu", "max", "-m", "256M", "-no-reboot"]);
+    let cpu = env::var_os("KITTY_QEMU_CPU").unwrap_or_else(|| "max".into());
+    cmd.args(["-machine", "q35", "-cpu"])
+        .arg(cpu)
+        .args(["-m", "256M", "-no-reboot"]);
     if let Some(count) = opts.cpus {
         cmd.arg("-smp").arg(count.to_string());
     }

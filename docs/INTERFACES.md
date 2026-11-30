@@ -225,7 +225,12 @@ pub fn arch::irq::unregister_local(vector: Vector) -> Result<(), IrqError>;
   `unregister_local`. Uma interrupção já a caminho que chegue depois
   encontra o vetor sem handler: conta como inesperada e **recebe na mesma o
   EOI** (regra de EOI por origem, D-039), por isso o APIC nunca fica preso.
-- O EOI é do núcleo, como para todas as fontes de dispositivo.
+- O EOI é do núcleo, como para todas as fontes de dispositivo. É sempre
+  uma escrita no EOI do local APIC, também com o PIC ativo: com o PIC, um
+  vetor 0x30–0xEF só pode vir do local APIC (9d-3a), e um EOI no PIC
+  terminaria outra interrupção qualquer.
+- O MSI das funções PCI (`PciFunction::enable_msi`) usa esta função por
+  dentro; os drivers PCI não a chamam diretamente.
 - Pode ser chamado antes ou depois do `sti`. Só o CPU de arranque nesta
   fase (o timer local é por CPU: com SMP, Fase 9, cada CPU regista o seu).
 
@@ -271,6 +276,17 @@ i8042 (offset 4) só passam `0x20, 0x60, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAD,
 pede-o numa issue `para-claude`.
 
 **ACPI e APIC (issue #18):**
+
+`kitty_acpi::madt::Madt::local_processors()` devolve os registos Local APIC
+xAPIC ativos, pela ordem do firmware. Cada registo tem `apic_id` e
+`acpi_uid`. O parser rejeita identificadores ativos duplicados, e o
+iterador ignora processadores desativados ou que só podem ser ativados
+mais tarde. A opção de compilação `smp-discovery` usa a cópia validada
+da MADT e indica a contagem anunciada pelo firmware no arranque. O
+diagnóstico de CPUs online da Fase 9a indica quantos arrancaram.
+Se a MADT não estiver disponível, o diagnóstico de descoberta
+indica que a topologia está indisponível.
+
 ```rust
 pub struct devices::Platform<'a> {
     pub madt: Option<&'a [u8]>,   // cópia da MADT, validada sobre a própria cópia
@@ -303,6 +319,15 @@ pub fn arch::apic::io_apic(phys: u64) -> Result<IoApicRegisters, ApicError>;
 - Cada APIC tem um só dono de cada vez; o `Drop` liberta-o.
 - **Não usar as capacidades no handler de NMI**: usam `IrqSpinLock` e o
   `cli` não mascara NMIs (deadlock se a NMI chegar com o lock preso).
+
+`kitty_acpi::madt::Madt::local_x2apic_processors()` lê os registos
+Processor Local x2APIC de tipo 9. Devolve os processadores ativos pela
+ordem do firmware, com o ID x2APIC e o UID ACPI de 32 bits. A consulta
+recusa IDs ou UIDs ativos repetidos entre esses registos. A validação
+de forma e dos campos reservados ocorre ao analisar a tabela. A consulta
+serve a descoberta de topologia. Usar x2APIC para interrupções ou para
+arrancar processadores requer uma interface própria do núcleo.
+[ACPI 6.5, secção 5.2.12.12](https://uefi.org/specs/ACPI/6.5/05_ACPI_Software_Programming_Model.html#processor-local-x2apic-structure)
 
 **Transição PIC → APIC** (em `devices::init`, com interrupções desligadas):
 1. Estado à entrada: PIC remapeado e com **todas** as linhas mascaradas;
@@ -395,6 +420,33 @@ pub const CONVENTIONAL_LEN: usize = 256;   // cabeçalho + listas de capacidades
   O visitante recebe o endereço PCI e o cabeçalho descodificado.
   O núcleo reporta o número de funções. Com `selftest-pci-enumeration`
   reporta também os endereços PCI e as classes.
+- **Virtio-blk:** `Header::is_virtio_block()` identifica o dispositivo.
+  `ConfigSpace::virtio_block_layout()` usa a cópia de 256 B para
+  localizar as regiões comuns, de notificação, ISR e de configuração
+  do dispositivo. Exige uma capacidade válida de cada tipo e fornece
+  o multiplicador de notificações. Os deslocamentos das regiões de
+  configuração comum e específica do dispositivo têm alinhamento de
+  4 bytes. Para notificações de 16 bits, a região tem alinhamento de
+  2 bytes e o multiplicador pode ser zero ou uma potência de dois a
+  partir de 2. O ISR ocupa um byte. Antes de aceder aos registos, o
+  controlador deve chamar `validate_bar_lengths` com os comprimentos
+  das concessões de memória para essa função PCI. Um BAR ausente ou de
+  I/O corresponde a `None`. `queue_notify_bar_offset` calcula o
+  deslocamento alinhado de 16 bits dentro da região de notificação,
+  para o modo sem `VIRTIO_F_NOTIFICATION_DATA`.
+  Com `selftest-virtio-blk-pci`, o núcleo reporta o ID PCI e anuncia
+  a configuração moderna apenas quando encontra as capacidades
+  obrigatórias. A CI exercita os modos moderno e legado do QEMU.
+  [Virtio 1.2, secção 4.1.4](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)
+- **Fila dividida do virtio-blk:** `VirtioSplitQueueLayout::new(queue_size)`
+  calcula o comprimento e o alinhamento em bytes da tabela de
+  descritores e dos anéis disponível e usado. O tamanho selecionado
+  tem de ser uma potência de dois entre 1 e 32 768. Os anéis reservam
+  espaço para os campos de índice de eventos. Cada área tem o seu
+  próprio endereço e precisa de memória fisicamente contígua quando
+  o núcleo conceder DMA. O dispositivo lê os descritores e o anel
+  disponível e escreve no anel usado.
+  [Virtio 1.2, secção 2.7](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html)
 
 ### Posse de funções PCI e BAR (`arch::x86_64::pci::claim`) — INSTÁVEL
 Fornece: CLAUDE (issue #70, D-072). Usa: CODEX (drivers de dispositivos PCI, por exemplo o virtio-blk).
@@ -405,19 +457,52 @@ impl PciFunction {
     pub fn class(&self) -> (u8, u8, u8);          // classe, subclasse, prog-if
     pub fn bar(&self, index: usize) -> Bar;       // Bar::None | Io { base, len } | Memory { base, len, prefetchable }
     pub fn map_bar(&mut self, index: usize) -> Result<MmioRegion, BarError>; // uma vez por BAR; liga o decode de memória
+    // 9d-2 (claim::dma)
+    pub fn alloc_dma(&mut self, len: u64, reach: DmaReach) -> Result<DmaBuffer, DmaError>;
+    pub fn enable_bus_master(&mut self) -> Result<(), DmaError>;
+    pub fn disable_bus_master(&mut self) -> Result<(), DmaError>;   // lido de volta + PCIe sem transações pendentes
+    pub fn bus_master_enabled(&self) -> Result<bool, DmaError>;
+    pub fn free_dma(&mut self, buffer: DmaBuffer) -> Result<(), (DmaBuffer, DmaError)>;
+    // 9d-3a (claim::msi)
+    pub fn enable_msi(&mut self, handler: IrqHandler) -> Result<Vector, MsiError>;
+    pub fn disable_msi(&mut self) -> Result<(), MsiError>;   // lido de volta; só então liberta o vetor
+    pub fn msi_enabled(&self) -> Result<bool, MsiError>;
 }
+impl kitty_hal::DmaMemory for DmaBuffer { /* len, device_address, read8..64(&self), write8..64(&mut self) */ }
 // ClaimError: Config(ConfigError) | NotClaimable | AlreadyClaimed | TooMany
 // BarError:   NoSuchBar | NotMemory | Invalid | Protected | AlreadyMapped | NoRoom
+// DmaReach:   Below4G | Anywhere
+// DmaError:   BadLength | NoMemory | Quota | BusMasterOn | Busy | WrongOwner | Retired | Config
+// MsiError:   NoCapability | NoLocalApic | NoVector | AlreadyEnabled | NotEnabled | Config
 ```
 - **Posse:** uma função tem um só dono até ao fim do arranque. Não se reclamam pontes, controladores de ecrã nem periféricos de sistema (classes 03, 06 e 08).
-- **Bus mastering:** fica **desligado** desde o `claim`; o dispositivo não consegue fazer DMA. A concessão de DMA vem na 9d-2 (D-072).
+- **Bus mastering:** fica **desligado** desde o `claim`. Só o dono o liga, com `enable_bus_master`. O `map_bar` não lhe mexe. Largar a `PciFunction` desliga-o.
+- **DMA (9d-2):**
+  - `alloc_dma` dá páginas contíguas a zeros, arredondadas a 4 KiB: no máximo 256 KiB por buffer e 4 MiB vivos no núcleo inteiro. `Below4G` para dispositivos de 32 bits.
+  - O driver só usa o trait `kitty_hal::DmaMemory`: acessos voláteis, alinhados e com limites; `None` se estiverem fora. `device_address(offset)` dá o endereço para os descritores: é **físico**, só pode aparecer na série.
+  - **Antes de ligar:** parar todos os motores que o firmware possa ter deixado ligados. O bus mastering vale para a função inteira.
+  - **Ordem para libertar:** parar o dispositivo, `disable_bus_master()`, depois `free_dma(buffer)`. Com o bus mastering ligado, o `free_dma` devolve `Err((buffer, BusMasterOn))`.
+  - **Só no fim:** depois do primeiro `free_dma` bem-sucedido, o `enable_bus_master` devolve `Retired` para sempre. Enquanto o dispositivo trabalha, os buffers reutilizam-se, não se libertam.
+  - Um `DmaBuffer` largado sem `free_dma` fica perdido de propósito: nunca volta ao PMM.
+  - Ordem com o dispositivo: as escritas no buffer são voláteis e o x86 não as reordena com a escrita seguinte num registo (UC), como a campainha de uma fila. Não é preciso `fence` no x86. Ainda assim, um driver portável usa `core::sync::atomic::fence(Release)` antes da campainha.
+- **Interrupções MSI (9d-3a):**
+  - O `claim` desliga o MSI e o MSI-X, deixe o firmware o que deixar. Uma lista de capacidades malformada faz o `claim` devolver `NotClaimable`.
+  - `enable_msi(handler)`: o **núcleo** escolhe o vetor (0x30–0xEF) e compõe a mensagem. O destino é sempre o CPU de arranque, em modo físico, entrega fixa, por flanco. Só um vetor por função. Liga também o bit INTx Disable do registo de comando.
+  - Uma MSI é uma escrita do dispositivo na memória, por isso **só chega com o bus mastering ligado**.
+  - O handler segue as regras de `irq` (curto, sem bloquear; o EOI é do núcleo). Tem de confirmar no estado do dispositivo se há trabalho: pode ser chamado uma vez sem nada para fazer, por uma mensagem atrasada de um dono anterior do vetor.
+  - `disable_msi()` só liberta o vetor depois de ler o MSI como desligado. Largar a `PciFunction` desliga-o.
+  - Se o MSI ou o MSI-X não desligarem (no `claim` ou depois de um `enable_msi` falhado), `enable_bus_master` e `enable_msi` devolvem `Config` para sempre.
+  - `NoLocalApic` em máquinas em modo x2APIC, em que o CPU de arranque não serve IPIs, ou em que o seu APIC ID não cabe numa mensagem (> 0xFE). Ainda não há MSI-X (o virtio-pci do QEMU só tem MSI-X: vem na 9d-3b) nem INTx.
 - **Decode:** o `claim` também desliga o decode de memória e de I/O. O de memória só volta com o primeiro `map_bar` bem-sucedido. Antes disso o dispositivo não responde nos seus BAR.
 - **BAR:** o tamanho é medido no `claim` (o driver lê-o com `bar(i)`). `map_bar` só aceita BAR de memória tal como o firmware os pôs; as recusas estão em D-072. Como o decode de memória liga todos os BAR da função, o `map_bar` recusa (`Protected`) se **qualquer** BAR de memória da função for inválido, mesmo que não seja o pedido. A `MmioRegion` está limitada ao tamanho do BAR: os acessos fora do intervalo ou desalinhados devolvem `None`.
 - **Endereços físicos:** `bar(i)` devolve bases físicas. Os drivers não as podem mostrar no ecrã (só na série).
-- **Ainda não há:** BAR de I/O, interrupções (INTx/MSI), DMA nem escritas de configuração para drivers.
+- **Ainda não há:** BAR de I/O, MSI-X, INTx nem escritas de configuração para drivers.
 - **Marcadores:**
   - a validação das regras dos BAR (sem hardware) e a recusa do host bridge correm em cada arranque, dentro do autoteste de validação PCI;
-  - a feature `selftest-pci-claim` (só QEMU q35) reclama o AHCI em 00:1f.2, recusa um segundo `claim`, recusa o BAR de I/O, mapeia o ABAR uma vez e lê o registo de versão. Escreve na série `[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR N bytes mapped once, version 0x...`.
+  - a feature `selftest-pci-claim` (só QEMU q35) reclama o AHCI em 00:1f.2, recusa um segundo `claim`, recusa o BAR de I/O, mapeia o ABAR uma vez e lê o registo de versão. Escreve na série `[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR N bytes mapped once, version 0x...`;
+  - a mesma feature envia depois um IDENTIFY por DMA ao primeiro porto AHCI com um dispositivo e escreve `[pci] DMA self-test passed: IDENTIFY written by the device on AHCI port N, page not freeable with bus mastering on, freed once off, then retired`;
+  - com a mesma feature, o IDENTIFY acaba numa interrupção MSI verdadeira, e o EOI no local APIC é confirmado pelo registo ISR. Escreve `[pci] MSI self-test passed: IDENTIFY completion delivered as MSI on vector 0x.., MSI off and vector released`;
+  - as regras dos buffers de DMA e a composição das mensagens MSI correm em cada arranque, dentro do autoteste de validação PCI.
 
 ### UART para drivers: COM2 (`LegacyDevice::Com2`) — INSTÁVEL
 Fornece: CLAUDE (issue #72, D-061). Usa: CODEX (`kitty-uart`).
@@ -678,9 +763,12 @@ pub fn time::sleep_ms(ms: u64) -> bool;            // false de imediato sem time
   ou espaço e `E_NOENT` se o framebuffer deixou de estar disponível para
   mapear. A descrição em `out` é válida após sucesso. Um erro liberta a
   lease e revoga quaisquer páginas que já tenham sido instaladas.
-- **Revogação:** ao fechar o handle ou terminar o processo, o núcleo
-  remove as páginas registadas e invalida a TLB antes de devolver a lease.
-  A consola retoma o desenho e reproduz as mensagens do empréstimo.
+- **Revogação:** a única thread do processo revoga o intervalo sob o lock
+  do espaço de endereçamento. O `Drop` também pode revogá-lo depois de a
+  thread ser recolhida. O núcleo ordena as escritas WC, remove as entradas
+  registadas e aguarda a confirmação da invalidação TLB dos outros CPUs
+  antes de devolver a lease. A consola retoma o desenho e reproduz as
+  mensagens do empréstimo.
 - **Ensaio:** `cargo xtask test-display` arranca uma imagem de teste em
   Ring 3, confirma um MOVE autorizado, captura dois quadros no QEMU e
   verifica a devolução do ecrã pelo fecho e pela saída do processo.
@@ -870,6 +958,8 @@ Fornece: CLAUDE (`kernel/src/arch/x86_64/smp.rs`). Usa: a CI.
   - sem LAPIC utilizável ou sem `rdtscp`, a linha `[smp]` acaba em `-- APs parked without IPIs`.
 - **Desde a 9c:** depois dos autotestes, os APs entram no scheduler. Marcador (só na série) com mais de 1 CPU: `[sched] SMP self-test passed: N CPUs schedule, threads ran on M, ... cross-CPU hand-offs, 8 user processes (...)`. Com 1 CPU não há linha nova (o ecrã de arranque já não tem espaço: uma linha a mais tira o banner do teste visual).
   Antes dele, também só na série: `[sched] SMP busy phase: start N cycles, exit N cycles; TLB: N shootdowns, initiators waited N cycles, longest N` (medição, sem endereços). Se `longest` se aproximar de 2·10¹⁰, um CPU deixou de responder aos IPIs.
+  Na expiração do autoteste do scheduler, a porta série regista
+  o progresso das threads, o estado por CPU e o shootdown pendente, se observável.
 - **TLB desde a 9c:** `AddressSpace::unmap_range_4k::<N>` desmapeia N páginas com **um** shootdown (as pilhas de threads usam-no). Pedidos com mais de 32 páginas viram flush total.
 - **Features de teste da 9b:**
   - `selftest-tlb-stale` desliga o shootdown e espera `an AP kept a stale entry`; prova que o teste deteta a falha. Com esta feature os APs **não** entram no scheduler (sem shootdown, correr threads neles seria inseguro);
@@ -880,6 +970,14 @@ Fornece: CLAUDE (`kernel/src/arch/x86_64/smp.rs`). Usa: a CI.
   visibilidade do remapeamento. Com `selftest-smp-refuse`, confirma
   duas respostas depois de um AP ser recusado. O ensaio de pânico confirma
   os quatro CPUs online, o motivo na série e o código de saída de pânico.
+- **Na CI da 9c**, o arranque com quatro CPUs verifica os quanta de
+  prioridade, execução em todos, preempção de oito threads, 2000 passagens
+  pelas filas de espera e oito processos de utilizador, com pelo menos
+  uma passagem para Ring 3 num AP. O cenário `selftest-xapic` verifica
+  as passagens e os processos sem timer periódico. Os ensaios de recusa
+  e limite confirmam que o scheduler usa apenas os CPUs admitidos.
+  A shell em release é verificada com quatro CPUs. O xtask aguarda pelo
+  fim do arranque antes de enviar comandos.
 
 ### KASLR (Fase 8c, D-068)
 Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine) e a CI.
@@ -989,3 +1087,12 @@ fw_events(h_fw, buf, max) -> n         // metadados para o IDS, fila limitada
 ```
 Regras: os hooks são chamados em contexto de IRQ ou de thread, nunca
 alocam e nunca bloqueiam. Sem regra que aceite, a entrada é `Drop`.
+
+
+### Verificação da entrega do Pantufa à shell
+
+`cargo xtask test-shell --release --pantufa --cpus 4` testa a animação
+e a shell no mesmo arranque. O runner espera o fim do arranque, o
+marcador `[pantufa] animation complete` e o prompt antes de enviar
+teclas. Depois verifica ajuda, edição, cancelamento e leitura do initrd.
+A matriz release repete esta combinação em BIOS e UEFI.

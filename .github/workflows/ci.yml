@@ -212,28 +212,69 @@ jobs:
             --expect '[sched] cooperative self-test passed'
           run_case sched-priority --features selftest-sched-priority \
             --expect '[sched] priority quantum self-test passed'
-          run_case smp-four --cpus 4 --features selftest-preempt \
+          run_case smp-four --cpus 4 --features selftest-preempt,smp-discovery \
+            --expect '[smp] MADT reports 4 enabled xAPIC processor(s)' \
             --expect '[smp] 4 of 4 CPUs online (0 refused, 0 skipped, 0 silent)' \
             --expect '[sched] preemption self-test passed'
-          run_case smp-refused --cpus 4 --features selftest-smp-refuse \
-            --expect '[smp] 3 of 4 CPUs online (1 refused, 0 skipped, 0 silent)'
+          run_case smp-scheduler --cpus 4 --features selftest-sched-priority \
+            --expect '[sched] priority quantum self-test passed' \
+            --expect '[sched] SMP self-test passed: 4 CPUs schedule, threads ran on 4, 8 busy threads preempted' \
+            --expect ', 2000 cross-CPU hand-offs, 8 user processes'
+          grep -Eq '8 user processes \([1-9][0-9]* user switches on APs\)' build/serial-logs/smp-scheduler.log
+          run_case smp-no-timer --cpus 4 --features selftest-xapic \
+            --expect 'controller: I/O APIC + xAPIC' \
+            --expect '[sched] SMP self-test passed: 4 CPUs schedule' \
+            --expect ', 0 busy threads preempted, 2000 cross-CPU hand-offs, 8 user processes'
+          run_case smp-refused --cpus 4 --features selftest-smp-refuse,smp-discovery \
+            --expect '[smp] MADT reports 4 enabled xAPIC processor(s)' \
+            --expect '[smp] 3 of 4 CPUs online (1 refused, 0 skipped, 0 silent)' \
+            --expect '[sched] SMP self-test passed: 3 CPUs schedule'
 
           if [[ "$FIRMWARE" == uefi && "$PROFILE" == release ]]; then
             run_case smp-limit --cpus 20 \
-              --expect '[smp] 16 of 20 CPUs online (0 refused, 4 skipped, 0 silent)'
+              --expect '[smp] 16 of 20 CPUs online (0 refused, 4 skipped, 0 silent)' \
+              --expect '[sched] SMP self-test passed: 16 CPUs schedule'
           fi
 
           if [[ "$PROFILE" == release ]]; then
+            KITTY_QEMU_CPU=max,rdseed=off,rdrand=off run_case rng-weak \
+              --expect '[rng] seeded (RDSEED 0 words, RDRAND 0 words,' \
+              --expect 'WARNING: no trusted hardware RNG, weak entropy' \
+              --expect '[rng] random_fill self-test passed from ring 3' \
+              --expect '[aslr] self-test passed:' \
+              --expect '[kaslr] kernel base randomized by the bootloader' \
+              --expect '[kaslr] direct map (HHDM) base randomized'
+
             bridge_qemu="$RUNNER_TEMP/kitty-qemu-pci-bridge"
+            export KITTY_TEST_DISK="$RUNNER_TEMP/kitty-virtio-blk.img"
+            truncate -s 2M "$KITTY_TEST_DISK"
             cat > "$bridge_qemu" <<'EOF'
           #!/usr/bin/env bash
-          exec qemu-system-x86_64 "$@" -nic none -device pcie-root-port,id=rp1,chassis=1,slot=1 -device e1000e,bus=rp1,addr=0
+          exec qemu-system-x86_64 "$@" -nic none \
+            -device pcie-root-port,id=rp1,chassis=1,slot=1 -device e1000e,bus=rp1,addr=0 \
+            -drive "if=none,format=raw,id=kittyblk,file=$KITTY_TEST_DISK,readonly=on" \
+            -device "virtio-blk-pci,drive=kittyblk,$KITTY_VIRTIO_PCI_MODE"
           EOF
             chmod +x "$bridge_qemu"
-            KITTY_QEMU="$bridge_qemu" run_case pci-bridge --features selftest-pci-enumeration \
+            KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-legacy=on \
+              run_case pci-bridge --features selftest-virtio-blk-pci \
               --expect '[pci] 00:00.0 class 06:00' \
-              --expect '[pci] 01:00.0 class 02:00'
+              --expect '[pci] 01:00.0 class 02:00' \
+              --expect '[pci] virtio-blk device ID 1042' \
+              --expect '[pci] virtio-blk modern configuration discovered'
+            KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-modern=on \
+              run_case pci-virtio-legacy --features selftest-virtio-blk-pci \
+              --expect '[pci] virtio-blk device ID 1001'
+            if grep -Fq '[pci] virtio-blk modern configuration discovered' build/serial-logs/pci-virtio-legacy.log; then
+              echo 'Legacy virtio-blk unexpectedly exposed modern PCI capabilities' >&2
+              exit 1
+            fi
           fi
+
+          run_case pci-claim --features selftest-pci-claim \
+            --expect '[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR 4096 bytes mapped once' \
+            --expect '[pci] DMA self-test passed: IDENTIFY written by the device' \
+            --expect '[pci] MSI self-test passed: IDENTIFY completion delivered as MSI'
 
           run_case xapic-pit --features selftest-xapic \
             --expect 'controller: I/O APIC + xAPIC' \
@@ -280,7 +321,8 @@ jobs:
           EOF
           chmod +x "$no_acpi_qemu"
           KITTY_QEMU="$no_acpi_qemu" KITTY_NO_ACPI_MACHINE="$no_acpi_machine" \
-            run_case xapic-firmware-no-madt --features selftest-xapic \
+            run_case xapic-firmware-no-madt --features selftest-xapic,smp-discovery \
+              --expect '[smp] xAPIC processor topology unavailable' \
               --expect 'controller: 8259 PIC' \
               --expect 'hardware IRQ0 (PIT) delivered twice'
           grep -E -- "\\[acpi\\] no usable MADT \\(($missing_table)\\)" \
@@ -328,7 +370,15 @@ jobs:
           run_case framebuffer-cache --features selftest-fb-lease \
             --expect '[mm] framebuffer HHDM self-test passed: writable, NX, supervisor, write-combining' \
             --expect '[boot] framebuffer lease self-test passed'
-          cargo xtask test-display "${flags[@]}"
+          if [[ "$PROFILE" == release ]]; then
+            cargo xtask test-display "${flags[@]}" --cpus 4
+            for mode in close exit; do
+              grep -F -- '[sched] SMP self-test passed: 4 CPUs schedule' \
+                "build/display-tests/$FIRMWARE-$PROFILE/$mode/serial.log"
+            done
+          else
+            cargo xtask test-display "${flags[@]}"
+          fi
           grep -F -- '[smp] IPI self-test skipped (no AP serves IPIs)' build/serial-logs/boot.log
           grep -F -- '[smp] IPI self-test passed: 3 APs answered, TLB shootdown made a remap visible' \
             build/serial-logs/smp-four.log
@@ -357,7 +407,9 @@ jobs:
             run_case sector-storage-backup --features selftest-sector-storage --initrd "$storage_fixture" \
               --expect '[storage] GPT/FAT32 sector read verified (Backup GPT)'
           fi
-          cargo xtask test-shell "${flags[@]}"
+          shell_flags=(--cpus 1)
+          if [[ "$PROFILE" == release ]]; then shell_flags=(--cpus 4 --pantufa); fi
+          cargo xtask test-shell "${flags[@]}" "${shell_flags[@]}"
       - name: Upload serial logs and framebuffer capture
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -373,4 +425,5 @@ jobs:
             build/serial-mouse.log
             build/uart-tests/*/serial.log
             build/initrd-tests/*/*.log
+            build/shell-tests/*/serial.log
           if-no-files-found: ignore

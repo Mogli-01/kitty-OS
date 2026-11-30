@@ -29,6 +29,31 @@ const CPU0: [u8; 8] = [0, 8, 42, 5, 1, 0, 0, 0];
 const ALL_LINT1: [u8; 6] = [4, 6, 0xff, 0, 0, 1];
 
 #[test]
+fn discovers_enabled_processors_in_firmware_order() {
+    let records = [
+        CPU0,
+        [0, 8, 99, 7, 0, 0, 0, 0],
+        [0, 8, 88, 9, 2, 0, 0, 0],
+        [0, 8, 1, 3, 1, 0, 0, 0],
+    ];
+    let bytes = table(&records.concat());
+    let madt = Madt::parse(&bytes).unwrap();
+    assert_eq!(
+        madt.local_processors().collect::<Vec<_>>(),
+        [
+            LocalProcessor {
+                apic_id: 5,
+                acpi_uid: 42
+            },
+            LocalProcessor {
+                apic_id: 3,
+                acpi_uid: 1
+            },
+        ]
+    );
+}
+
+#[test]
 fn reads_multiple_io_apics_and_isa_overrides() {
     let mut records = IO_APIC0.to_vec();
     records.extend_from_slice(&TIMER_OVERRIDE);
@@ -286,5 +311,101 @@ fn detects_nmi_sources_that_require_a_different_routing_policy() {
             Madt::parse(&bytes).unwrap().local_nmis(5),
             Err(Error::UnsupportedNmiSource)
         );
+    }
+}
+
+fn x2apic(apic_id: u32, flags: u32, uid: u32) -> [u8; 16] {
+    let mut record = [
+        LOCAL_X2APIC_TYPE,
+        16,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ];
+    record[4..8].copy_from_slice(&apic_id.to_le_bytes());
+    record[8..12].copy_from_slice(&flags.to_le_bytes());
+    record[12..16].copy_from_slice(&uid.to_le_bytes());
+    record
+}
+
+#[test]
+fn reads_enabled_x2apic_processors_in_mixed_firmware_order() {
+    let bytes = table(
+        &[
+            &x2apic(0x10123, PROCESSOR_ENABLED, 0x30456)[..],
+            &x2apic(u32::MAX, 0, 0x100),
+            &CPU0,
+            &x2apic(0x10123, PROCESSOR_ONLINE_CAPABLE, 0x30456),
+            &x2apic(0x123, PROCESSOR_ENABLED, 0x456),
+        ]
+        .concat(),
+    );
+    let madt = Madt::parse(&bytes).unwrap();
+    assert_eq!(
+        madt.local_x2apic_processors().unwrap().collect::<Vec<_>>(),
+        [
+            LocalX2ApicProcessor {
+                apic_id: 0x10123,
+                acpi_uid: 0x30456,
+            },
+            LocalX2ApicProcessor {
+                apic_id: 0x123,
+                acpi_uid: 0x456,
+            },
+        ]
+    );
+    assert_eq!(madt.local_nmis(5), Ok([None, None]));
+}
+
+#[test]
+fn refuses_ambiguous_enabled_x2apic_ids_and_uids() {
+    let first = x2apic(0x100, PROCESSOR_ENABLED, 0x10000);
+    for second in [
+        x2apic(0x100, PROCESSOR_ENABLED, 0x10001),
+        x2apic(0x101, PROCESSOR_ENABLED, 0x10000),
+    ] {
+        let bytes = table(&[first, second].concat());
+        let madt = Madt::parse(&bytes).unwrap();
+        assert!(matches!(
+            madt.local_x2apic_processors(),
+            Err(Error::DuplicateLocalProcessor)
+        ));
+    }
+}
+
+#[test]
+fn validates_x2apic_length_reserved_fields_flags_and_destination() {
+    let mut shortened = x2apic(0x100, PROCESSOR_ENABLED, 0x10000);
+    shortened[1] = 15;
+    let mut reserved = x2apic(0x100, PROCESSOR_ENABLED, 0x10000);
+    reserved[3] = 1;
+    for record in [&shortened[..15], &reserved] {
+        assert_eq!(
+            Madt::parse(&table(record)).unwrap_err(),
+            Error::BadRecord {
+                kind: LOCAL_X2APIC_TYPE
+            },
+        );
+    }
+    for (record, expected) in [
+        (x2apic(0x100, 3, 0x10000), Error::BadFlags),
+        (x2apic(0x100, 0x100, 0x10000), Error::BadFlags),
+        (
+            x2apic(u32::MAX, PROCESSOR_ENABLED, 0x10000),
+            Error::BadLocalApicId,
+        ),
+    ] {
+        assert_eq!(Madt::parse(&table(&record)).unwrap_err(), expected);
     }
 }

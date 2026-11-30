@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use super::{Opts, Result, build_dir, build_kernel, qemu_media_command, root, run_cmd};
+use super::{
+    BOOT_COMPLETE, Opts, Result, build_dir, build_kernel, qemu_media_command, root, run_cmd,
+};
 
 const CONTENTS: &str = "kitty-OS phase 7 file";
 const PROMPT: &str = "kitty> ";
@@ -86,10 +88,17 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
         .map_err(|error| format!("starting QEMU: {error}"))?;
 
     let result = (|| {
-        let mut after =
-            super::input_tests::wait_for(&mut qemu, &serial, "Ring 3 shell prompt", |log| {
-                log.contains("[init] /sbin/init started (pid ") && log.contains(PROMPT)
-            })?;
+        let mut after = super::input_tests::wait_for(
+            &mut qemu,
+            &serial,
+            "boot completion, splash completion and Ring 3 shell prompt",
+            |log| {
+                log.contains(BOOT_COMPLETE)
+                    && log.contains("[init] /sbin/init started (pid ")
+                    && log.contains(PROMPT)
+                    && (!opts.pantufa || log.contains("[pantufa] animation complete"))
+            },
+        )?;
         let steps: &[(&[&str], &str)] = &[
             (
                 &["h", "e", "l", "p", "ret"],

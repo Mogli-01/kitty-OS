@@ -322,6 +322,20 @@ impl AddressSpace {
         frames
     }
 
+    /// Revokes a range recorded by DISPLAY, including a partially installed
+    /// prefix. These pages hold no PMM references. The caller keeps the
+    /// framebuffer lease until every CPU has acknowledged the shootdown.
+    pub(super) fn unmap_framebuffer_pages(&mut self, base: u64, physical: u64, len: u64) {
+        for offset in (0..len).step_by(PAGE_SIZE as usize) {
+            let frame = VirtAddr::new(base + offset).and_then(|virt| self.clear_4k(virt).ok());
+            assert!(
+                frame.is_some_and(|frame| frame.as_u64() == physical + offset),
+                "DISPLAY mapping changed before revocation"
+            );
+        }
+        crate::arch::x86_64::tlb::shootdown_pages(base, len / PAGE_SIZE);
+    }
+
     /// Clears a 4 KiB mapping and flushes it from **this** CPU's TLB only.
     /// Private: callers must shoot it down elsewhere before the frame is
     /// reused.

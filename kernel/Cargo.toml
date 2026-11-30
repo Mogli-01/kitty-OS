@@ -48,6 +48,8 @@ selftest-tlb-stale = []
 # Phase 9b: AP 1 panics in a call; the panic must stop the other CPUs and
 # be reported (expect-panic, "AP panic self-test").
 selftest-smp-ap-panic = []
+# Report enabled Local APIC records for the SMP topology tests.
+smp-discovery = ["dep:kitty-acpi"]
 # Opt in to the boot-CPU xAPIC controller while validating the handover.
 xapic = ["dep:kitty-acpi", "dep:kitty-apic"]
 selftest-xapic = ["xapic", "selftest-irq-pit"]
@@ -80,6 +82,7 @@ selftest-initrd = []
 selftest-pci-enumeration = []
 # Reads a GPT/FAT32 image from the initrd through logical sectors.
 selftest-sector-storage = ["dep:kitty-fat32", "dep:kitty-storage"]
+selftest-virtio-blk-pci = ["selftest-pci-enumeration"]
 
 [dependencies]
 kitty-pantufa = { path = "../art/pantufa", optional = true }
