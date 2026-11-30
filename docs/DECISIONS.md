@@ -1749,7 +1749,7 @@ A especificação completa está em `docs/INTERFACES.md` ("Protocolo de janelas"
   - Uma aplicação lenta ou maliciosa não congela o ambiente gráfico.
 - **Foco e posição só do compositor:**
   - o foco muda por clique ou atalho, nunca a pedido de uma aplicação;
-  - uma janela nova de um cliente sem foco aparece por baixo;
+  - uma janela nova de um cliente sem foco vai para o fundo da pilha;
   - não há "sempre por cima" nem ecrã inteiro para aplicações.
   - Isto impede roubar teclas, por exemplo abrindo uma janela no momento em que se escreve uma password.
 - **Rato pelo retângulo, com captura durante o clique:** uma janela transparente por cima recebe o clique (não o passa à de baixo). O clique que começa numa janela pertence-lhe até o botão ser largado.
@@ -1771,7 +1771,17 @@ A especificação completa está em `docs/INTERFACES.md` ("Protocolo de janelas"
     - as janelas novas sem foco vão para o fundo, e há 500 ms de proteção contra cliques;
     - os títulos recusam os caracteres Unicode de formatação (por exemplo, o RLO), e o nome confiável é sempre mostrado completo;
     - a janela é sempre reduzida até caber no ecrã com a decoração;
-  - **baixos:**
+  - **2.ª passagem** (0 altos, 5 médios, 9 baixos, todos incorporados):
+    - um clique engolido (o primeiro, ou durante os 500 ms) abre uma captura muda: senão, um arrasto entregava-o;
+    - a subida feita pelo próprio clique não reinicia os 500 ms;
+    - a janela também é reduzida até ≤ 16 MiB por buffer, e os buffers usam o tamanho **real**;
+    - os títulos passam a lista de permissão (só o que a fonte desenha);
+    - o foco da "primeira janela" só vale antes de alguma ter existido;
+    - estados explícitos dos slots;
+    - o `FRAME_DONE` por janela, depois da fila;
+    - os caminhos de falha do `init`, e um nome confiável que cabe sempre na decoração;
+    - Alt+Tab nunca é entregue, e `FOCUS 1` ao fechar a UI confiável.
+  - **baixos (1.ª passagem):**
     - uma fila de eventos ordenada e contrapressão nas respostas;
     - contas em u64;
     - `len` exato e campos reservados a 0;
