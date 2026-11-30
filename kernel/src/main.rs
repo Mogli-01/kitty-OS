@@ -349,6 +349,10 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
                 false
             }
         });
+    #[cfg(feature = "disk-fs")]
+    if let Err(error) = proc::fs::mount_disk() {
+        console::debug_print(format_args!("[vfs] disk mount refused: {error}\n"));
+    }
     arch::enable_interrupts();
     bootstage::reached(bootstage::Stage::Interrupts);
     bootstage::reached(bootstage::Stage::Drivers);
@@ -530,6 +534,10 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
     }
     // One CPU: nothing new to report (the screen has no room to spare).
 
+    #[cfg(feature = "selftest-disk-fs")]
+    if let Err(error) = proc::fs::selftest_disk() {
+        panic!("disk filesystem self-test failed: {error}");
+    }
     #[cfg(feature = "selftest-virtio-persistent")]
     if let Err(error) = devices::virtio_block::selftest_late() {
         panic!("persistent virtio self-test failed: {error}");

@@ -337,7 +337,11 @@ pub fn start_init() -> Result<Arc<Process>, &'static str> {
         Ok(fs::Opened::Dir(_)) => return Err("/sbin/init is a directory"),
         Err(_) => return Err("/sbin/init not found"),
     };
-    let image = read_file(file).ok_or("/sbin/init too big or out of memory")?;
+    let image = read_file(file).map_err(|error| match error {
+        ReadFileError::TooBig => "/sbin/init too big",
+        ReadFileError::NoMemory => "/sbin/init out of memory",
+        ReadFileError::Io => "/sbin/init storage read failed",
+    })?;
     // Keep the mandatory handles in their original slots on headless boots.
     let input = crate::input::grant().ok_or("the INPUT grant is already taken")?;
     let mut objects = alloc::vec![
@@ -367,15 +371,30 @@ pub fn can_commit(pages: u64) -> bool {
     crate::mm::pmm::stats().free_frames >= pages.saturating_add(RESERVE_FRAMES)
 }
 
-/// Reads a whole file of the root into a fresh buffer.
-pub fn read_file(file: kitty_vfs::File<'static>) -> Option<alloc::vec::Vec<u8>> {
-    if file.len() > MAX_EXEC_FILE || !can_commit((file.len() as u64).div_ceil(4096)) {
-        return None;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReadFileError {
+    TooBig,
+    NoMemory,
+    Io,
+}
+
+/// Reads a whole immutable file into a fresh buffer. Failed or short
+/// storage reads are never passed to the executable loader.
+pub fn read_file(file: fs::File) -> Result<alloc::vec::Vec<u8>, ReadFileError> {
+    if file.len() > MAX_EXEC_FILE {
+        return Err(ReadFileError::TooBig);
+    }
+    if !can_commit((file.len() as u64).div_ceil(4096)) {
+        return Err(ReadFileError::NoMemory);
     }
     let mut buf = alloc::vec::Vec::new();
-    buf.try_reserve_exact(file.len()).ok()?;
+    buf.try_reserve_exact(file.len())
+        .map_err(|_| ReadFileError::NoMemory)?;
     buf.resize(file.len(), 0);
-    (file.read_at(0, &mut buf) == file.len()).then_some(buf)
+    if file.read_at(0, &mut buf) != Ok(file.len()) {
+        return Err(ReadFileError::Io);
+    }
+    Ok(buf)
 }
 
 impl Drop for Process {

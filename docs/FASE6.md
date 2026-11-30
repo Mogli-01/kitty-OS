@@ -73,6 +73,7 @@ Princípios:
 | -10 | `E_TOOBIG` | tamanho acima do limite |
 | -11 | `E_BADSIG` | reservado (Fase 16): imagem sem assinatura válida |
 | -12 | `E_BADIMAGE` | a imagem não é um ELF executável válido (6d) |
+| -13 | `E_IO` | falha de leitura do armazenamento ou metadados do sistema de ficheiros corrompidos |
 
 - **Todos** os argumentos são validados antes de qualquer efeito. Números
   de syscall fora da tabela → `E_NOSYS` (nunca indexar uma tabela sem

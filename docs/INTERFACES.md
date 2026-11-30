@@ -1135,6 +1135,43 @@ Fornece: CLAUDE (kernel, linker script). Usa: `xtask` (configuração do Limine)
   - `[kaslr] WARNING: no UMIP, ...` em CPUs sem UMIP.
 - **Garantia:** nenhum output (ecrã, série, user space) escreve a base do kernel nem a do HHDM. Ninguém deve presumir endereços do kernel.
 
+### Mount FAT32 e handles de processos — INSTÁVEL
+
+A feature opcional `disk-fs` inclui `virtio-block`. Na thread de arranque,
+depois de montar o initrd, `proc::fs::mount_disk()` valida GPT e FAT32
+na partição número 1 e publica a montagem só de leitura em `/disk`.
+Recusa uma entrada initrd já existente nesse caminho, uma GPT/FAT32
+inválida e a ausência de raiz ou dispositivo. A recusa deixa o arranque
+prosseguir com o initrd. Sem a feature, mantém-se apenas a raiz initrd.
+
+A raiz DIR concedida ao init permite `open_at(root, "disk/KITTY.TXT", …)`
+e abrir `"disk"` como um DIR separado. Um DIR do disco conserva a
+montagem e só resolve caminhos relativos à sua própria raiz; caminhos
+absolutos, vazios, `.` e `..` continuam recusados. Não há nova syscall de
+abertura global nem novos slots fixos no ABI do init. Os direitos nunca
+crescem e WRITE/MAP continuam proibidos. A feature dá acesso ao mount
+a quem já receber autoridade sobre a raiz; não existe escrita no disco.
+
+`proc::fs::File` conserva uma vista initrd ou um ficheiro FAT32 partilhado.
+O clone de um handle conserva a identidade do ficheiro e a montagem.
+`file_read` só copia o buffer do núcleo para user space após leitura
+bem-sucedida. Uma falha de I/O ou metadados corrompidos devolve `E_IO`
+(-13, `kitty_syscall::Error::IO`), nunca EOF. `process_spawn` também
+devolve E_IO numa leitura falhada e só entrega ao loader uma imagem
+completa; o validador ELF e as permissões EXEC mantêm-se.
+
+Não há remontagem nem hotplug: a geometria e os dados têm de permanecer
+estáveis. Uma paragem do controlador deixa os handles existentes sem I/O;
+a montagem não troca de dispositivo. GPT/FAT32 é montado uma vez na
+stack de arranque. As syscalls fazem pesquisa/leitura usando os mounts
+retidos e são verificadas nas stacks normais de processos (32 KiB).
+
+`selftest-disk-fs` executa dois processos Ring 3 com quatro CPUs, testa
+ficheiro fragmentado, EOF, duplicação/fecho, direitos, caminhos e recusa
+ELF. Após reset/libertação DMA, um handle retido tem de devolver E_IO
+sem copiar dados para o processo. A CI executa BIOS/UEFI debug/release;
+em release verifica também a GPT de reserva.
+
 ### Ficheiros FAT32 com montagem partilhada — INSTÁVEL
 
 `Fat32::open_shared(self: &Arc<Self>, path)` valida o caminho e a
@@ -1199,7 +1236,7 @@ não instalam um novo mount permanente na raiz VFS.
 | Interface | Fornece | Usa | Fase |
 |---|---|---|---|
 | ABI das syscalls (números, registos, códigos de erro) | CLAUDE | CODEX (userland) | 6 |
-| Mounts de disco e inodes acessíveis por handles de diretório | CODEX | CLAUDE (syscalls) | 9 |
+| Escrita e gestão de múltiplos mounts de disco | CODEX | CLAUDE (syscalls) | 9 |
 | Handles e direitos: `Handle`, `Rights` (bits 0–15 genéricos `READ, WRITE, MAP, TRANSFER, DUP, EXEC`; 16–31 por tipo), `handle_close`, `handle_dup(h, rights_menores)`, `handle_info(h)` (D-058) | CLAUDE | CODEX (userland) | 6 |
 | `process_spawn(imagem: Handle, handles: UserSlice<(Handle, Rights)>) -> Handle` — a única forma de dar autoridade a um processo novo (D-058) | CLAUDE | CODEX (init, shell) | 6 |
 | `open_at(dir: Handle, caminho, rights) -> Handle`, sem caminhos globais; o VFS recusa sair do diretório do handle (D-058) | CLAUDE (syscall) + CODEX (VFS) | ambos | 7 |

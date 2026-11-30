@@ -69,7 +69,7 @@ pub enum Object {
     /// A directory of the read-only root (initrd).
     Dir(Arc<Dir>),
     /// A file of the read-only root (never written).
-    File(kitty_vfs::File<'static>),
+    File(super::fs::File),
     /// A process (the parent's handle to a child).
     Process(Arc<Process>),
     /// The right to read keyboard/mouse events (one at a time, D-065).
@@ -85,7 +85,7 @@ impl Object {
         match (self, other) {
             (Object::Console, Object::Console) => true,
             (Object::Dir(a), Object::Dir(b)) => Arc::ptr_eq(a, b),
-            (Object::File(a), Object::File(b)) => a == b,
+            (Object::File(a), Object::File(b)) => a.same(b),
             (Object::Process(a), Object::Process(b)) => Arc::ptr_eq(a, b),
             (Object::Input(a), Object::Input(b)) => Arc::ptr_eq(a, b),
             (Object::Display(a), Object::Display(b)) => Arc::ptr_eq(a, b),

@@ -49,6 +49,8 @@ pub mod errno {
     pub const E_BADSIG: i64 = -11;
     /// Not a valid executable image (ELF refused by the loader).
     pub const E_BADIMAGE: i64 = -12;
+    /// Storage read failed or filesystem metadata is corrupt.
+    pub const E_IO: i64 = -13;
 }
 use errno::*;
 
@@ -293,6 +295,7 @@ fn open_at(process: &Process, dir: u64, path: u64, path_len: u64, rights: u64) -
         Err(proc::fs::FsError::NotFound) => return Err(E_NOENT),
         Err(proc::fs::FsError::NoRoot) => return Err(E_NOENT),
         Err(proc::fs::FsError::BadPath) => return Err(E_INVAL),
+        Err(proc::fs::FsError::Io) => return Err(E_IO),
     };
     let object = match opened {
         proc::fs::Opened::File(f) => Object::File(f),
@@ -315,7 +318,7 @@ fn file_read(process: &Process, handle: u64, buf: u64, len: u64, offset: u64) ->
     UserSlice::new(buf, len).map_err(user_err)?;
     let mut bytes = [0u8; CHUNK];
     let kbuf = bytes.get_mut(..len).ok_or(E_TOOBIG)?;
-    let n = file.read_at(offset, kbuf);
+    let n = file.read_at(offset, kbuf).map_err(|_| E_IO)?;
     let data = kbuf.get(..n).ok_or(E_INVAL)?;
     copy_to_user(UserSlice::new(buf, n).map_err(user_err)?, data).map_err(user_err)?;
     Ok(n as i64)
@@ -348,7 +351,11 @@ fn process_spawn(process: &Process, image: u64, grants: u64, count: u64) -> Resu
     if file.len() > proc::MAX_EXEC_FILE {
         return Err(E_TOOBIG);
     }
-    let image = proc::read_file(file).ok_or(E_NOMEM)?;
+    let image = proc::read_file(file).map_err(|error| match error {
+        proc::ReadFileError::TooBig => E_TOOBIG,
+        proc::ReadFileError::NoMemory => E_NOMEM,
+        proc::ReadFileError::Io => E_IO,
+    })?;
     match proc::spawn::spawn(process, &image, &list) {
         Ok((handle, _child)) => Ok(i64::from(handle)),
         Err(SpawnFailure::BadHandle) => Err(E_BADHANDLE),
