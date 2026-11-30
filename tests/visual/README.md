@@ -1,10 +1,15 @@
 # Capturas do arranque em QEMU
 
-`cargo xtask test-visual` espera pela mensagem de arranque completo na
-porta série e pede ao QEMU uma captura do framebuffer. O teste compara
+`cargo xtask test-visual` ativa `selftest-boot-banner`: o núcleo desenha
+a saudação inicial, escreve `[boot] banner capture ready` apenas na série
+e pára antes dos restantes logs, que poderiam fazer scroll da primeira
+linha. O runner espera por esse marcador e pede ao QEMU uma captura do
+framebuffer. O teste compara
 os 304 × 16 píxeis do canto superior esquerdo com `boot-banner.ppm`.
 A região contém a primeira linha, `Hello from kitty-OS`. A CI corre o
 teste em BIOS e UEFI, em debug e release.
+O arranque completo e os autotestes continuam a ser verificados pelo
+cenário `boot` da CI, sem esta feature.
 
 Os ficheiros produzidos ficam em `build/visual/`. O relatório indica a
 primeira coordenada diferente. A captura completa e os logs ficam

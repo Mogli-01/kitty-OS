@@ -201,6 +201,7 @@ jobs:
           }
 
           run_case boot \
+            --expect '[shm] self-test passed: MEMORY shared between two processes, read-only handle cannot write, every page freed' \
             --expect '[sched] cooperative self-test passed' \
             --expect '[sched] wait queue self-test passed' \
             --expect '[pci] enumerated ' \

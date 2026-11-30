@@ -1059,6 +1059,7 @@ Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: C
   - `mem_unmap(addr) -> 0` (17): `addr` tem de ser o início de um mapeamento, senão `E_INVAL`;
   - `mem_size(h) -> bytes` (18): qualquer handle MEMORY.
 - `handle_info` dá o tipo **7** (MEMORY).
+- **Reserva física:** a triagem `can_commit` não é uma reserva. Para cada página do objeto, `alloc_frame_reserving(RESERVE_FRAMES)` verifica a contagem e aloca sob o mesmo lock PMM; devolve `None` se consumir a reserva. O autoteste do PMM verifica a recusa no limite e a devolução da página.
 - **Partilhar:** um handle MEMORY passa-se como qualquer outro, por `process_spawn` (COPY/MOVE) e, na 12b, por canais. Para dar acesso só de leitura: `handle_dup(h, READ|MAP|…)` sem `WRITE`. Quem recebe esse handle só consegue mapeamentos só de leitura; uma escrita é uma falta de página.
 - **Vida:** o mapeamento mantém o objeto vivo depois de o handle ser fechado (como num ficheiro mapeado). As páginas voltam ao kernel quando não há handles nem mapeamentos.
 - **Conteúdo não é de confiança:** dois processos podem escrever a mesma página ao mesmo tempo. Quem lê dados de outro processo copia-os primeiro e só depois os valida (nunca valida e depois lê de novo).

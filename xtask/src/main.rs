@@ -76,7 +76,7 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 type Result<T> = std::result::Result<T, String>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Opts {
     release: bool,
     bios: bool,

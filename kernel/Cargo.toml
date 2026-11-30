@@ -17,6 +17,9 @@ bench = false
 
 [features]
 selftest-uart-rx = []
+# Stop after the initial greeting so later boot logs cannot scroll the
+# reference banner away before xtask captures it through the QEMU monitor.
+selftest-boot-banner = []
 boot-splash = []
 pantufa = ["dep:kitty-pantufa"]
 # Stress the zero-delay pacing path without relying on host rendering speed.

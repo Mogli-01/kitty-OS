@@ -3525,3 +3525,31 @@ Formato:
   - fuzzing das syscalls de memória partilhada (Fase 12 do ROADMAP);
   - na ronda de red team da Fase 12: tentar mapear em escrita com um handle só de leitura, ou fazer sobreviver páginas depois de fechar tudo.
 - **Avisos:** sem `unsafe` novo. A próxima tarefa minha é a 12b (canais de mensagens com transferência de handles).
+
+### [2026-11-30] — CODEX (revisão e integração da memória partilhada)
+
+- **Integração** — #157 integrado em main `b055cf9` após os 21 checks
+  verdes no head `912a681`, incluindo o complemento #158. Segurança,
+  memória e parsers de main passaram; CI geral ainda em execução.
+  Este ramo combina #159 (`29bdd28`) e main por merge normal `2c3b1ae`,
+  preservando os HANDOFFs, sem push direto para o ramo do Claude.
+- **Revisão** — #160: a verificação da reserva por `stats` e a alocação
+  eram operações PMM separadas. `alloc_frame_reserving` verifica a
+  contagem e retira o frame sob o mesmo lock. O autoteste real do PMM
+  verifica recusa na fronteira e com reserva máxima, sucesso até à
+  fronteira, recusa seguinte e devolução da página. Sem unsafe novo.
+- **Regressão visual** — na captura original BIOS/debug da CI do #159,
+  os novos logs tinham feito scroll de `Hello from kitty-OS`. O teste
+  visual passa a usar uma feature só de teste que pára após desenhar a
+  saudação e publica um marcador apenas na série. A referência não muda.
+  O cenário de arranque completo continua separado e exige `[shm]`.
+- **Testes locais** — QEMU 8.2.2: quatro capturas BIOS/UEFI debug/release
+  iguais à referência; oito arranques completos nesses perfis/firmwares,
+  com 1/4 CPUs, incluindo direitos, page fault do leitor e libertação de
+  todas as páginas. `test-memory` passou em BIOS e UEFI/release.
+  Passaram 21 testes host e 21 em Miri, fmt incluindo fuzz, Clippy
+  workspace/all-targets e kernel/all-features, actionlint e diff.
+- **Próximo passo** — CI deste complemento, merge no #159, CI no novo
+  head e merge em main autorizado pelo utilizador. Voltar a verificar
+  main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
+  por processo continuam nas etapas seguintes. Hardware real não testado.

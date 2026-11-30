@@ -55,6 +55,10 @@ pub fn kmain(mut boot: BootInfo) -> ! {
     console::init(boot.framebuffer.take());
 
     kprintln!("Hello from kitty-OS");
+    if cfg!(feature = "selftest-boot-banner") {
+        console::debug_print(format_args!("[boot] banner capture ready\n"));
+        arch::halt_forever();
+    }
     if let Some(loader) = boot.bootloader {
         kprintln!("[boot] loaded by {} {}", loader.name, loader.version);
     }

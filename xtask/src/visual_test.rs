@@ -6,16 +6,19 @@ use std::path::Path;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::{BOOT_COMPLETE, Opts, Result, TEST_TIMEOUT, build_dir, build_kernel, qemu_command};
+use crate::{Opts, Result, TEST_TIMEOUT, build_dir, build_kernel, qemu_command};
 
 const MAX_SERIAL: usize = 64 * 1024;
 const MAX_SCREENSHOT: usize = 32 * 1024 * 1024;
 const REFERENCE: &[u8] = include_bytes!("../../tests/visual/boot-banner.ppm");
+const BANNER_READY: &str = "[boot] banner capture ready";
 
 pub(crate) fn run(opts: &Opts) -> Result<()> {
     let expected = Ppm::parse(REFERENCE).map_err(|error| format!("invalid reference: {error}"))?;
-    let kernel = build_kernel(opts, false)?;
-    let mut command = qemu_command(opts, &kernel)?;
+    let mut opts = opts.clone();
+    opts.features.push("selftest-boot-banner".into());
+    let kernel = build_kernel(&opts, false)?;
+    let mut command = qemu_command(&opts, &kernel)?;
     let output = build_dir().join("visual");
     fs::create_dir_all(&output).map_err(|e| format!("creating {}: {e}", output.display()))?;
     let serial = output.join("serial.log");
@@ -63,14 +66,14 @@ fn capture(guest: &mut Child, serial: &Path, screenshot: &Path) -> Result<Vec<u8
             return Err(format!("QEMU exited before capture ({status})"));
         }
         match read_bounded(serial, MAX_SERIAL) {
-            Ok(bytes) if String::from_utf8_lossy(&bytes).contains(BOOT_COMPLETE) => break,
+            Ok(bytes) if String::from_utf8_lossy(&bytes).contains(BANNER_READY) => break,
             Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("reading {}: {e}", serial.display())),
         }
         if start.elapsed() >= TEST_TIMEOUT {
             return Err(format!(
-                "timed out waiting for the boot message in {}",
+                "timed out waiting for the banner capture marker in {}",
                 serial.display()
             ));
         }

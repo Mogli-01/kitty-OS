@@ -1713,7 +1713,7 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
   - `mem_size(h)`.
 - **W^X:** as páginas partilhadas nunca são executáveis. Mapear código partilhado ficaria para uma decisão própria, com assinatura (Fase 16).
 - **Endereços:** o kernel escolhe-os, numa janela de 64 GiB em 0x5000_0000_0000, a partir de uma página aleatória nos primeiros 4 GiB, diferente por processo. Cada mapeamento tem uma página de guarda a seguir. No máximo 64 mapeamentos por processo.
-- **Limites** (sem quotas por utilizador até à Fase 15): 16 MiB por objeto, 64 MiB vivos no sistema inteiro, e o `can_commit` deixa sempre a reserva de páginas do kernel livre.
+- **Limites** (sem quotas por utilizador até à Fase 15): 16 MiB por objeto, 64 MiB vivos no sistema inteiro. `can_commit` faz a triagem inicial; cada frame do objeto é depois obtido por `alloc_frame_reserving`, que verifica a reserva e retira a página sob o mesmo lock do PMM.
 - **Ordem dos locks:** espaço de endereços → tabela de handles, como no `display_map` e no `close_handle`. O `Arc` devolvido pelo `mem_unmap` é largado fora dos locks.
 - **Desmapear:** limpar as entradas e fazer o TLB shootdown do intervalo, antes de largar o `Arc` (a página pode ser libertada logo a seguir). Ao destruir um espaço, ninguém o tem carregado (está verificado no `destroy_user`), e só depois são largados os objetos.
 - **O conteúdo nunca é de confiança:** o kernel não lê memória partilhada. Os canais (12b) e o compositor (13) copiam antes de validar.
@@ -1723,7 +1723,7 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
   - no fim, todas as páginas partilhadas voltam ao PMM.
   - Experiências negativas feitas à mão: com o mapeamento sempre de escrita, o teste falha ("did not fault"); sem largar os objetos no `Drop` do espaço, falha ("pages outlived").
 - Revisão de segurança da 12a (0 problemas altos ou médios; 2 baixos e 2 notas):
-  - a reserva de páginas do kernel é verificada antes de **cada** página do objeto, não só uma vez no início. Assim, vários CPUs a criar objetos ao mesmo tempo não a gastam entre a verificação e a alocação;
+  - a reserva de páginas do kernel é verificada antes de **cada** página do objeto, sob o mesmo lock PMM da alocação. Duas chamadas separadas a `stats` e `alloc_frame` ainda permitiam uma corrida entre CPUs; a integração usa uma operação atómica e verifica o limite no autoteste do PMM;
   - o `Drop` devolve as páginas antes de descontar o total;
   - também fica uma página de guarda **antes** de um mapeamento que siga outra coisa já mapeada;
   - **fica para a Fase 15:** um processo pode ocupar sozinho os 64 MiB do sistema (por handles ou por mapeamentos que mantêm os objetos vivos). A quota por processo/utilizador tem de contar também os objetos que só os mapeamentos mantêm vivos.
