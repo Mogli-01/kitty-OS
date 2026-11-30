@@ -162,35 +162,34 @@ impl Process {
         handles
             .insert(Object::Console, CONSOLE_RIGHTS)
             .map_err(|_| ProcError::Map(MapError::OutOfMemory))?;
-        Self::create(space, handles, true, Quota::root())
-            .ok_or(ProcError::Map(MapError::OutOfMemory))
+        let slot = Quota::root()
+            .charge(Resource::Processes, 1)
+            .ok_or(ProcError::Map(MapError::OutOfMemory))?;
+        Self::create(space, handles, true, slot).ok_or(ProcError::Map(MapError::OutOfMemory))
     }
 
     /// A process with `space` and `handles` (nothing runs yet). `None` if
     /// [`MAX_PROCESSES`] processes already exist.
-    pub fn new(space: UserSpace, handles: HandleTable, quota: Arc<Quota>) -> Option<Arc<Self>> {
-        Self::create(space, handles, false, quota)
+    /// `slot` is the process's place in its group's process quota.
+    pub fn new(space: UserSpace, handles: HandleTable, slot: Charge) -> Option<Arc<Self>> {
+        Self::create(space, handles, false, slot)
     }
 
     /// Like [`Process::new`], but the address space survives the process
     /// (self-tests read what it wrote after it ended).
-    pub fn new_for_test(
-        space: UserSpace,
-        handles: HandleTable,
-        quota: Arc<Quota>,
-    ) -> Option<Arc<Self>> {
-        Self::create(space, handles, true, quota)
+    pub fn new_for_test(space: UserSpace, handles: HandleTable, slot: Charge) -> Option<Arc<Self>> {
+        Self::create(space, handles, true, slot)
     }
 
     fn create(
         space: UserSpace,
         handles: HandleTable,
         retain_space: bool,
-        quota: Arc<Quota>,
+        slot: Charge,
     ) -> Option<Arc<Self>> {
-        // The group's slot first: a group at its limit never touches the
-        // system count (D-079).
-        let slot = quota.charge(Resource::Processes, 1)?;
+        // The group's slot was charged by the caller (`spawn::build`
+        // reports a refusal precisely, D-079/D-080).
+        let quota = Arc::clone(slot.quota());
         if LIVE_PROCESSES.fetch_add(1, Ordering::AcqRel) >= MAX_PROCESSES {
             LIVE_PROCESSES.fetch_sub(1, Ordering::AcqRel);
             return None;
@@ -246,6 +245,23 @@ impl Process {
     /// Process identifier.
     pub fn pid(&self) -> u32 {
         self.pid
+    }
+
+    /// Records that this process's syscall `number` was refused with
+    /// `E_PERM`, within its group's rate limit (D-080).
+    pub fn audit_denied(&self, number: u32) {
+        let Some(dropped) = self.quota.audit_admit() else {
+            return;
+        };
+        if dropped > 0 {
+            let dropped = u32::try_from(dropped).unwrap_or(u32::MAX);
+            self.audit(crate::audit::Kind::Suppressed, dropped, 0);
+        }
+        self.audit(
+            crate::audit::Kind::CapDenied,
+            number,
+            crate::syscall::errno::E_PERM,
+        );
     }
 
     /// Records an audit event caused by this process (D-080).

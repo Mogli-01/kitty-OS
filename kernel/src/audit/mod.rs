@@ -15,8 +15,13 @@
 //!   how many it missed;
 //! - **one repeat is one record:** an event equal to the last one (same
 //!   process, kind, object and result) only increments that record's
-//!   `count`, so a loop of refused calls does not flood the ring by
-//!   itself (a reader that already passed it does not see the increments).
+//!   `count` while no reader has received it yet; after that a repeat is
+//!   a new record, so nothing can hide behind a record already read
+//!   (security review of D-080);
+//! - **refusals are rate-limited per quota group** (`Process::audit_denied`):
+//!   one application cannot push everyone else's records out by
+//!   alternating refused calls; what is dropped is reported as
+//!   `SUPPRESSED`.
 
 use alloc::sync::Arc;
 
@@ -47,6 +52,9 @@ pub enum Kind {
     ProcessSpawn = 3,
     /// The process was killed by a fault (`object` = the CPU vector).
     ProcessFault = 4,
+    /// `object` refused calls of the process's quota group were not
+    /// recorded (over the rate limit) since its last recorded one.
+    Suppressed = 5,
 }
 
 /// One event.
@@ -118,6 +126,8 @@ struct Ring {
     records: [Record; CAPACITY],
     /// Sequence number of the next record.
     next: u64,
+    /// Records before this one were handed to a reader: never folded into.
+    delivered: u64,
 }
 
 impl Ring {
@@ -125,6 +135,7 @@ impl Ring {
         Self {
             records: [Record::EMPTY; CAPACITY],
             next: 0,
+            delivered: 0,
         }
     }
 
@@ -138,9 +149,11 @@ impl Ring {
     }
 
     fn push(&mut self, mut record: Record) {
+        let delivered = self.delivered;
         if let Some(last) = self
             .next
             .checked_sub(1)
+            .filter(|&seq| seq >= delivered)
             .and_then(|seq| self.records.get_mut(Self::slot(seq)))
             && last.same_event(&record)
         {
@@ -207,7 +220,8 @@ pub fn record(pid: u32, uid: u32, kind: Kind, object: u32, result: i32) {
 
 /// A reader's position in the log: what an `AUDIT` handle refers to.
 pub struct Reader {
-    /// Next sequence number to return (only changed under the log lock).
+    /// Next sequence number to return. Only moves forward, under its own
+    /// lock; a commit applies only if nobody moved it since the peek.
     cursor: IrqSpinLock<u64>,
 }
 
@@ -242,10 +256,15 @@ impl Reader {
     /// delivered it). A concurrent read through the same handle that
     /// committed first wins; this one then changes nothing.
     pub fn commit(&self, commit: Commit) {
-        let mut cursor = self.cursor.lock();
-        if *cursor == commit.from {
-            *cursor = commit.to;
+        {
+            let mut cursor = self.cursor.lock();
+            if *cursor == commit.from {
+                *cursor = commit.to;
+            }
         }
+        // What was handed out is never folded into again.
+        let mut log = LOG.lock();
+        log.delivered = log.delivered.max(commit.to);
     }
 }
 
@@ -300,6 +319,12 @@ pub fn selftest() -> Result<(), &'static str> {
     let (n, next) = ring.peek(0, &mut out);
     if n != 2 || next != 2 || out[0].count != 2 || out[1].seq != 1 || out[1].object != 2 {
         return Err("audit ring: repeats or sequence numbers wrong");
+    }
+    // Once handed out, a repeat is a new record (nothing hides in it).
+    ring.delivered = next;
+    ring.push(event(2));
+    if ring.next != 3 {
+        return Err("audit ring: a repeat was folded into a delivered record");
     }
     // Wrap it: a reader at 0 has lost everything before the oldest.
     for i in 0..(CAPACITY as u32 + 10) {

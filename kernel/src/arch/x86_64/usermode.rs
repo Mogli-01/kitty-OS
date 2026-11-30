@@ -1186,7 +1186,15 @@ kitty_ut_audit_start:
     mov edx, 1
     syscall
     mov [r12 + 8], rax
-    // The log through AUDIT: our refused write must be there.
+    // A buffer in the user half but not mapped: the copy faults after
+    // the records were taken (E_FAULT), so nothing may be consumed.
+    mov eax, 23
+    mov edi, 1
+    mov rsi, 0x70000000
+    mov edx, 16
+    syscall
+    mov [r12 + 32], rax
+    // The log through AUDIT: our refused write must still be there.
     mov eax, 23
     mov edi, 1
     lea rsi, [r12 + 0x200]
@@ -1200,13 +1208,6 @@ kitty_ut_audit_start:
     mov edx, 1
     syscall
     mov [r12 + 24], rax
-    // A bad buffer: E_FAULT, and nothing consumed.
-    mov eax, 23
-    mov edi, 1
-    mov rsi, -4096
-    mov edx, 16
-    syscall
-    mov [r12 + 32], rax
     mov eax, 0
     mov edi, 15
     syscall

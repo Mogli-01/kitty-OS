@@ -34,6 +34,9 @@ pub const MEMORY_PAGES: u64 = 4096;
 pub const CHANNELS: u64 = 64;
 /// Processes one application group may keep (alive or not yet released).
 pub const PROCESSES: u64 = 32;
+/// Refused calls one group may write to the audit log per second (D-080);
+/// the rest are counted and reported in one `SUPPRESSED` record.
+pub const AUDIT_DENIED_PER_SECOND: u64 = 32;
 
 /// What a quota limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +106,11 @@ fn take(counter: &AtomicU64, amount: u64, limit: u64) -> bool {
 #[derive(Debug)]
 pub struct Quota {
     used: [AtomicU64; 3],
+    /// Audit rate limit: current one-second window, records written in
+    /// it, and refusals dropped since the last written one.
+    audit_window: AtomicU64,
+    audit_written: AtomicU64,
+    audit_dropped: AtomicU64,
     /// Root group: children get groups of their own, and only the system
     /// limits apply.
     root: bool,
@@ -112,6 +120,9 @@ impl Quota {
     fn new(root: bool) -> Arc<Self> {
         Arc::new(Self {
             used: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+            audit_window: AtomicU64::new(u64::MAX),
+            audit_written: AtomicU64::new(0),
+            audit_dropped: AtomicU64::new(0),
             root,
         })
     }
@@ -134,6 +145,26 @@ impl Quota {
     /// Whether children get a group of their own (root groups only).
     pub fn delegates(&self) -> bool {
         self.root
+    }
+
+    /// Whether one more refused call of this group may be written to the
+    /// audit log now: `Some(n)` with the number dropped since the last
+    /// written one (to report first), or `None` if this one is dropped.
+    /// Approximate under races (a window may admit a few more); without a
+    /// timer nothing is limited.
+    pub fn audit_admit(&self) -> Option<u64> {
+        let Some(now) = crate::time::monotonic_ms() else {
+            return Some(self.audit_dropped.swap(0, Ordering::AcqRel));
+        };
+        let window = now / 1000;
+        if self.audit_window.swap(window, Ordering::AcqRel) != window {
+            self.audit_written.store(0, Ordering::Release);
+        }
+        if self.audit_written.fetch_add(1, Ordering::AcqRel) >= AUDIT_DENIED_PER_SECOND {
+            self.audit_dropped.fetch_add(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(self.audit_dropped.swap(0, Ordering::AcqRel))
     }
 
     /// How much of `resource` the group holds now.
@@ -178,6 +209,13 @@ pub struct Charge {
     amount: u64,
 }
 
+impl Charge {
+    /// The group charged.
+    pub fn quota(&self) -> &Arc<Quota> {
+        &self.quota
+    }
+}
+
 impl Drop for Charge {
     fn drop(&mut self) {
         let i = self.resource.index();
@@ -196,6 +234,30 @@ impl Drop for Charge {
 /// application group holds anything (before `init`).
 pub fn selftest() -> Result<(), &'static str> {
     let root = Quota::root();
+    // Audit rate limit: the first ones pass, then they are counted, and
+    // the next one admitted reports them (retried if a window boundary
+    // falls inside the test).
+    if crate::time::monotonic_ms().is_some() {
+        let mut checked = false;
+        for _ in 0..3 {
+            let group = Quota::for_child(&root);
+            let start = crate::time::monotonic_ms().map(|ms| ms / 1000);
+            let admitted = (0..AUDIT_DENIED_PER_SECOND + 8)
+                .filter(|_| group.audit_admit().is_some())
+                .count();
+            let dropped = group.audit_dropped.load(Ordering::Acquire);
+            if crate::time::monotonic_ms().map(|ms| ms / 1000) == start {
+                if admitted as u64 != AUDIT_DENIED_PER_SECOND || dropped != 8 {
+                    return Err("the audit rate limit let through the wrong number");
+                }
+                checked = true;
+                break;
+            }
+        }
+        if !checked {
+            return Err("the audit rate limit test never ran inside one window");
+        }
+    }
     let app = Quota::for_child(&root);
     if Arc::ptr_eq(&root, &app) || app.delegates() {
         return Err("a child of a root group did not get a group of its own");

@@ -1120,18 +1120,15 @@ pub fn audit_log() -> Result<(), &'static str> {
     if n == 0 || n > 16 {
         return Err("audit_read returned nothing after a refused call");
     }
-    let mine = (0..n).any(|i| {
+    let pid = process.pid();
+    let mut mine = (0..n).any(|i| {
         let at = 0x200 + i * RECORD_BYTES as u64;
         let ids = w(at + 16);
         let what = w(at + 24);
-        ids as u32 == process.pid()
-            && what as u16 == Kind::CapDenied as u16
-            && (what >> 32) as u32 == 5
+        ids as u32 == pid && what as u16 == Kind::CapDenied as u16 && (what >> 32) as u32 == 5
     });
-    if !mine {
-        return Err("the refused call was not in the audit log with its pid");
-    }
-    // Everything returned was consumed exactly once, even after the fault.
+    // Other CPUs may have recorded more than 16 events meanwhile: keep
+    // reading (the faulted read above must not have consumed it either).
     let mut out = [crate::audit::Record {
         seq: 0,
         time_ns: 0,
@@ -1141,10 +1138,25 @@ pub fn audit_log() -> Result<(), &'static str> {
         object: 0,
         result: 0,
         count: 0,
-    }; 1];
-    let (left, _) = reader.peek(&mut out);
-    if left != 0 && out[0].seq < w(0x200) + n {
-        return Err("audit_read returned records that were not consumed");
+    }; crate::audit::MAX_READ];
+    let mut next_seq = w(0x200 + (n - 1) * RECORD_BYTES as u64) + 1;
+    for _ in 0..64 {
+        let (got, commit) = reader.peek(&mut out);
+        if got == 0 {
+            break;
+        }
+        if out[0].seq < next_seq {
+            return Err("audit_read returned records that were not consumed");
+        }
+        mine |= out
+            .iter()
+            .take(got)
+            .any(|r| r.pid == pid && r.kind == Kind::CapDenied && r.object == 5);
+        next_seq = out[got - 1].seq + 1;
+        reader.commit(commit);
+    }
+    if !mine {
+        return Err("the refused call was not in the audit log with its pid");
     }
     drop((process, reader));
     Ok(())
@@ -1163,7 +1175,9 @@ pub fn quotas() -> Result<(), &'static str> {
     let app = Process::new_for_test(
         space,
         super::handles::HandleTable::new(),
-        Quota::for_child(&Quota::root()),
+        Quota::for_child(&Quota::root())
+            .charge(Resource::Processes, 1)
+            .ok_or("no process slot for the application")?,
     )
     .ok_or("could not create the application process")?;
     let group = Arc::clone(app.quota());

@@ -205,7 +205,7 @@ pub fn dispatch(number: u64, args: [u64; 6]) -> i64 {
     // A refused capability check is a security event (D-080). The number
     // is below 32 here: only known syscalls give E_PERM.
     if result == E_PERM {
-        process.audit(crate::audit::Kind::CapDenied, number as u32, result);
+        process.audit_denied(number as u32);
     }
     result
 }
@@ -454,7 +454,7 @@ fn process_spawn(process: &Process, image: u64, grants: u64, count: u64) -> Resu
         Err(SpawnFailure::Invalid) => Err(E_INVAL),
         Err(SpawnFailure::Busy) => Err(E_BUSY),
         Err(SpawnFailure::Elf(_)) => Err(E_BADIMAGE),
-        Err(SpawnFailure::NoMemory) => Err(E_NOMEM),
+        Err(SpawnFailure::NoMemory | SpawnFailure::Quota) => Err(E_NOMEM),
     }
 }
 

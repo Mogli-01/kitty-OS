@@ -1120,10 +1120,12 @@ Fornece: CLAUDE (`kernel/src/audit`). Usa: CODEX (`kitty-syscall`, `init`, a apl
   - 1 CAPACIDADE RECUSADA: `object` = número da syscall que deu `E_PERM`;
   - 2 QUOTA: `object` = 0 MEMORY, 1 canais, 2 processos;
   - 3 SPAWN: `object` = pid do filho;
-  - 4 FALHA: `object` = vetor da CPU.
+  - 4 FALHA: `object` = vetor da CPU;
+  - 5 SUPRIMIDOS: `object` recusas do grupo de quota deste processo que passaram o limite de 32 por segundo e não ficaram registadas.
 - **Regras:**
   - o anel guarda 256 registos e, quando está cheio, escreve por cima do mais antigo. Um leitor atrasado recebe primeiro um LOST;
-  - um evento igual ao último (mesmo processo, tipo, `object` e resultado) só incrementa o `count` desse registo. Quem já o leu não vê o aumento;
+  - um evento igual ao último (mesmo processo, tipo, `object` e resultado) só incrementa o `count` desse registo enquanto nenhum leitor o recebeu. Depois disso, uma repetição é um registo novo;
+  - as recusas (`E_PERM`) têm um limite de 32 registos por segundo por grupo de quota. As que passam o limite são contadas e aparecem num SUPRIMIDOS antes da recusa seguinte que fica registada;
   - nunca há endereços do kernel.
 - **Marcador:** `[audit] self-test passed: …`, em cada arranque.
 

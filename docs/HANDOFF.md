@@ -3763,8 +3763,9 @@ Formato:
   - `kernel/src/audit`: anel de 256 registos de 40 bytes, sem endereços do kernel, com LOST e repetições agrupadas;
   - handle AUDIT (tipo 9) para o `init`;
   - `audit_read` (syscall 23);
-  - eventos de `E_PERM` (no dispatcher), quota, spawn e falha;
+  - eventos de `E_PERM` (no dispatcher, com limite de 32/s por grupo e SUPRIMIDOS), quota, spawn e falha;
   - autoteste `[audit]` em Ring 3.
+  - Revisão de segurança: 1 problema médio, 4 baixos e 1 de documentação, todos corrigidos. O médio permitia esconder tentativas num registo já lido; um dos baixos permitia empurrar os registos dos outros para fora do anel.
 - **Testes locais (UEFI):**
   - debug com 1 e 4 CPUs, release com 4;
   - `test-shell` em debug e com `--pantufa --release`;
