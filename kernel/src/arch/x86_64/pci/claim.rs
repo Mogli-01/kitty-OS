@@ -31,6 +31,7 @@
 pub mod dma;
 pub mod msi;
 pub mod msix;
+mod msix_layout;
 
 use crate::arch::x86_64::cpu;
 use crate::mm::addr::PhysAddr;
@@ -189,9 +190,16 @@ pub fn claim(address: PciAddress) -> Result<PciFunction, ClaimError> {
     let class = classify(address)?;
     // Read-only too: a malformed capability list means MSI cannot be shown
     // to be off, so the claim is refused.
-    let interrupts = with_mechanism(|m| msi::find(m, address))
-        .map_err(ClaimError::Config)?
-        .map_err(|_| ClaimError::NotClaimable)?;
+    let (interrupts, msix) = with_mechanism(|m| {
+        let interrupts = msi::find(m, address)?;
+        let layout = interrupts
+            .msix
+            .map(|cap| msix::locate(m, address, cap))
+            .transpose()?;
+        Ok::<_, BadCapabilityList>((interrupts, layout))
+    })
+    .map_err(ClaimError::Config)?
+    .map_err(|_| ClaimError::NotClaimable)?;
 
     {
         let mut claims = CLAIMS.lock();
@@ -205,14 +213,9 @@ pub fn claim(address: PciAddress) -> Result<PciFunction, ClaimError> {
         *slot = Some(address);
     }
 
-    let (quiet, bars, msix) = with_mechanism(|m| {
-        (
-            msi::quiet(m, address, interrupts),
-            size_bars(m, address),
-            interrupts.msix.map(|cap| msix::locate(m, address, cap)),
-        )
-    })
-    .map_err(ClaimError::Config)?;
+    let (quiet, bars) =
+        with_mechanism(|m| (msi::quiet(m, address, interrupts), size_bars(m, address)))
+            .map_err(ClaimError::Config)?;
     Ok(PciFunction {
         address,
         class,
