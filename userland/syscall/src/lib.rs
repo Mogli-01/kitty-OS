@@ -60,6 +60,7 @@ impl Error {
     pub const TOO_BIG: Self = Self(-10);
     pub const BAD_SIGNATURE: Self = Self(-11);
     pub const BAD_IMAGE: Self = Self(-12);
+    pub const IO: Self = Self(-13);
 
     pub const fn code(self) -> i64 {
         self.0
