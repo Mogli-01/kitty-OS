@@ -3352,3 +3352,35 @@ Formato:
   sem remontar GPT nos processos. Hardware real não foi testado.
 - **Próximo passo** — verificar CI e integrar; acrescentar uma opção
   normal de disco ao xtask e um ensaio da shell a ler `/disk`.
+
+
+### [2026-11-30] — CODEX (ATA IDENTIFY e FIS de leitura AHCI)
+
+- **Feito** — crate local `kitty-ahci`, no_std, sem dependências e sem
+  unsafe: valida a resposta IDENTIFY DEVICE, capacidade LBA48, DMA/LBA,
+  sectores de 512/1024/2048/4096 bytes e checksum opcional. Só codifica
+  READ DMA EXT com intervalo e contagem explícitos. D-073 e interfaces
+  documentam os limites. Implementação `620018a`, depois main `9088667`.
+- **Testes locais** — cinco testes host e cinco em Miri: comprimentos,
+  dispositivos packet, bits de validade, geometrias/capacidades inválidas,
+  checksum, os seis bytes LBA, contagens e limites sem overflow.
+  Fuzz ATA: 2449043 execuções em 21 s sem falhas. Build bare metal do
+  crate, fmt (incluindo fuzz), Clippy workspace/all-targets e kernel/
+  all-features, lockfile fuzz offline, actionlint e diff passaram.
+- **QEMU** — resposta IDENTIFY recebida por DMA e verificada depois de
+  parar os motores, desligar bus mastering e libertar a concessão.
+  BIOS/UEFI debug/release no QEMU 10.0.13; BIOS release no QEMU 8.2.2,
+  com a imagem ATA de 4096 sectores. ATAPI recusado depois do cleanup
+  no ensaio negativo BIOS release. Após integrar main, repetiram-se
+  Clippy e os quatro arranques. CI acrescenta os casos e o fuzz target.
+- **Imagem de teste** — IDE emulado exige front end gravável; usa uma
+  snapshot descartável sobre imagem sintética. O ensaio só envia IDENTIFY,
+  sem escrever na imagem backing. Não foi usado hardware real.
+- **Estado** — #153 integrado em `0ca2118` após 21 checks verdes no head
+  `6558790`; main ainda em CI. #154 está no head `9201151`: 19 testes
+  xtask host/Miri passaram com isolamento padrão depois de retirar o
+  acesso ao filesystem do teste unitário; nova CI ainda em curso.
+- **Pendente** — CI e integração desta etapa. O comando de leitura é
+  construído mas ainda não submetido: falta o transporte AHCI de sectores
+  e a ligação ao VFS. Próximo passo: uma leitura DMA limitada por PRDT,
+  com timeout, estado de falha e teardown confirmado.
