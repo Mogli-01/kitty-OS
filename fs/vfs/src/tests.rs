@@ -24,7 +24,7 @@ fn finish(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-fn fixture() -> Vec<u8> {
+pub(super) fn fixture() -> Vec<u8> {
     let mut bytes = Vec::new();
     // Archive order deliberately differs from lookup and directory order.
     append(&mut bytes, "", "etc/init/config", b'0', b"mode=test\n");

@@ -1,9 +1,12 @@
-//! Read-only filesystem operations on a validated USTAR initrd.
+//! Read-only filesystem operations over validated USTAR archives and FAT32.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+
+mod backend;
+pub use backend::{EntryInfo, Fat32Entries, FileSystem, InitrdEntries, ReadOnlyFile};
 
 use alloc::vec::Vec;
 use core::slice;
@@ -21,6 +24,9 @@ pub enum Error {
     InvalidPath,
     NotFound,
     NotDirectory,
+    NotFile,
+    Read,
+    Fat32(kitty_fat32::Error),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
