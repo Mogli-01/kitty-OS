@@ -1781,6 +1781,67 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
 - **Com o ecrã de arranque ativo** (Pantufa ou splash), a medição não corre: `[ipc] latency: not measured (boot screen running)`. A thread da animação está sempre pronta e cada ida e volta podia esperar uma frame inteira. Os números não teriam sentido e o `test-shell --pantufa` dava timeout (revisão de segurança da 12c, apanhado antes do PR).
 - **Decisão:** não se otimiza nada agora (CLAUDE.md: só o que for medido). Ficam como linha de base. O próximo passo é medir em KVM ou em hardware real (Fase 19). Candidatos, se a medição o justificar: PCID (evita esvaziar o TLB em cada troca), entrega direta ao receptor bloqueado ("handoff" sem passar pela fila de prontos) e uma espera bloqueante na thread do autoteste.
 
+### D-077 — Fase 13: protocolo de janelas entre o compositor e as aplicações (2026-11-30, CLAUDE)
+A especificação completa está em `docs/INTERFACES.md` ("Protocolo de janelas"). Aqui ficam as escolhas e o porquê.
+- **Ligação só através do `init`:** cada aplicação recebe do `init` uma ponta de canal (handle 1, só com `READ|WRITE`), e o compositor recebe a outra num `NEW_CLIENT`, com o nome da aplicação. O `NEW_CLIENT` só é aceite no canal de controlo. Não há um "socket" global onde qualquer processo se ligue. Assim, só quem foi lançado fala com o compositor, e o nome na decoração é **confiável**: vem do `init`, não da aplicação (contra janelas impostoras). A Fase 15 troca o `init` por um gestor de sessão, com a mesma regra.
+- **Mensagens de tamanho exato, e violações fecham o canal:**
+  - o kernel já copia cada mensagem para o compositor (12b), por isso não há double fetch;
+  - cada `op` tem um tamanho e um número de handles fixos, e o que não bater certo desliga o cliente;
+  - um parser tolerante seria mais superfície de ataque num processo com `DISPLAY` e `INPUT`.
+- **Buffers são MEMORY sem `WRITE` nem `TRANSFER` do lado do compositor:**
+  - o tamanho vem de `mem_size` (o kernel), nunca da mensagem;
+  - o compositor mapeia sempre só para leitura;
+  - uma aplicação que reescreve o buffer durante a composição só estraga a sua própria janela.
+- **Dois slots por janela com `RELEASE` e `FRAME_DONE`:** double buffering sem cópias. A aplicação sabe quando pode reescrever e quando desenhar a frame seguinte.
+- **O compositor nunca bloqueia num cliente:**
+  - tudo é não bloqueante;
+  - o ponteiro junta-se num só evento;
+  - os eventos que não se podem perder (teclas, foco) têm uma fila limitada por cliente, e se encher o cliente é desligado;
+  - a leitura dos pedidos tem um limite por volta.
+  - Uma aplicação lenta ou maliciosa não congela o ambiente gráfico.
+- **Foco e posição só do compositor:**
+  - o foco muda por clique ou atalho, nunca a pedido de uma aplicação;
+  - uma janela nova de um cliente sem foco vai para o fundo da pilha;
+  - não há "sempre por cima" nem ecrã inteiro para aplicações.
+  - Isto impede roubar teclas, por exemplo abrindo uma janela no momento em que se escreve uma password.
+- **Rato pelo retângulo, com captura durante o clique:** uma janela transparente por cima recebe o clique (não o passa à de baixo). O clique que começa numa janela pertence-lhe até o botão ser largado.
+- **Secure attention key = Ctrl+Alt+Del**, por código físico. Nunca é entregue a aplicações e abre a UI confiável. A barra de topo é só do compositor e mostra o nome confiável da aplicação com foco.
+- **Pré-requisitos no kernel**, a fazer por mim a seguir:
+  - esperar em vários objetos (o compositor dorme até haver input **ou** uma mensagem de qualquer cliente);
+  - `clock_now` para o ritmo das frames e para a proteção de cliques;
+  - 128 mapeamentos de MEMORY por processo;
+  - mais tarde, quotas de MEMORY e de canais por processo (Fase 15), que são pré-requisito para aplicações não confiáveis.
+- **Revisão de segurança do desenho** (3 problemas altos, 6 médios e 6 baixos, todos incorporados na especificação):
+  - **altos:**
+    - os limites passavam os 64 mapeamentos do compositor. Agora há 4 buffers por cliente, 24 clientes e um `mem_size` exato;
+    - um `NEW_CLIENT` enviado por uma aplicação dava-lhe um nome "confiável" à escolha. Agora cada canal tem o seu conjunto de operações;
+    - os identificadores de janela não estavam ligados ao cliente. Agora são uma tabela por cliente, com geração;
+  - **médios:**
+    - os handles recebidos são fechados em todos os caminhos de erro;
+    - `recv` sempre com 512 B e 8 handles, e qualquer erro inesperado desliga o cliente;
+    - o foco não passa para outro cliente quando uma janela é destruída;
+    - as janelas novas sem foco vão para o fundo, e há 500 ms de proteção contra cliques;
+    - os títulos recusam os caracteres Unicode de formatação (por exemplo, o RLO), e o nome confiável é sempre mostrado completo;
+    - a janela é sempre reduzida até caber no ecrã com a decoração;
+  - **2.ª passagem** (0 altos, 5 médios, 9 baixos, todos incorporados):
+    - um clique engolido (o primeiro, ou durante os 500 ms) abre uma captura muda: senão, um arrasto entregava-o;
+    - a subida feita pelo próprio clique não reinicia os 500 ms;
+    - a janela também é reduzida até ≤ 16 MiB por buffer, e os buffers usam o tamanho **real**;
+    - os títulos passam a lista de permissão (só o que a fonte desenha);
+    - o foco da "primeira janela" só vale antes de alguma ter existido;
+    - estados explícitos dos slots;
+    - o `FRAME_DONE` por janela, depois da fila;
+    - os caminhos de falha do `init`, e um nome confiável que cabe sempre na decoração;
+    - Alt+Tab nunca é entregue, e `FOCUS 1` ao fechar a UI confiável.
+  - **baixos (1.ª passagem):**
+    - uma fila de eventos ordenada e contrapressão nas respostas;
+    - contas em u64;
+    - `len` exato e campos reservados a 0;
+    - o handle 1 só com `READ|WRITE`, e o `init` envia o `NEW_CLIENT` antes do spawn;
+    - direitos exatos `READ|MAP` no buffer;
+    - a SAK larga as teclas e cancela a captura do rato.
+- **Fora desta versão:** redimensionar pelo utilizador (`CONFIGURE`), área de transferência e arrastar/largar (Fase 14, sempre pelo compositor e por ação explícita), vários ecrãs, cursor definido pela aplicação.
+
 ### D-078 — Fase 13 (kernel): relógio, espera em vários objetos e mais mapeamentos (2026-11-30, CLAUDE)
 Pré-requisitos do compositor (D-077).
 - **`clock_now`** (syscall 7, que estava reservada): devolve ns desde o arranque do temporizador, com a resolução de um tick. Sem temporizador dá `E_NOENT`, e nunca inventa um valor. Não recebe handle (como o `random_fill`): ler o tempo não dá autoridade. O `rdtsc` já está disponível em Ring 3, por isso isto não acrescenta resolução para ataques de timing.
