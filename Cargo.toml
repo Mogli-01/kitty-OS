@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["art/pantufa", "drivers/acpi", "drivers/apic", "drivers/i8042", "drivers/pci", "drivers/pit", "drivers/ps2", "drivers/uart", "fs/fat32", "fs/initrd", "fs/storage", "fs/vfs", "crypto", "hal", "kernel", "userland/gfx", "userland/shell", "userland/syscall", "xtask"]
+members = ["art/pantufa", "drivers/acpi", "drivers/ahci", "drivers/apic", "drivers/i8042", "drivers/pci", "drivers/pit", "drivers/ps2", "drivers/uart", "fs/fat32", "fs/initrd", "fs/storage", "fs/vfs", "crypto", "hal", "kernel", "userland/gfx", "userland/shell", "userland/syscall", "xtask"]
 
 [workspace.package]
 version = "0.1.0"

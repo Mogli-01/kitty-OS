@@ -7,6 +7,10 @@ name = "kitty-acpi"
 version = "0.1.0"
 
 [[package]]
+name = "kitty-ahci"
+version = "0.1.0"
+
+[[package]]
 name = "kitty-apic"
 version = "0.1.0"
 dependencies = [
@@ -48,6 +52,7 @@ name = "kitty-kernel"
 version = "0.1.0"
 dependencies = [
  "kitty-acpi",
+ "kitty-ahci",
  "kitty-apic",
  "kitty-crypto",
  "kitty-fat32",

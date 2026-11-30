@@ -1647,3 +1647,26 @@ Pedido na issue #70: para ligar o virtio-blk, um driver precisa dos registos do 
 - Só se recusa a gama fixa do APIC/HPET (0xFEC0_0000–0xFF00_0000). Um I/O APIC ou HPET noutro endereço vindo do ACPI ainda não é verificado.
 - Em PCs reais, o SMM pode usar o controlador USB (emulação de teclado legada). Antes de um driver USB reclamar o xHCI/EHCI é preciso o handoff BIOS→SO (USBLEGSUP).
 
+
+
+## D-073 — Geometria ATA e comandos de leitura para AHCI
+
+- **Estado:** em implementação, 2026-11-30 (CODEX; autorização do
+  utilizador para desenvolver e integrar com revisão/CI verde).
+- `kitty-ahci` é um crate local no_std sem dependências, alocação ou
+  unsafe. Separa a validação do IDENTIFY DEVICE e a codificação da FIS
+  dos futuros acessos MMIO/DMA. Não introduz crates externos.
+- O primeiro transporte usa READ DMA EXT: exige DMA, LBA e LBA48;
+  valida capacidade e sectores lógicos de 512 a 4096 bytes. Dispositivos
+  packet, PIO e LBA28 ficam fora desta etapa. Verifica o checksum quando
+  a resposta ATA inclui a assinatura de integridade opcional A5.
+- Uma FIS só pode representar uma leitura de 1 a 65535 sectores inteiros
+  dentro da capacidade; zero não representa implicitamente 65536.
+  A camada não concede DMA nem conhece endereços físicos. O transporte
+  terá de limitar o buffer/PRDT e usar a posse PCI e concessões DMA D-072.
+- O ensaio de DMA existente copia IDENTIFY após parar o motor e desligar
+  bus mastering, liberta a concessão, e só depois verifica a geometria
+  e os comandos. O modo normal do kernel não é alterado nesta etapa.
+- A imagem ATA sintética do QEMU usa uma snapshot descartável, porque a
+  emulação IDE exige um front end gravável. O teste só emite IDENTIFY;
+  a imagem backing não recebe escritas. Hardware real ainda por validar.

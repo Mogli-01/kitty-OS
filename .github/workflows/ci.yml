@@ -133,6 +133,7 @@ jobs:
       - run: cargo test -p kitty-pci --locked
       - run: cargo miri test -p kitty-pci --locked
       - run: cargo build -p kitty-pci --target x86_64-unknown-none --release --locked
+      - run: cargo build -p kitty-ahci --target x86_64-unknown-none --release --locked
 
   graphics:
     name: User-space graphics (host and Miri)
@@ -291,6 +292,26 @@ jobs:
             --expect '[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR 4096 bytes mapped once' \
             --expect '[pci] DMA self-test passed: IDENTIFY written by the device' \
             --expect '[pci] MSI self-test passed: IDENTIFY completion delivered as MSI'
+
+          ahci_qemu="$RUNNER_TEMP/kitty-qemu-ahci-identify"
+          export KITTY_ATA_TEST_DISK="$RUNNER_TEMP/kitty-ahci-identify.img"
+          truncate -s 2M "$KITTY_ATA_TEST_DISK"
+          cat > "$ahci_qemu" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          boot_args=()
+          for arg in "$@"; do
+            if [[ "$arg" == -cdrom ]]; then boot_args=(-boot order=d); fi
+          done
+          # IDE disk emulation requires a writable front end. A disposable
+          # snapshot keeps the synthetic backing image unchanged.
+          exec qemu-system-x86_64 "$@" "${boot_args[@]}" -nic none \
+            -drive "if=ide,index=1,media=disk,format=raw,file=$KITTY_ATA_TEST_DISK,snapshot=on"
+          EOF
+          chmod +x "$ahci_qemu"
+          KITTY_QEMU="$ahci_qemu" run_case ahci-identify --features selftest-ahci-identify \
+            --expect '[ahci] ATA geometry verified: 512 bytes/sector,' \
+            --expect 'read DMA EXT encoded after DMA cleanup'
 
           run_case xapic-pit --features selftest-xapic \
             --expect 'controller: I/O APIC + xAPIC' \
