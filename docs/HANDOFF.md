@@ -3553,3 +3553,15 @@ Formato:
   head e merge em main autorizado pelo utilizador. Voltar a verificar
   main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
   por processo continuam nas etapas seguintes. Hardware real não testado.
+
+### [2026-11-30] — CODEX (frames repetidas do Pantufa)
+
+- **Feito** — o renderer reutiliza a apresentação enquanto o relógio,
+  o progresso e a prontidão forem iguais à última frame. Continua a
+  ceder CPU mesmo quando a frame é repetida.
+- **Validação local** — QEMU UEFI release passou o ensaio de intervalo
+  zero, com o arranque concluído antes da animação. Passou também a
+  entrega à shell em Ring 3 com quatro CPUs.
+- **Integração** — complemento à issue #90. Sem dependências, memória
+  de imagem adicional ou código `unsafe`. A ligação ao login gráfico
+  acompanha a implementação dessa interface.
