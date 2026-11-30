@@ -3137,3 +3137,10 @@ Formato:
 - **Pendente** — CI e integração do novo PR. Mount permanente do
   disco e acesso através dos handles de processos continuam por
   implementar. Hardware real ainda não validado.
+
+- **Correção da CI deste PR** — faltava a dependência interna FAT32 no
+  lockfile separado de `fuzz/`. Lockfile sincronizado; `cargo fetch`
+  com `--locked --offline` passou. Fuzzing defensivo de initrd e FAT32
+  com AddressSanitizer passou durante 15 segundos por alvo (43 725 e
+  287 537 execuções, respetivamente). A primeira CI teve ainda um
+  timeout no ensaio IRQ0/PIT em BIOS release; diagnóstico em curso.
