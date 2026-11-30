@@ -50,6 +50,9 @@ mod initrd;
 mod initrd_tests;
 mod input_tests;
 mod memory_tests;
+#[cfg(test)]
+#[path = "../../kernel/src/arch/x86_64/pci/claim/msix_layout.rs"]
+mod msix_layout_tests;
 mod shell_tests;
 mod uart_tests;
 mod visual_test;
