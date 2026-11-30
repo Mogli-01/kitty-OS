@@ -3352,3 +3352,31 @@ Formato:
   sem remontar GPT nos processos. Hardware real não foi testado.
 - **Próximo passo** — verificar CI e integrar; acrescentar uma opção
   normal de disco ao xtask e um ensaio da shell a ler `/disk`.
+
+
+### [2026-11-30] — CODEX (disco só de leitura no xtask e na shell)
+
+- **Feito** — `--disk <imagem-raw>` em run/test/test-shell. Valida
+  ficheiro regular, não vazio e com sectores de 512 bytes completos;
+  liga virtio moderno com formato raw explícito e read-only nos dois
+  nós QEMU. Argumentos JSON conservam caracteres especiais do nome.
+  BIOS dá prioridade ao CD sobre o MBR protetor do disco de dados.
+  Implementação `0fea074`; guia Ubuntu e comando da shell documentados.
+- **Testes locais** — 19 testes xtask; Clippy workspace/all-targets,
+  fmt, actionlint e diff. Shell real com teclado, Pantufa e quatro CPUs
+  em BIOS/UEFI debug/release: initrd, prompt e todos os bytes de
+  `disk/KITTY.TXT`. Nome da imagem com espaços, vírgula e aspas; SHA256
+  do conteúdo igual antes/depois dos quatro ensaios. `xtask test --disk`
+  com handles Ring 3 passou em BIOS release no QEMU 8.2.2. Argumentos
+  inválidos, caminho ausente, diretório, imagem vazia, sector incompleto,
+  opção repetida e uso em `iso` recusados antes de compilar/arrancar.
+- **CI** — em release, a shell com disco passa a ser ensaiada nos dois
+  firmwares. #153 continua aberto: a primeira CI debug revelou setup
+  de imagem/wrapper restrito a release; corrigido em `6558790` com
+  preparação comum, validada pelo bloco real do runner. CI desse head
+  ainda em curso, sem integrar enquanto não estiver verde.
+  #150, #151 e #152 já têm os quatro workflows de main verdes.
+- **Proteções** — sem unsafe ou dependências novas. Sem escrita,
+  deteção automática de formato ou interpretação do nome pela shell.
+- **Próximo passo** — integrar #153 e este PR após CI verde, confirmar
+  main e continuar a Fase 9. Hardware real permanece por validar.
