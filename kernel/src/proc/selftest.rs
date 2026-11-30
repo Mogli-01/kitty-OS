@@ -881,9 +881,10 @@ pub fn channels() -> Result<usize, &'static str> {
         ],
     )
     .map_err(|_| "could not start the channel receiver")?;
-    settle();
-    wait_until(|| false, 2_000);
-    if receiver.status() != Status::Running {
+    // Wait for the real condition (never a fixed number of yields: with
+    // the boot splash running, each yield can cost a whole frame).
+    let waiting = |p: &Process| p.channel_wait.lock().is_some();
+    if !wait_until(|| waiting(&receiver), 1_000_000) || receiver.status() != Status::Running {
         return Err("the channel receiver did not block");
     }
     let sender = super::spawn::spawn_test_from_kernel(
@@ -917,8 +918,9 @@ pub fn channels() -> Result<usize, &'static str> {
         ],
     )
     .map_err(|_| "could not start the stuck receiver")?;
-    settle();
-    wait_until(|| false, 2_000);
+    if !wait_until(|| waiting(&stuck), 1_000_000) {
+        return Err("the stuck receiver did not block");
+    }
     stuck.kill();
     if !wait_until(|| stuck.status() == Status::Killed, 1_000_000) {
         return Err("a process blocked in channel_recv could not be killed");
