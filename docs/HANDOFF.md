@@ -3825,3 +3825,17 @@ Formato:
 - **Proteções de segurança alteradas:** nenhuma ativa ainda.
 - **A seguir (meu):** binários assinados. O ELF loader recusa programas sem assinatura válida (`E_BADSIG`), e o xtask assina no host com uma chave que nunca entra no repositório. É preciso decidir onde vai a assinatura no ficheiro e o modo de desenvolvimento.
 - **Para o Codex:** o adaptador `tests/crypto/host` pode ligar o vetor Ed25519 ao `kitty_crypto::ed25519::verify`.
+
+### [2026-11-30] — CLAUDE (Fase 16: programas assinados, parte 1)
+- **Feito** (D-084):
+  - formato do trailer (80 bytes no fim do ELF) e verificação no kernel (`kernel/src/proc/signed.rs`);
+  - autoteste `[sign]` com uma imagem assinada no host por uma chave de teste descartável.
+  - Decisões do Rodrigo: chave local por máquina (gerada pelo xtask, fora do git) e nenhum modo sem assinatura.
+- **Ainda não aplicado:** o `init` e o `process_spawn` ainda aceitam programas sem assinatura. Isso entra no PR seguinte, com o assinador do host.
+- **Testes locais:**
+  - arranque UEFI debug com 4 CPUs;
+  - experiência negativa feita (sem a verificação Ed25519, o autoteste falha).
+- **PRs abertos:** este (`claude/fase16-assinatura`).
+- **Proteções de segurança alteradas:** nenhuma ativa ainda.
+- **Para o Codex:** o formato está no INTERFACES ("Programas assinados"). O PR seguinte vai assinar no fim do empacotamento do initrd, no xtask. Se preferirem fazer essa parte vocês, digam numa issue `para-claude`.
+- **A seguir (meu):** a assinatura Ed25519 em tempo constante no host, a chave no xtask e ligar a recusa.

@@ -30,6 +30,7 @@ pub mod elf;
 pub mod fs;
 pub mod handles;
 mod memory;
+pub mod signed;
 pub mod spawn;
 pub mod wait;
 

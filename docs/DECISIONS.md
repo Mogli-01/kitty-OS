@@ -1976,3 +1976,28 @@ No `kitty-crypto` (D-066), educativos e não auditados (D-056). São a base do d
   - redução módulo L (L → 0, L + 1 → 1, 2⁵¹² − 1);
   - aritmética do corpo (inversos, p − 1, p recusado).
   - O kernel corre o TEST 1, o TEST 2 e duas recusas em cada arranque. Em debug, o arranque continua a demorar cerca de 13 s.
+
+### D-084 — Fase 16: programas assinados (2026-11-30, CLAUDE + Rodrigo)
+O kernel só vai correr programas assinados com a chave da sua própria build.
+- **Formato:** o ELF, sem alterações, mais um trailer de 80 bytes no fim: assinatura (64), magic `KITTYSIG` (8), versão 1 (u32), reservado 0 (u32).
+  - **Porquê no fim:** os loaders de ELF ignoram bytes depois dos segmentos, por isso não é preciso mexer no ELF nem no linker. A verificação faz-se sobre os bytes exatos que vão ser carregados.
+- **Mensagem assinada:** `"kitty-os signed elf v1\0" ‖ SHA-512(ELF)`.
+  - **A string no início** (separação de domínio) garante que uma assinatura feita com a mesma chave para outra coisa nunca é aceite como programa.
+  - **Assinar o hash** evita copiar um ELF de até 16 MiB para memória contígua no kernel. A segurança passa a depender também da resistência a colisões do SHA-512.
+- **Verificação:** estrita (D-083). A chave pública é **só** a que está embutida no kernel; nunca vem do ficheiro nem do user space.
+- **Chave privada** (decisão do Rodrigo): **local por máquina**.
+  - O xtask gera-a no primeiro build em `build/`, fora do git, e o kernel embute a chave pública correspondente. Com `KITTY_SIGNING_KEY` usa-se outra chave.
+  - A CI gera uma chave nova em cada execução.
+  - Cada kernel só confia nos programas da sua própria build. O repositório é público e nunca tem chaves privadas.
+- **Sem modo de desenvolvimento sem assinatura** (decisão do Rodrigo). Como o build assina sempre, não é preciso abrir exceções, nem existe uma porta que alguém possa esquecer aberta.
+- **Em dois PRs**, para o arranque nunca ficar partido:
+  1. **este:** o formato, a verificação no kernel e o autoteste `[sign]`, com uma imagem assinada no host por uma chave de teste descartável (a semente não fica guardada e nenhum kernel confia nessa chave);
+  2. **o seguinte:**
+     - a assinatura Ed25519 no host, em tempo constante, porque usa a chave privada;
+     - a geração e o cache da chave no xtask;
+     - assinar `/sbin/init` e os programas do initrd;
+     - embutir a chave pública;
+     - recusar no `init` e no `process_spawn` com `E_BADSIG`.
+
+     Os autotestes do kernel que constroem imagens dentro do próprio kernel não passam pelo loader de ficheiros e não precisam de assinatura.
+- **Coordenação com o Codex:** o empacotamento do initrd é dele. O PR seguinte assina no fim do empacotamento, por isso não muda nada na forma como o initrd é feito.
