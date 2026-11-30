@@ -19,6 +19,8 @@ bench = false
 selftest-uart-rx = []
 boot-splash = []
 pantufa = ["dep:kitty-pantufa"]
+# Stress the zero-delay pacing path without relying on host rendering speed.
+selftest-pantufa-overrun = ["pantufa"]
 # Only for automated tests: lets the kernel power off QEMU through the
 # isa-debug-exit device. Never enabled in normal builds.
 qemu-exit = []

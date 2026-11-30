@@ -9,7 +9,10 @@ use crate::sync::SpinLock;
 use crate::{bootstage, time};
 
 const SCENE_PIXELS: usize = SCENE_WIDTH * SCENE_HEIGHT;
+#[cfg(not(feature = "selftest-pantufa-overrun"))]
 const FRAME_MS: u64 = 40;
+#[cfg(feature = "selftest-pantufa-overrun")]
+const FRAME_MS: u64 = 0;
 
 // The renderer's scratch state is larger than a comfortable stack local.
 static SPLASH: SpinLock<BootSplash> = SpinLock::new(BootSplash::new());
