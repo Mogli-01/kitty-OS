@@ -92,10 +92,20 @@ fn probe_virtio_common(address: kitty_pci::Address, layout: kitty_pci::VirtioBlo
     let Some(common) = layout.common_config(&registers) else {
         return false;
     };
-    // Device writes remain disabled throughout this read-only probe.
+    // Device writes remain disabled while resetting and negotiating.
     if common.num_queues == 0 || function.bus_master_enabled() != Ok(false) {
         return false;
     }
+    let Ok(features) = layout.negotiate_read_only(&registers, 100_000) else {
+        return false;
+    };
+    if function.bus_master_enabled() != Ok(false) {
+        return false;
+    }
+    crate::console::debug_print(format_args!(
+        "[pci] virtio-blk features accepted: VERSION_1, RO {} (queue not started)\n",
+        features & (1 << 5) != 0
+    ));
     crate::console::debug_print(format_args!(
         "[pci] virtio-blk common MMIO verified: {} queues, status {:#04x}, MSI-X config {:#06x}\n",
         common.num_queues, common.status, common.msix_config

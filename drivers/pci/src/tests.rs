@@ -710,3 +710,138 @@ fn refuses_an_invalid_common_region_before_reading_registers() {
     assert_eq!(layout.common_config(&registers), None);
     assert_eq!(registers.reads.get(), 0);
 }
+
+struct NegotiationRegisters {
+    offered: u64,
+    accepted: core::cell::Cell<u64>,
+    device_select: core::cell::Cell<u32>,
+    driver_select: core::cell::Cell<u32>,
+    status: core::cell::Cell<u8>,
+    reset_stuck: bool,
+    reject_features: bool,
+}
+
+impl NegotiationRegisters {
+    fn new(offered: u64) -> Self {
+        Self {
+            offered,
+            accepted: core::cell::Cell::new(0),
+            device_select: core::cell::Cell::new(0),
+            driver_select: core::cell::Cell::new(0),
+            status: core::cell::Cell::new(4),
+            reset_stuck: false,
+            reject_features: false,
+        }
+    }
+}
+
+impl kitty_hal::RegisterBlock for NegotiationRegisters {
+    fn read8(&self, offset: u64) -> Option<u8> {
+        (offset == 0x1014).then(|| self.status.get())
+    }
+
+    fn write8(&self, offset: u64, value: u8) -> Option<()> {
+        if offset != 0x1014 {
+            return None;
+        }
+        if value == 0 && self.reset_stuck {
+            return Some(());
+        }
+        let value = if self.reject_features {
+            value & !8
+        } else {
+            value
+        };
+        self.status.set(value);
+        Some(())
+    }
+
+    fn read32(&self, offset: u64) -> Option<u32> {
+        if offset != 0x1004 || self.device_select.get() > 1 {
+            return None;
+        }
+        Some((self.offered >> (32 * self.device_select.get())) as u32)
+    }
+
+    fn write32(&self, offset: u64, value: u32) -> Option<()> {
+        match offset {
+            0x1000 => self.device_select.set(value),
+            0x1008 => self.driver_select.set(value),
+            0x100C => {
+                let shift = 32u32.checked_mul(self.driver_select.get())?;
+                if shift >= 64 {
+                    return None;
+                }
+                let mask = u64::from(u32::MAX) << shift;
+                self.accepted
+                    .set((self.accepted.get() & !mask) | (u64::from(value) << shift));
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    fn read64(&self, _: u64) -> Option<u64> {
+        panic!("feature negotiation uses separate 32-bit feature banks")
+    }
+
+    fn write64(&self, _: u64, _: u64) -> Option<()> {
+        panic!("feature negotiation uses separate 32-bit feature banks")
+    }
+}
+
+#[test]
+fn negotiates_only_version_one_and_read_only_before_starting_a_queue() {
+    let image = virtio_block_snapshot();
+    let layout = ConfigSpace::parse(&image)
+        .unwrap()
+        .virtio_block_layout()
+        .unwrap()
+        .unwrap();
+    for (offered, accepted) in [(1 << 32, 1 << 32), (u64::MAX, (1 << 32) | (1 << 5))] {
+        let registers = NegotiationRegisters::new(offered);
+        assert_eq!(layout.negotiate_read_only(&registers, 3), Ok(accepted));
+        assert_eq!(registers.accepted.get(), accepted);
+        assert_eq!(registers.status.get(), 11); // DRIVER_OK is still clear.
+    }
+}
+
+#[test]
+fn fails_closed_when_reset_or_modern_feature_negotiation_is_refused() {
+    use VirtioTransportError::*;
+
+    let image = virtio_block_snapshot();
+    let layout = ConfigSpace::parse(&image)
+        .unwrap()
+        .virtio_block_layout()
+        .unwrap()
+        .unwrap();
+    let mut stuck = NegotiationRegisters::new(1 << 32);
+    stuck.reset_stuck = true;
+    assert_eq!(layout.negotiate_read_only(&stuck, 3), Err(ResetTimeout));
+    assert_ne!(stuck.status.get() & 128, 0);
+    assert_eq!(stuck.accepted.get(), 0);
+
+    let legacy = NegotiationRegisters::new(u32::MAX.into());
+    assert_eq!(
+        layout.negotiate_read_only(&legacy, 3),
+        Err(VersionOneMissing)
+    );
+    assert_eq!(legacy.status.get(), 3 | 128);
+    assert_eq!(legacy.accepted.get(), 0);
+
+    let mut refused = NegotiationRegisters::new(1 << 32);
+    refused.reject_features = true;
+    assert_eq!(
+        layout.negotiate_read_only(&refused, 3),
+        Err(FeaturesRejected)
+    );
+    assert_eq!(refused.status.get(), 3 | 128);
+
+    let inaccessible = CommonRegisters {
+        bytes: [0; 24],
+        length: 24,
+        reads: core::cell::Cell::new(0),
+    };
+    assert_eq!(layout.negotiate_read_only(&inaccessible, 3), Err(Registers));
+}

@@ -2980,3 +2980,19 @@ Formato:
 - **Proteções** — sem unsafe novo. O backend continua a verificar
   limites e alinhamento. As capacidades APIC recusam as larguras
   adicionais por omissão.
+
+### [2026-11-30] — CODEX (negociação do virtio-blk)
+
+- **Feito** — o driver faz reset com espera limitada e negocia
+  VERSION_1 e RO, quando anunciado. Confirma FEATURES_OK e conserva
+  DRIVER_OK desligado até existir uma fila DMA. Em erro tenta
+  marcar FAILED. A matriz verifica a negociação no dispositivo
+  moderno do QEMU, com bus mastering desligado.
+- **Testes** — 26 testes PCI no host e em Miri. Passaram BIOS e
+  UEFI, debug e release, em QEMU 10.0.13 e BIOS release em QEMU
+  8.2.2. O dispositivo só de leitura anunciou RO. Um disco
+  descartável gravável em UEFI release negociou sem RO.
+  Passaram fmt, Clippy do workspace e do kernel com todas as
+  features e actionlint.
+- **Pendente** — CI do PR, configuração da fila DMA e leitura de
+  sectores para ligar o #112. Não há unsafe novo.

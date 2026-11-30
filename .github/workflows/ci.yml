@@ -262,7 +262,8 @@ jobs:
               --expect '[pci] 01:00.0 class 02:00' \
               --expect '[pci] virtio-blk device ID 1042' \
               --expect '[pci] virtio-blk modern configuration discovered' \
-              --expect '[pci] virtio-blk common MMIO verified:'
+              --expect '[pci] virtio-blk common MMIO verified:' \
+              --expect '[pci] virtio-blk features accepted: VERSION_1, RO true (queue not started)'
             KITTY_QEMU="$bridge_qemu" KITTY_VIRTIO_PCI_MODE=disable-modern=on \
               run_case pci-virtio-legacy --features selftest-virtio-blk-pci \
               --expect '[pci] virtio-blk device ID 1001'
