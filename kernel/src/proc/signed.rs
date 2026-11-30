@@ -91,14 +91,17 @@ pub fn selftest() -> Result<(), &'static str> {
     if !refused(&image, &TEST_KEY, SignatureError::Invalid) {
         return Err("an image changed after signing was accepted");
     }
-    let mut image = TEST_IMAGE;
-    image[elf_len + 5] ^= 1;
-    if !refused(&image, &TEST_KEY, SignatureError::Invalid) {
-        return Err("a damaged signature was accepted");
+    // A damaged R, then a damaged S (still < L: the top byte is left).
+    for at in [elf_len + 5, elf_len + 32 + 5] {
+        let mut image = TEST_IMAGE;
+        image[at] ^= 1;
+        if !refused(&image, &TEST_KEY, SignatureError::Invalid) {
+            return Err("a damaged signature was accepted");
+        }
     }
-    let mut other = TEST_KEY;
-    other[0] ^= 1;
-    if verify(&TEST_IMAGE, &other).is_ok() {
+    // Another **valid** key (RFC 8032 TEST 1), so the equation itself
+    // runs and fails, not the key decoding (security review of D-084).
+    if !refused(&TEST_IMAGE, &OTHER_KEY, SignatureError::Invalid) {
         return Err("an image verified under another key");
     }
     if !refused(&TEST_IMAGE[..elf_len], &TEST_KEY, SignatureError::Unsigned)
@@ -116,8 +119,21 @@ pub fn selftest() -> Result<(), &'static str> {
     if !refused(&image, &TEST_KEY, SignatureError::UnknownFormat) {
         return Err("an unknown trailer version was accepted");
     }
+    // The reserved field is not signed: it must be 0 until a version
+    // gives it a meaning (and signs it).
+    let mut image = TEST_IMAGE;
+    image[TEST_IMAGE.len() - 4] = 1;
+    if !refused(&image, &TEST_KEY, SignatureError::UnknownFormat) {
+        return Err("a non-zero reserved field was accepted");
+    }
     Ok(())
 }
+
+/// A valid public key other than the test key (RFC 8032 §7.1 TEST 1).
+const OTHER_KEY: [u8; 32] = [
+    0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07, 0x3a,
+    0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a,
+];
 
 // Generated on the host with a big-integer Ed25519 reference (RFC 8032):
 // a 204-byte stand-in ELF and its trailer, under a throwaway test key.
