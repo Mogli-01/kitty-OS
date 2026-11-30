@@ -32,11 +32,7 @@ pub fn run() -> Result<Report, &'static str> {
     let umip = cpu::umip_enabled();
     // Warm-up: the first process allocates scheduler and heap structures
     // that stay allocated; measure leaks only after it.
-    #[cfg(feature = "pantufa")]
-    crate::console::debug_print(format_args!("[proc] user self-test warmup starting\n"));
     run_to_fault(TestProgram::NullRead).map_err(|_| "could not start a user process")?;
-    #[cfg(feature = "pantufa")]
-    crate::console::debug_print(format_args!("[proc] user self-test warmup complete\n"));
     settle();
     let free_before = pmm::stats().free_frames;
     let (gs_ok_before, gs_bad_before) = crate::arch::x86_64::swapgs_checks();

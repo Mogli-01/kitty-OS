@@ -18,7 +18,8 @@ const FRAME_MS: u64 = 0;
 static SPLASH: SpinLock<BootSplash> = SpinLock::new(BootSplash::new());
 
 pub(super) fn show() {
-    console::debug_print(format_args!("[pantufa] worker started\n"));
+    #[cfg(feature = "selftest-pantufa-overrun")]
+    console::debug_print(format_args!("[pantufa] overrun pacing self-test enabled\n"));
     if time::tick_rate().is_none() {
         return;
     }
@@ -50,7 +51,6 @@ fn play(fb: &mut FramebufferLease) -> Option<(u64, u64)> {
         height: fb.height(),
         pitch: fb.pitch(),
     };
-    console::debug_print(format_args!("[pantufa] scene prepared\n"));
     let start = time::monotonic_ms()?;
     let mut frames = 0;
     let mut max_cycles = 0;
@@ -60,25 +60,20 @@ fn play(fb: &mut FramebufferLease) -> Option<(u64, u64)> {
         let (stages, ready) = bootstage::progress();
         let before = cpu::rdtsc();
         let frame = SPLASH.lock().draw(&mut canvas, elapsed, stages, ready);
-        if frames == 0 {
-            console::debug_print(format_args!("[pantufa] first frame drawn\n"));
-        }
         fb.with_pixels_mut(|pixels| present_bgra(&canvas, frame.brightness, pixels, target))
             .ok()?;
-        if frames == 0 {
-            console::debug_print(format_args!("[pantufa] first frame presented\n"));
-        }
         frames += 1;
         max_cycles = max_cycles.max(cpu::rdtsc().wrapping_sub(before));
         if frame.finished {
             return Some((frames, max_cycles));
         }
+        // Drawing holds preemption guards. When a frame overruns its
+        // budget, sleep_ms(0) does not yield; a busy renderer could then
+        // starve the boot thread waiting to mark the animation ready.
+        crate::sched::yield_now();
         let next_frame = now.saturating_add(FRAME_MS);
         if !time::sleep_ms(next_frame.saturating_sub(time::monotonic_ms()?)) {
             return None;
-        }
-        if frames == 1 {
-            console::debug_print(format_args!("[pantufa] first wait completed\n"));
         }
     }
 }

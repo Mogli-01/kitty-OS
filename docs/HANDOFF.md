@@ -3171,3 +3171,33 @@ Formato:
 - **Próximo passo** — recolher o ponto de paragem com os marcadores
   na CI, corrigir o bloqueio de arranque e repetir a matriz afetada.
   Retomar a integração do #148 só depois de validação verde.
+
+
+### [2026-11-30] — CODEX (cedência de CPU nas frames de arranque)
+
+- **Causa e correção** — desenhar uma frame pode ultrapassar os 40 ms
+  previstos. A espera passa então a zero; `sleep_ms(0)` retorna sem
+  ceder. Como os guards de desenho impedem preempção, o renderer
+  podia ocupar o CPU até uma interrupção cair fora desses guards,
+  deixando o arranque preso antes do warmup de processos. Pantufa
+  e o splash simples cedem agora explicitamente após cada frame,
+  com os guards já largados.
+- **Regressão** — `selftest-pantufa-overrun` força intervalo zero.
+  Antes da correção, em `458bce3`, BIOS release no QEMU 8.2.2 com
+  relógio por instruções ficou no warmup e terminou por timeout de
+  60 s. Com a cedência, o mesmo ensaio completou o arranque e a
+  animação. A CI conserva o cenário normal e acrescenta a regressão
+  nos dois firmwares; em BIOS usa `-icount shift=3,align=off,sleep=off`.
+- **Testes locais** — Pantufa normal e intervalo zero passaram em
+  BIOS/UEFI debug/release no QEMU 10.0.13; intervalo zero em BIOS
+  release no QEMU 8.2.2. Passaram a shell release com Pantufa e
+  quatro CPUs em BIOS e UEFI, incluindo teclado e ficheiro initrd.
+  A árvore final repetiu o ensaio com relógio por instruções.
+  Passaram fmt, Clippy do workspace com todos os alvos, Clippy do
+  kernel com todas as features, actionlint e diff.
+- **Estado** — correção local concluída para atualizar o #149;
+  CI do novo head e integração ainda pendentes. O #148 será
+  atualizado com a correção antes de repetir os checks afetados.
+- **Proteções** — sem unsafe ou dependências novas. Marcadores
+  provisórios de diagnóstico removidos. O contrato do worker em
+  INTERFACES.md exige cedência também quando não resta tempo de espera.
