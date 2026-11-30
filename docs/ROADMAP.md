@@ -169,8 +169,8 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Tarefa | Dono | Estado |
 |---|---|---|
 | Syscalls de buffers partilhados: criar, mapear, partilhar por handle, com direitos (READ/WRITE/MAP/TRANSFER) | CLAUDE | FEITO (12a, D-074, #159): `mem_create`, `mem_map`, `mem_unmap`, `mem_size`; handle só de leitura dá páginas só de leitura. Ring 3 com dois processos verificado localmente em BIOS/UEFI debug/release, 1/4 CPUs; reserva física atómica na integração (#160). Na Fase 15, a quota por utilizador tem de contar também os objetos mantidos vivos só por mapeamentos |
-| Canais de mensagens (mensagens pequenas copiadas + transferência de handles: o handle sai do emissor, exige `TRANSFER`, e os direitos só podem diminuir; D-058) | CLAUDE | TODO |
-| DESEMPENHO: medir a latência de ida e volta de uma mensagem em ciclos | CLAUDE | TODO |
+| Canais de mensagens (mensagens pequenas copiadas + transferência de handles: o handle sai do emissor, exige `TRANSFER`, e os direitos só podem diminuir; D-058) | CLAUDE | FEITO (12b, D-075): `channel_create`, `channel_send`, `channel_recv`; verificado em Ring 3 com receptor bloqueado, transferência de um MEMORY e kill |
+| DESEMPENHO: medir a latência de ida e volta de uma mensagem em ciclos | CLAUDE | FEITO (12c): medida em Ring 3 em cada arranque (`[ipc] latency`). Base no QEMU TCG, release: ~35 000 ciclos por send + recv no mesmo processo (≈ 5 syscalls nulas) e ~580 000 por ida e volta entre dois processos (≈ 80 syscalls nulas). O TCG não representa o hardware; otimizar só com medições em KVM ou hardware real |
 | Fuzzing das syscalls de memória partilhada e canais | CODEX | TODO |
 
 ## Fase 13 — Compositor / gestor de janelas (user space)
@@ -178,9 +178,9 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 |---|---|---|
 | Protocolo compositor ↔ aplicações (mensagens, buffers, eventos) em `docs/INTERFACES.md` | CLAUDE | FEITO (especificação, D-077): ligações pelo `init` com nome confiável, mensagens de tamanho exato, buffers MEMORY sem `WRITE` para o compositor, double buffering com `RELEASE`/`FRAME_DONE`, compositor que nunca bloqueia. Implementação: Codex |
 | Foco, encaminhamento do input e "secure attention key" (combinação de teclas que só o compositor vê) | CLAUDE | Regras especificadas (D-077): foco só por ação do utilizador, rato pelo retângulo com captura durante o clique, Ctrl+Alt+Del nunca entregue, barra de topo confiável. A implementar no compositor (Codex); revisão minha na "Revisão de segurança do compositor" |
-| Kernel para o compositor: esperar em vários objetos (input + canais), `clock_now` e 128 mapeamentos de MEMORY por processo | CLAUDE | TODO (pré-requisito do compositor final, D-077). Quotas de MEMORY e de canais por processo na Fase 15, antes de aplicações não confiáveis |
 | Composição das janelas, cursor, cliques | CODEX | Composição com alfa, cursor por software e seleção por ordem das janelas em revisão. Encaminhamento de cliques pendente |
 | Redesenhar só as zonas alteradas (dirty rectangles) | CODEX | Registo e apresentação parcial em revisão no ramo `codex/zonas-alteradas` |
+| Kernel para o compositor: esperar em vários objetos, `clock_now` e 128 mapeamentos de MEMORY por processo | CLAUDE | FEITO (D-078): `object_wait` (CHANNEL e INPUT, máscara, timeout, kill) e `clock_now`, verificados em Ring 3 em cada arranque. Quotas por processo na Fase 15 |
 | Revisão de segurança do compositor (isolamento entre janelas, ver SECURITY.md) | CLAUDE | TODO |
 
 ## Fase 14 — Toolkit e aplicações

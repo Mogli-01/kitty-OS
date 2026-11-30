@@ -89,7 +89,10 @@ fn wait_for(mut done: impl FnMut() -> bool) -> bool {
     let start = cpu::rdtsc();
     while !done() {
         if cpu::rdtsc().wrapping_sub(start) > TIMEOUT {
-            return false;
+            // A worker can finish after the condition check, including
+            // while this CPU is descheduled. Confirm its state at the
+            // deadline before reporting that progress stopped.
+            return done();
         }
         yield_now();
     }
