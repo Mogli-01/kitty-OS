@@ -1,6 +1,7 @@
 #![no_main]
 
-use kitty_gfx::font::TrueTypeFont;
+use kitty_gfx::font::{TrueTypeFont, TrueTypeRasterizer};
+use kitty_gfx::{Canvas, Color, Point};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|bytes: &[u8]| {
@@ -17,4 +18,20 @@ fuzz_target!(|bytes: &[u8]| {
     }
     let arbitrary = u16::from_be_bytes([bytes[4], bytes[5]]);
     let _ = font.outline(arbitrary);
+    if let Some(index) = font.glyph_index('A') {
+        let mut pixels = [0; 32 * 32 * 4];
+        let mut canvas = Canvas::new(&mut pixels, 32, 32, 32 * 4).unwrap();
+        let mut raster = TrueTypeRasterizer::<128, 256>::new();
+        let result = raster.draw(
+            &mut canvas,
+            font,
+            index,
+            Point { x: 0, y: 24 },
+            24,
+            Color::rgb(255, 255, 255),
+        );
+        if result.is_err() {
+            assert!(pixels.iter().all(|&pixel| pixel == 0));
+        }
+    }
 });

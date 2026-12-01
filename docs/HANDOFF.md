@@ -3884,3 +3884,13 @@ Formato:
   fuzzing do leitor com AddressSanitizer.
 - **Integração** — faltam a descodificação dos pontos e o desenho no
   framebuffer. O leitor não executa instruções de hinting.
+
+### [2026-12-01] — CODEX (Fase 10, rasterização TrueType)
+
+- **Feito** — contornos simples TrueType desenhados no Canvas BGRA
+  com escala, linha de base, recorte, curvas quadráticas e vazios.
+  Uma falha de formato ou de capacidade deixa a superfície intacta.
+- **Validação** — testes host e Miri, Clippy do crate e alvo
+  freestanding. O alvo de fuzzing passou a exercitar o desenho.
+- **Integração** — assenta no #197. Faltam glifos compostos e
+  as métricas horizontais para desenhar sequências de texto.

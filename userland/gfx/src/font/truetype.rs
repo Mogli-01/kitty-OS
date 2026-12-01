@@ -1,6 +1,9 @@
 //! Borrowed TrueType outline table views for standalone sfnt fonts.
 
 mod cmap;
+mod raster;
+
+pub use raster::{RasterError, TrueTypeRasterizer};
 
 use cmap::UnicodeMap;
 
@@ -131,11 +134,7 @@ impl<'a> TrueTypeFont<'a> {
 
     /// Returns the header and outline bytes for a nonempty glyph.
     pub fn outline(self, index: u16) -> Option<TrueTypeOutline<'a>> {
-        let width = self.offset_width;
-        let offset = usize::from(index) * width;
-        let start = glyph_offset(self.offsets.get(offset..offset + width)?)?;
-        let end = glyph_offset(self.offsets.get(offset + width..offset + 2 * width)?)?;
-        let data = self.outlines.get(start..end)?;
+        let data = self.glyph_bytes(index)?;
         let (_, outline) = data.split_at_checked(10)?;
         let contour_count = u16_at(data, 0)? as i16;
         let bounds = [
@@ -149,6 +148,14 @@ impl<'a> TrueTypeFont<'a> {
             bounds,
             data: outline,
         })
+    }
+
+    fn glyph_bytes(self, index: u16) -> Option<&'a [u8]> {
+        let width = self.offset_width;
+        let offset = usize::from(index) * width;
+        let start = glyph_offset(self.offsets.get(offset..offset + width)?)?;
+        let end = glyph_offset(self.offsets.get(offset + width..offset + 2 * width)?)?;
+        self.outlines.get(start..end)
     }
 }
 

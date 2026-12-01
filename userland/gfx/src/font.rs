@@ -7,7 +7,7 @@ mod psf2;
 mod truetype;
 
 pub use psf2::{Psf2Error, Psf2Font};
-pub use truetype::{TrueTypeError, TrueTypeFont, TrueTypeOutline};
+pub use truetype::{RasterError, TrueTypeError, TrueTypeFont, TrueTypeOutline, TrueTypeRasterizer};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {

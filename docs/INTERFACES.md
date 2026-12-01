@@ -1446,8 +1446,14 @@ sectores nem publica um segundo mount de disco.
 A versão 12 tem precedência. Os offsets dos glifos são validados
 contra a tabela de contornos. O índice zero é reservado ao glifo de
 substituição. `outline` devolve a geometria do cabeçalho e os bytes
-originais do contorno, quando presentes. A descodificação dos pontos
-e a rasterização ficam para a camada de desenho.
+originais do contorno, quando presentes.
+
+`TrueTypeRasterizer::draw` descodifica um glifo simples e desenha-o num
+`Canvas` BGRA na posição da linha de base e no tamanho em píxeis por em
+pedidos. Suporta curvas quadráticas, pontos implícitos e interiores
+definidos pela orientação dos contornos. O chamador dimensiona o
+armazenamento de trabalho. Um erro de formato ou capacidade deixa o
+`Canvas` intacto. A função ignora hinting e recusa glifos compostos.
 
 ### Protocolo de janelas: compositor ↔ aplicações (Fase 13, D-077) — DESENHO
 Fornece: CLAUDE (especificação). Implementa: CODEX: o compositor, a biblioteca do cliente e um crate partilhado de codificação (por exemplo `kitty-wm-proto`, com fuzzing), com **tipos separados** para o canal de controlo e para os canais de cliente, para não se poderem confundir.

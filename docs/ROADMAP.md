@@ -145,7 +145,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Tarefa | Dono | Estado |
 |---|---|---|
 | Biblioteca gráfica em user space: píxeis, retângulos, linhas, blit | CODEX | FEITO. Primitivas BGRA8888 integradas em `main` com o #64. |
-| Fontes bitmap, depois PSF e TrueType simples | CODEX | Fonte bitmap, leitor PSF2 e fuzzing da geometria integrados com o #64 (inclui #54 e #66). TrueType: tabelas, índice Unicode e limites dos glifos implementados. Descodificação dos contornos e rasterização pendentes. |
+| Fontes bitmap, depois PSF e TrueType simples | CODEX | Fonte bitmap, leitor PSF2 e fuzzing da geometria integrados com o #64 (inclui #54 e #66). TrueType: tabelas, índice Unicode e limites dos glifos implementados. Contornos simples desenhados em BGRA. Métricas e glifos compostos pendentes. |
 | Double buffering | CODEX | FEITO. Dois buffers com apresentação total ou parcial integrados com o #64. |
 | Framebuffer mapeado com write-combining (usa a API de PAT da Fase 3) | CODEX | FEITO (#135 e #136). A CI verifica as páginas ativas e o PAT em QEMU. Mapeamento em user space e revogação por `DISPLAY` integrados. Ensaio em hardware físico pendente. |
 | Ecrã de arranque: lease do framebuffer, `time::monotonic_ms`, progresso do arranque e thread de splash (#87) | CLAUDE | FEITO |

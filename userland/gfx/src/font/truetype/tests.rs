@@ -4,6 +4,10 @@ use self::std::vec::Vec;
 use super::*;
 
 fn sfnt(cmap: &[u8], long_offsets: bool) -> Vec<u8> {
+    sfnt_with_glyph(cmap, long_offsets, &[0, 1, 0xff, 0xfe, 0, 2, 0, 8, 0, 9])
+}
+
+pub(super) fn sfnt_with_glyph(cmap: &[u8], long_offsets: bool, glyf: &[u8]) -> Vec<u8> {
     let mut head = [0; 54];
     head[12..16].copy_from_slice(&0x5f0f_3cf5_u32.to_be_bytes());
     head[18..20].copy_from_slice(&2048_u16.to_be_bytes());
@@ -11,15 +15,20 @@ fn sfnt(cmap: &[u8], long_offsets: bool) -> Vec<u8> {
     let mut maxp = [0; 32];
     maxp[1] = 1;
     maxp[5] = 3;
-    let short = [0, 0, 0, 0, 0, 5, 0, 5];
-    let long = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 10];
-    let loca: &[u8] = if long_offsets { &long } else { &short };
-    let glyf = [0, 1, 0xff, 0xfe, 0, 2, 0, 8, 0, 9];
+    let mut loca = Vec::new();
+    for offset in [0, 0, glyf.len(), glyf.len()] {
+        if long_offsets {
+            loca.extend_from_slice(&(offset as u32).to_be_bytes());
+        } else {
+            assert!(offset.is_multiple_of(2));
+            loca.extend_from_slice(&((offset / 2) as u16).to_be_bytes());
+        }
+    }
     let tables: [(&[u8; 4], &[u8]); 5] = [
         (b"head", &head),
         (b"maxp", &maxp),
-        (b"loca", loca),
-        (b"glyf", &glyf),
+        (b"loca", &loca),
+        (b"glyf", glyf),
         (b"cmap", cmap),
     ];
     let mut offset = 12 + 16 * tables.len();
@@ -37,7 +46,7 @@ fn sfnt(cmap: &[u8], long_offsets: bool) -> Vec<u8> {
     file
 }
 
-fn bmp_table() -> Vec<u8> {
+pub(super) fn bmp_table() -> Vec<u8> {
     let words: [u16; 23] = [
         4,
         46,
