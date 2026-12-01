@@ -4,6 +4,34 @@ use crate::arch::x86_64::pci::{ConfigError, PciAddress, read_config};
 
 pub fn enumerate() -> Result<usize, ConfigError> {
     let mut count = 0;
+    walk(|address, header| {
+        count += 1;
+        #[cfg(not(feature = "selftest-pci-enumeration"))]
+        let _ = (address, header);
+        #[cfg(feature = "selftest-pci-enumeration")]
+        crate::kprintln!(
+            "[pci] {:02x}:{:02x}.{} class {:02x}:{:02x}",
+            address.bus,
+            address.device,
+            address.function,
+            header.class,
+            header.subclass
+        );
+        #[cfg(any(feature = "selftest-virtio-blk-pci", feature = "virtio-block"))]
+        if header.is_virtio_block() {
+            crate::console::debug_print(format_args!(
+                "[pci] virtio-blk device ID {:04x}\n",
+                header.device_id,
+            ));
+            probe_virtio_block(address);
+        }
+    })?;
+    Ok(count)
+}
+
+pub(super) fn walk(
+    visit: impl FnMut(kitty_pci::Address, kitty_pci::Header),
+) -> Result<(), ConfigError> {
     kitty_pci::enumerate(
         |address, bytes| {
             let address = PciAddress::new(address.bus, address.device, address.function)?;
@@ -13,30 +41,8 @@ pub fn enumerate() -> Result<usize, ConfigError> {
                 Err(error) => Err(error),
             }
         },
-        |address, header| {
-            count += 1;
-            #[cfg(not(feature = "selftest-pci-enumeration"))]
-            let _ = (address, header);
-            #[cfg(feature = "selftest-pci-enumeration")]
-            crate::kprintln!(
-                "[pci] {:02x}:{:02x}.{} class {:02x}:{:02x}",
-                address.bus,
-                address.device,
-                address.function,
-                header.class,
-                header.subclass
-            );
-            #[cfg(any(feature = "selftest-virtio-blk-pci", feature = "virtio-block"))]
-            if header.is_virtio_block() {
-                crate::console::debug_print(format_args!(
-                    "[pci] virtio-blk device ID {:04x}\n",
-                    header.device_id,
-                ));
-                probe_virtio_block(address);
-            }
-        },
-    )?;
-    Ok(count)
+        visit,
+    )
 }
 
 #[cfg(any(feature = "selftest-virtio-blk-pci", feature = "virtio-block"))]

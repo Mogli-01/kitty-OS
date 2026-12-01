@@ -3554,6 +3554,17 @@ Formato:
   main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
   por processo continuam nas etapas seguintes. Hardware real não testado.
 
+### [2026-11-30] — CODEX (frames repetidas do Pantufa)
+
+- **Feito** — o renderer reutiliza a apresentação enquanto o relógio,
+  o progresso e a prontidão forem iguais à última frame. Continua a
+  ceder CPU mesmo quando a frame é repetida.
+- **Validação local** — QEMU UEFI release passou o ensaio de intervalo
+  zero, com o arranque concluído antes da animação. Passou também a
+  entrega à shell em Ring 3 com quatro CPUs.
+- **Integração** — complemento à issue #90. Sem dependências, memória
+  de imagem adicional ou código `unsafe`. A ligação ao login gráfico
+  acompanha a implementação dessa interface.
 ### [2026-11-30] — CODEX (prazo do autoteste SMP)
 
 - **Feito** — antes de declarar timeout, o autoteste volta a ler a
@@ -3859,6 +3870,32 @@ Formato:
   - a assinatura não protege contra quem controla a imagem de arranque (sem Secure Boot), e não está ligada ao nome do programa;
   - no Windows a chave é gerada pelo PowerShell, e o ficheiro fica só com acesso do utilizador (`icacls`).
 - **A seguir (meu):** Argon2id (RFC 9106), para a chave do disco encriptado.
+
+### [2026-11-30] — CODEX (leituras FAT32 com montagem partilhada)
+
+- **Feito** — as leituras de um ficheiro partilhado usam posições
+  registadas durante a validação da cadeia. Uma posição por cada 128
+  clusters limita a procura inicial a 127 ligações FAT. Leituras
+  sequenciais reutilizam a última posição publicada num par atómico.
+- **Validação local** — 15 testes FAT32 e 13 VFS no host e em Miri.
+  O teste de um ficheiro fragmentado conta acessos à FAT em leituras
+  sequenciais e por offset. No QEMU UEFI debug com quatro CPUs,
+  passaram os testes dos handles de disco em Ring 3, incluindo o EOF
+  e a revogação. Fmt e Clippy do workspace passaram.
+- **Integração** — correção da issue #164. Mantém o acesso concorrente
+  sem lock sobre I/O, a validação integral na abertura e a montagem
+  só de leitura. Sem `unsafe` ou dependências adicionais.
+
+### [2026-12-01] — CODEX (Fase 9, descoberta AHCI)
+
+- **Feito** — o autoteste descobre o controlador AHCI por classe PCI
+  e lê as portas implementadas para localizar uma ligação SATA ATA.
+  A descoberta de portas não escreve nos registos e salta ATAPI.
+- **Validação** — testes host e Miri, Clippy, leitura GPT/FAT32 de
+  um disco sintético na porta 3 de um segundo controlador e ensaio
+  da ausência de disco.
+- **Integração** — a posse permanente, a seleção do disco de produção
+  e a entrega ao VFS continuam em aberto (#201).
 
 ### [2026-11-30] — CODEX (descodificação D-077)
 
