@@ -1448,12 +1448,19 @@ contra a tabela de contornos. O índice zero é reservado ao glifo de
 substituição. `outline` devolve a geometria do cabeçalho e os bytes
 originais do contorno, quando presentes.
 
-`TrueTypeRasterizer::draw` descodifica um glifo simples e desenha-o num
-`Canvas` BGRA na posição da linha de base e no tamanho em píxeis por em
-pedidos. Suporta curvas quadráticas, pontos implícitos e interiores
-definidos pela orientação dos contornos. O chamador dimensiona o
-armazenamento de trabalho. Um erro de formato ou capacidade deixa o
-`Canvas` intacto. A função ignora hinting e recusa glifos compostos.
+`TrueTypeRasterizer::draw` desenha um glifo num `Canvas` BGRA na linha de
+base e no tamanho em píxeis por em pedidos. Suporta curvas quadráticas,
+pontos implícitos e componentes posicionados por coordenadas com
+deslocamento ou transformação linear. O processamento de componentes tem
+profundidade e quantidade limitadas. O chamador dimensiona os buffers
+de trabalho. Um erro de formato ou capacidade deixa o `Canvas` intacto.
+A rasterização ignora hinting. Componentes alinhados por índices de ponto
+são recusados com `RasterError::PointAttachedComponent`.
+`TrueTypeFont::horizontal_metrics` fornece o avanço e a margem esquerda
+das tabelas `hhea` e `hmtx`, nas unidades da fonte.
+
+[Contornos OpenType](https://learn.microsoft.com/en-us/typography/opentype/spec/glyf) ·
+[Métricas horizontais](https://learn.microsoft.com/en-us/typography/opentype/spec/hmtx)
 
 ### Protocolo de janelas: compositor ↔ aplicações (Fase 13, D-077) — DESENHO
 Fornece: CLAUDE (especificação). Implementa: CODEX: o compositor, a biblioteca do cliente e um crate partilhado de codificação (por exemplo `kitty-wm-proto`, com fuzzing), com **tipos separados** para o canal de controlo e para os canais de cliente, para não se poderem confundir.

@@ -1,20 +1,25 @@
 //! Unhinted, aliased TrueType rasterization using caller-owned scratch.
 
+mod composite;
 mod simple;
 
+use self::composite::{COORDINATE_SCALE, Components, Transform};
 use self::simple::GlyphPoint;
 use super::TrueTypeFont;
 use crate::{Canvas, Color, Point, Rect};
 
 const SUBPIXEL: i64 = 256;
 const HALF: i64 = SUBPIXEL / 2;
+const MAX_COMPONENT_DEPTH: u8 = 8;
+const MAX_GLYPH_RECORDS: usize = 128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RasterError {
     InvalidSize,
     InvalidGlyph,
     InvalidOutline,
-    CompositeGlyph,
+    PointAttachedComponent,
+    ComponentLimit,
     ScratchTooSmall,
 }
 
@@ -55,40 +60,89 @@ impl<const POINTS: usize, const EDGES: usize> TrueTypeRasterizer<POINTS, EDGES> 
         if pixels_per_em == 0 {
             return Err(RasterError::InvalidSize);
         }
-        let bytes = font.glyph_bytes(index).ok_or(RasterError::InvalidGlyph)?;
+        let mut outline = OutlineBuilder {
+            font,
+            points: &mut self.points,
+            edges: Edges {
+                storage: &mut self.edges,
+                len: 0,
+            },
+            baseline,
+            scale: i128::from(pixels_per_em) * i128::from(SUBPIXEL),
+            remaining: MAX_GLYPH_RECORDS,
+        };
+        outline.collect(index, Transform::IDENTITY, 0)?;
+        fill(
+            canvas,
+            &outline.edges.storage[..outline.edges.len],
+            &mut self.crossings,
+            color,
+        );
+        Ok(())
+    }
+}
+
+struct OutlineBuilder<'a, 'font> {
+    font: TrueTypeFont<'font>,
+    points: &'a mut [GlyphPoint],
+    edges: Edges<'a>,
+    baseline: Point,
+    scale: i128,
+    remaining: usize,
+}
+
+impl OutlineBuilder<'_, '_> {
+    fn collect(&mut self, index: u16, transform: Transform, depth: u8) -> Result<(), RasterError> {
+        if depth > MAX_COMPONENT_DEPTH || self.remaining == 0 {
+            return Err(RasterError::ComponentLimit);
+        }
+        self.remaining -= 1;
+        let bytes = self
+            .font
+            .glyph_bytes(index)
+            .ok_or(RasterError::InvalidGlyph)?;
         if bytes.is_empty() {
             return Ok(());
         }
-        let outline = font.outline(index).ok_or(RasterError::InvalidOutline)?;
-        let contours =
-            usize::try_from(outline.contour_count).map_err(|_| RasterError::CompositeGlyph)?;
-        if contours == 0 {
+        let outline = self
+            .font
+            .outline(index)
+            .ok_or(RasterError::InvalidOutline)?;
+        if outline.contour_count < 0 {
+            let mut components = Components::new(outline.data);
+            while let Some(component) = components.next()? {
+                self.collect(
+                    component.glyph,
+                    transform.compose(component.transform),
+                    depth + 1,
+                )?;
+            }
             return Ok(());
         }
-        let (ends, points) = simple::decode(outline.data, contours, &mut self.points)?;
-        let scale = i64::from(pixels_per_em) * SUBPIXEL;
-        let em = i64::from(font.units_per_em());
-        let project = |point: GlyphPoint| Vertex {
-            x: i64::from(baseline.x) * SUBPIXEL + i64::from(point.xy[0]) * scale / em,
-            y: i64::from(baseline.y) * SUBPIXEL - i64::from(point.xy[1]) * scale / em,
-        };
+        if outline.contour_count == 0 {
+            return Ok(());
+        }
 
-        let mut edges = Edges {
-            storage: &mut self.edges,
-            len: 0,
+        let (ends, points) =
+            simple::decode(outline.data, outline.contour_count as usize, self.points)?;
+        let em = i128::from(self.font.units_per_em()) * i128::from(COORDINATE_SCALE);
+        let project = |point: GlyphPoint| {
+            // The component depth and F2Dot14 range keep the projected
+            // values within i64 even at the largest supported pixel size.
+            let [x, y] = transform
+                .map(point.xy)
+                .map(|value| (i128::from(value) * self.scale / em) as i64);
+            Vertex {
+                x: i64::from(self.baseline.x) * SUBPIXEL + x,
+                y: i64::from(self.baseline.y) * SUBPIXEL - y,
+            }
         };
         let mut begin = 0;
         for &end in ends {
             let end = usize::from(u16::from_be_bytes(end)) + 1;
-            edges.contour(&points[begin..end], project)?;
+            self.edges.contour(&points[begin..end], project)?;
             begin = end;
         }
-        fill(
-            canvas,
-            &edges.storage[..edges.len],
-            &mut self.crossings,
-            color,
-        );
         Ok(())
     }
 }
