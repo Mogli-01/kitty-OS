@@ -347,7 +347,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore = "Ed25519 takes minutes under Miri; run natively and in kitty-crypto")]
+    #[cfg_attr(
+        miri,
+        ignore = "Ed25519 takes minutes under Miri; run natively and in kitty-crypto"
+    )]
     fn trailer_layout_matches_the_kernel_format() {
         let k = key(7);
         let elf = b"\x7fELF and some bytes".to_vec();
@@ -367,7 +370,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore = "Ed25519 takes minutes under Miri; run natively and in kitty-crypto")]
+    #[cfg_attr(
+        miri,
+        ignore = "Ed25519 takes minutes under Miri; run natively and in kitty-crypto"
+    )]
     fn refuses_non_elf_and_double_signing() {
         let k = key(9);
         assert!(k.sign(b"#!/bin/sh").is_err());
@@ -385,7 +391,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore = "Ed25519 takes minutes under Miri; run natively and in kitty-crypto")]
+    #[cfg_attr(
+        miri,
+        ignore = "Ed25519 takes minutes under Miri; run natively and in kitty-crypto"
+    )]
     fn the_self_test_key_is_recognised() {
         let digest = sha512::sha512(b"kitty-os throwaway signed-image test key");
         let mut seed = [0u8; 32];
