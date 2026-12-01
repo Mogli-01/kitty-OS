@@ -25,6 +25,10 @@ pub struct Report {
     pub umip: bool,
     /// Average TSC cycles of a null system call, measured in ring 3.
     pub syscall_cycles: u64,
+    /// Average TSC cycles of a channel send + non-blocking receive in one
+    /// process, and of a round trip between two processes (Phase 12c).
+    /// `None` while the boot screen runs.
+    pub ipc_cycles: Option<(u64, u64)>,
 }
 
 /// Runs the self-test. `Err` names the first check that failed.
@@ -33,6 +37,9 @@ pub fn run() -> Result<Report, &'static str> {
     // Warm-up: the first process allocates scheduler and heap structures
     // that stay allocated; measure leaks only after it.
     run_to_fault(TestProgram::NullRead).map_err(|_| "could not start a user process")?;
+    // Also part of the warm-up: its 16 MiB object and 64 channels grow
+    // the kernel heap, which keeps the pages for later allocations.
+    quotas()?;
     settle();
     let free_before = pmm::stats().free_frames;
     let (gs_ok_before, gs_bad_before) = crate::arch::x86_64::swapgs_checks();
@@ -100,6 +107,19 @@ pub fn run() -> Result<Report, &'static str> {
     random()?;
     aslr()?;
     let shared_before = shared_memory()?;
+    let channels_before = channels()?;
+    object_waits()?;
+    super::signed::selftest()?;
+    exec_signatures()?;
+    audit_log()?;
+    // With the boot screen drawing, every round trip can wait a whole
+    // frame: the numbers would mean nothing and `test-shell --pantufa`
+    // would time out (security review of 12c).
+    let ipc_cycles = if crate::bootstage::splash_running() {
+        None
+    } else {
+        Some(ipc_latency()?)
+    };
     if !super::fs::selftest_paths() {
         return Err("open_at accepted a path that leaves its directory");
     }
@@ -118,6 +138,9 @@ pub fn run() -> Result<Report, &'static str> {
     ) {
         return Err("shared memory pages outlived every handle and mapping");
     }
+    if !wait_until(|| super::channel::live() == channels_before, 1_000_000) {
+        return Err("channels outlived every endpoint");
+    }
     if pmm::stats().free_frames != free_before {
         return Err("frames leaked by dead processes");
     }
@@ -126,6 +149,7 @@ pub fn run() -> Result<Report, &'static str> {
         preemption_tested,
         umip,
         syscall_cycles,
+        ipc_cycles,
     })
 }
 
@@ -288,6 +312,7 @@ fn timer_running() -> bool {
 
 use super::elf::{ElfError, Image, build_test_elf};
 use super::handles::{Object, Rights};
+use super::signed::VerifiedImage;
 use super::spawn::{Grant, SPAWN_COPY, SPAWN_MOVE, SpawnFailure};
 
 const RW: u32 = 4 | 2;
@@ -427,7 +452,9 @@ pub fn spawn_rules() -> Result<(), &'static str> {
         rights,
         flags,
     };
-    let try_spawn = |grants: &[Grant]| super::spawn::spawn(&parent, &image, grants).map(|_| ());
+    let try_spawn = |grants: &[Grant]| {
+        super::spawn::spawn(&parent, VerifiedImage::kernel_built(&image), grants).map(|_| ())
+    };
     if try_spawn(&[g(weak, 1, SPAWN_COPY)]) != Err(SpawnFailure::Perm) {
         return Err("SPAWN_COPY without DUP was accepted");
     }
@@ -445,7 +472,11 @@ pub fn spawn_rules() -> Result<(), &'static str> {
     }
     // A failing image after valid grants: the parent keeps everything.
     let before = parent.handles().lock().len();
-    let refused = super::spawn::spawn(&parent, b"not an elf", &[g(0, 1, SPAWN_MOVE)]);
+    let refused = super::spawn::spawn(
+        &parent,
+        VerifiedImage::kernel_built(b"not an elf"),
+        &[g(0, 1, SPAWN_MOVE)],
+    );
     if !matches!(refused, Err(SpawnFailure::Elf(_)))
         || parent.handles().lock().len() != before
         || parent.handles().lock().get(0).is_err()
@@ -456,7 +487,7 @@ pub fn spawn_rules() -> Result<(), &'static str> {
     // and gets a PROCESS handle instead.
     let (h, child) = super::spawn::spawn(
         &parent,
-        &image,
+        VerifiedImage::kernel_built(&image),
         &[g(0, super::CONSOLE_RIGHTS.bits(), SPAWN_MOVE)],
     )
     .map_err(|_| "a valid spawn failed")?;
@@ -752,6 +783,627 @@ pub fn shared_memory() -> Result<u64, &'static str> {
     drop(reader);
     drop(memory);
     Ok(before)
+}
+
+// --------------------------------------------------------------- 12b ---
+
+/// CHANNEL from ring 3. One process checks every rule (a MEMORY handle
+/// moves with fewer rights and leaves the sender; no rights escalation;
+/// no endpoint of the channel inside itself; size and queue limits;
+/// messages survive the sender's close; `E_CLOSED`). Then a receiver
+/// blocked in `channel_recv` gets a MEMORY handle from another process,
+/// and a process blocked there can be killed. Returns the count of live
+/// channels from before, for `run` to check once the processes are gone.
+pub fn channels() -> Result<usize, &'static str> {
+    use crate::syscall::errno::{
+        E_AGAIN, E_BADHANDLE, E_BUSY, E_CLOSED, E_INVAL, E_PERM, E_TOOBIG,
+    };
+    let before = super::channel::live();
+    let image = |program| {
+        build_test_elf(
+            &[
+                (0x40_0000, RX, test_program(program), 0x1000),
+                (0x40_1000, RW, &[], 0x1000),
+            ],
+            0x40_0000,
+        )
+    };
+    let solo = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::Channels),
+        alloc::vec![(Object::Console, super::CONSOLE_RIGHTS)],
+    )
+    .map_err(|_| "could not start the channel process")?;
+    wait_until(|| solo.status() != Status::Running, 1_000_000);
+    if solo.status() != Status::Exited(11) {
+        return Err("the channel process did not exit(11)");
+    }
+    let w = |i: u64| solo.peek_u64(DATA_BASE + 8 * i).unwrap_or(u64::MAX) as i64;
+    let checks: [(u64, i64, &str); 17] = [
+        (
+            0,
+            1 | (2 << 32),
+            "channel_create did not return handles 1 and 2",
+        ),
+        (1, 3, "mem_create did not return handle 3"),
+        (2, 0, "channel_send with a MEMORY handle failed"),
+        (3, E_BADHANDLE, "a sent handle stayed with the sender"),
+        (
+            4,
+            5 | (1 << 32),
+            "channel_recv did not return 5 bytes and 1 handle",
+        ),
+        (
+            5,
+            (7 << 32) | 5,
+            "the received handle was not MEMORY with READ + MAP",
+        ),
+        (
+            6,
+            E_AGAIN,
+            "a non-blocking recv on an empty channel was not E_AGAIN",
+        ),
+        (7, E_PERM, "a handle was sent with more rights than it had"),
+        (
+            8,
+            (1 << 32) | i64::from(super::CONSOLE_RIGHTS.bits()),
+            "a refused send took the handle",
+        ),
+        (9, E_INVAL, "an endpoint was sent through its own channel"),
+        (10, E_TOOBIG, "a 513-byte message was not E_TOOBIG"),
+        (11, E_AGAIN, "a full queue was not E_AGAIN"),
+        (
+            12,
+            super::channel::QUEUE as i64,
+            "the queue did not hold exactly QUEUE messages",
+        ),
+        (
+            13,
+            E_TOOBIG,
+            "a message larger than the buffer was not E_TOOBIG",
+        ),
+        (15, 1, "a queued message was lost when the sender closed"),
+        (
+            17,
+            E_CLOSED,
+            "recv with the peer closed and nothing queued was not E_CLOSED",
+        ),
+        (18, E_CLOSED, "send to a closed peer was not E_CLOSED"),
+    ];
+    for (slot, want, why) in checks {
+        if w(slot) != want {
+            return Err(why);
+        }
+    }
+    if w(14) != 0 || w(16) != 0 {
+        return Err("closing an endpoint failed");
+    }
+    // Cycles cannot form, and closing a chain does not hang.
+    if w(19) != 0 || w(20) != 0 || w(22) != 0 {
+        return Err("a legal send in the chain test failed");
+    }
+    if w(21) != E_BUSY {
+        return Err("a channel was sent to an endpoint in flight");
+    }
+    if w(23) != E_BUSY {
+        return Err("an endpoint holding queued channels was sent");
+    }
+    if w(24) != 0 {
+        return Err("closing the head of a chain failed");
+    }
+    if solo.peek_u64(DATA_BASE + 0x400) != Some(0x6f_6c6c_6568) {
+        return Err("the message body did not arrive");
+    }
+
+    // Two processes: the receiver blocks first, then gets a MEMORY handle.
+    let (a, b) = super::channel::selftest_pair().ok_or("no channel")?;
+    let memory = Arc::new(
+        crate::mm::shared::SharedMemory::new(1, super::RESERVE_FRAMES)
+            .map_err(|_| "no shared memory object")?,
+    );
+    let receiver = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::ChannelReceiver),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(b), super::channel::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the channel receiver")?;
+    // Wait for the real condition (never a fixed number of yields: with
+    // the boot splash running, each yield can cost a whole frame).
+    let waiting = |p: &Process| p.channel_wait.lock().is_some();
+    if !wait_until(|| waiting(&receiver), 1_000_000) || receiver.status() != Status::Running {
+        return Err("the channel receiver did not block");
+    }
+    let sender = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::ChannelSender),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(a), super::channel::RIGHTS),
+            (Object::Memory(memory), super::memory::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the channel sender")?;
+    wait_until(
+        || sender.status() != Status::Running && receiver.status() != Status::Running,
+        1_000_000,
+    );
+    let r = |i: u64| receiver.peek_u64(DATA_BASE + 8 * i).unwrap_or(u64::MAX);
+    if sender.status() != Status::Exited(13) || receiver.status() != Status::Exited(12) {
+        return Err("the channel sender or receiver did not finish");
+    }
+    if r(0) != 2 | (1 << 32) || r(2) != 0x4348_414E_4E45_4C21 {
+        return Err("the blocked receiver did not get the message and the MEMORY");
+    }
+
+    // Killed while blocked in channel_recv.
+    let (c, d) = super::channel::selftest_pair().ok_or("no channel")?;
+    let stuck = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::ChannelReceiver),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(d), super::channel::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the stuck receiver")?;
+    if !wait_until(|| waiting(&stuck), 1_000_000) {
+        return Err("the stuck receiver did not block");
+    }
+    stuck.kill();
+    if !wait_until(|| stuck.status() == Status::Killed, 1_000_000) {
+        return Err("a process blocked in channel_recv could not be killed");
+    }
+    drop(c);
+    drop((solo, sender, receiver, stuck));
+    Ok(before)
+}
+
+// ------------------------------------------------- 13 (kernel side) ---
+
+/// `clock_now` and `object_wait` from ring 3 (D-078): polling, masks over
+/// two channels, a closed peer counts as readable, a 50 ms timeout that
+/// really waits (with a timer), the error paths; then a process blocked on
+/// two channels is woken by a send from another process with the right
+/// mask, and a process blocked forever can be killed.
+/// The executable path of `/sbin/init` and `process_spawn` (D-084): an
+/// unsigned ELF, a file shorter than a trailer and an image signed with
+/// another key (the `[sign]` test key, which no kernel trusts) are all
+/// refused, and map to `E_BADSIG`. An unsigned file is refused after
+/// reading **only** its last 80 bytes, before the whole file is read.
+pub fn exec_signatures() -> Result<(), &'static str> {
+    use super::signed::{SignatureError, TRAILER_LEN};
+    use super::{ExecError, read_executable_from};
+    use core::cell::Cell;
+
+    let elf = build_test_elf(
+        &[(0x40_0000, RX, test_program(TestProgram::ElfMain), 0x1000)],
+        0x40_0000,
+    );
+    fn slice_reader<'a>(
+        data: &'a [u8],
+        reads: &'a Cell<usize>,
+    ) -> impl Fn(u64, &mut [u8]) -> Option<usize> + 'a {
+        move |offset, out| {
+            reads.set(reads.get() + 1);
+            let start = usize::try_from(offset).ok()?;
+            let src = data.get(start..start.checked_add(out.len())?)?;
+            out.copy_from_slice(src);
+            Some(out.len())
+        }
+    }
+    let reads = Cell::new(0usize);
+    let reader = |data| slice_reader(data, &reads);
+    let badsig = |r: Result<super::signed::Verified, ExecError>| match r {
+        Err(e) => crate::syscall::exec_errno(e) == crate::syscall::errno::E_BADSIG,
+        Ok(_) => false,
+    };
+
+    let unsigned = read_executable_from(elf.len(), reader(&elf));
+    if !matches!(
+        unsigned,
+        Err(ExecError::Signature(SignatureError::Unsigned))
+    ) {
+        return Err("an unsigned ELF was not refused as unsigned");
+    }
+    if reads.get() != 1 {
+        return Err("an unsigned ELF was read in full before being refused");
+    }
+    if !badsig(read_executable_from(elf.len(), reader(&elf))) {
+        return Err("an unsigned ELF did not give E_BADSIG");
+    }
+    let tiny = &elf[..TRAILER_LEN - 1];
+    if !badsig(read_executable_from(tiny.len(), reader(tiny))) {
+        return Err("a file shorter than a trailer did not give E_BADSIG");
+    }
+    // Correctly formed and signed, but with a key this kernel does not
+    // trust: refused after the full verification.
+    let foreign = super::signed::test_image();
+    let refused = read_executable_from(foreign.len(), reader(foreign));
+    if !matches!(
+        refused,
+        Err(ExecError::Signature(
+            SignatureError::Invalid | SignatureError::NoTrustedKey
+        ))
+    ) || !badsig(read_executable_from(foreign.len(), reader(foreign)))
+    {
+        return Err("an image signed with another key was not refused with E_BADSIG");
+    }
+    // A short read of the body is an I/O error, never a partial image.
+    let short = |offset: u64, out: &mut [u8]| {
+        if offset == 0 {
+            Some(out.len() / 2)
+        } else {
+            let start = usize::try_from(offset).ok()?;
+            let src = foreign.get(start..start.checked_add(out.len())?)?;
+            out.copy_from_slice(src);
+            Some(out.len())
+        }
+    };
+    if read_executable_from(foreign.len(), short).err() != Some(ExecError::Io) {
+        return Err("a short read reached the signature check");
+    }
+    Ok(())
+}
+
+pub fn object_waits() -> Result<(), &'static str> {
+    use crate::syscall::errno::{E_BADHANDLE, E_INVAL, E_TOOBIG};
+    let image = |program| {
+        build_test_elf(
+            &[
+                (0x40_0000, RX, test_program(program), 0x1000),
+                (0x40_1000, RW, &[], 0x1000),
+            ],
+            0x40_0000,
+        )
+    };
+    let solo = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::Wait),
+        alloc::vec![(Object::Console, super::CONSOLE_RIGHTS)],
+    )
+    .map_err(|_| "could not start the object_wait process")?;
+    let timer = crate::time::tick_rate().is_some();
+    if timer {
+        // The user test waits for PIT/APIC ticks. A fixed number of
+        // cooperative yields can run out before those ticks are delivered.
+        // Let the timer interrupt an idle CPU between checks and retain a
+        // separate TSC budget, as in the multi-process PIE self-test.
+        let start = cpu::rdtsc();
+        while solo.status() == Status::Running {
+            if cpu::rdtsc().wrapping_sub(start) >= 20_000_000_000 {
+                return Err("the timed object_wait process never finished");
+            }
+            sched::yield_now();
+            if solo.status() == Status::Running {
+                cpu::enable_interrupts_and_halt();
+            }
+        }
+    } else if !wait_until(|| solo.status() != Status::Running, 1_000_000) {
+        return Err("the object_wait process never finished without a timer");
+    }
+    if solo.status() != Status::Exited(14) {
+        return Err("the object_wait process did not exit(14)");
+    }
+    let w = |i: u64| solo.peek_u64(DATA_BASE + 8 * i).unwrap_or(u64::MAX) as i64;
+    if timer && w(0) < 0 {
+        return Err("clock_now failed with a timer running");
+    }
+    let checks: [(u64, i64, &str); 8] = [
+        (1, 0, "object_wait reported an empty channel as ready"),
+        (2, 1, "object_wait missed a queued message"),
+        (3, 0b10, "object_wait gave the wrong mask for two channels"),
+        (6, E_INVAL, "object_wait accepted a CONSOLE handle"),
+        (7, E_TOOBIG, "object_wait accepted 33 objects"),
+        (8, E_BADHANDLE, "object_wait accepted a bad handle"),
+        (9, 1, "a closed peer was not reported as readable"),
+        (10, 1 << 31, "object_wait missed the last of 32 handles"),
+    ];
+    for (slot, want, why) in checks {
+        if w(slot) != want {
+            return Err(why);
+        }
+    }
+    if timer {
+        if w(4) != 0 || w(5) < 40_000_000 {
+            return Err("a 50 ms object_wait did not wait for its timeout");
+        }
+    } else if w(4) != E_INVAL {
+        return Err("a finite timeout was accepted without a timer");
+    }
+
+    // Blocked on two channels; a send on the second wakes it.
+    let (x0, x1) = super::channel::selftest_pair().ok_or("no channel")?;
+    let (a, b) = super::channel::selftest_pair().ok_or("no channel")?;
+    let waiter = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::Waiter),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(x1), super::channel::RIGHTS),
+            (Object::Channel(b), super::channel::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the waiter")?;
+    // Registered on its process's kill queue = blocked in object_wait.
+    if !wait_until(|| !waiter.kill_wait.is_empty(), 1_000_000) {
+        return Err("the waiter did not block in object_wait");
+    }
+    let memory = Arc::new(
+        crate::mm::shared::SharedMemory::new(1, super::RESERVE_FRAMES)
+            .map_err(|_| "no shared memory object")?,
+    );
+    let sender = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::ChannelSender),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(a), super::channel::RIGHTS),
+            (Object::Memory(memory), super::memory::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the sender")?;
+    wait_until(
+        || waiter.status() != Status::Running && sender.status() != Status::Running,
+        1_000_000,
+    );
+    if waiter.status() != Status::Exited(32) {
+        return Err("object_wait was not woken with the second channel's bit");
+    }
+
+    // Blocked forever on channels nobody writes: kill must end it.
+    let (y0, y1) = super::channel::selftest_pair().ok_or("no channel")?;
+    let (z0, z1) = super::channel::selftest_pair().ok_or("no channel")?;
+    let stuck = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::Waiter),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(y1), super::channel::RIGHTS),
+            (Object::Channel(z1), super::channel::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the stuck waiter")?;
+    if !wait_until(|| !stuck.kill_wait.is_empty(), 1_000_000) {
+        return Err("the stuck waiter did not block in object_wait");
+    }
+    stuck.kill();
+    if !wait_until(|| stuck.status() == Status::Killed, 1_000_000) {
+        return Err("a process blocked in object_wait could not be killed");
+    }
+    drop((x0, y0, z0, solo, waiter, sender, stuck));
+    Ok(())
+}
+
+// ---------------------------------------------------------------- 15 ---
+
+/// The audit log (D-080): the ring rules, then from ring 3 a refused call
+/// is recorded with the caller's pid and syscall number and read back
+/// through an AUDIT handle; `audit_read` refuses other objects, and a bad
+/// buffer consumes nothing.
+pub fn audit_log() -> Result<(), &'static str> {
+    use crate::audit::{Kind, RECORD_BYTES};
+    use crate::syscall::errno::{E_FAULT, E_INVAL, E_PERM};
+    crate::audit::selftest()?;
+    let reader = crate::audit::selftest_reader();
+    let process = super::spawn::spawn_test_from_kernel(
+        &build_test_elf(
+            &[
+                (0x40_0000, RX, test_program(TestProgram::Audit), 0x1000),
+                (0x40_1000, RW, &[], 0x1000),
+            ],
+            0x40_0000,
+        ),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Audit(Arc::clone(&reader)), crate::audit::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the audit process")?;
+    wait_until(|| process.status() != Status::Running, 1_000_000);
+    if process.status() != Status::Exited(15) {
+        return Err("the audit process did not exit(15)");
+    }
+    let w = |at: u64| process.peek_u64(DATA_BASE + at).unwrap_or(u64::MAX);
+    if w(8) as i64 != E_PERM {
+        return Err("a write through a read-only CONSOLE was not refused");
+    }
+    if w(24) as i64 != E_INVAL || w(32) as i64 != E_FAULT {
+        return Err("audit_read accepted a CONSOLE handle or a bad buffer");
+    }
+    let n = w(0);
+    if n == 0 || n > 16 {
+        return Err("audit_read returned nothing after a refused call");
+    }
+    let pid = process.pid();
+    let mut mine = (0..n).any(|i| {
+        let at = 0x200 + i * RECORD_BYTES as u64;
+        let ids = w(at + 16);
+        let what = w(at + 24);
+        ids as u32 == pid && what as u16 == Kind::CapDenied as u16 && (what >> 32) as u32 == 5
+    });
+    // Other CPUs may have recorded more than 16 events meanwhile: keep
+    // reading (the faulted read above must not have consumed it either).
+    let mut out = [crate::audit::Record {
+        seq: 0,
+        time_ns: 0,
+        pid: 0,
+        uid: 0,
+        kind: Kind::Lost,
+        object: 0,
+        result: 0,
+        count: 0,
+    }; crate::audit::MAX_READ];
+    let mut next_seq = w(0x200 + (n - 1) * RECORD_BYTES as u64) + 1;
+    for _ in 0..64 {
+        let (got, commit) = reader.peek(&mut out);
+        if got == 0 {
+            break;
+        }
+        if out[0].seq < next_seq {
+            return Err("audit_read returned records that were not consumed");
+        }
+        mine |= out
+            .iter()
+            .take(got)
+            .any(|r| r.pid == pid && r.kind == Kind::CapDenied && r.object == 5);
+        next_seq = out[got - 1].seq + 1;
+        reader.commit(commit);
+    }
+    if !mine {
+        return Err("the refused call was not in the audit log with its pid");
+    }
+    drop((process, reader));
+    Ok(())
+}
+
+/// Quotas per group (D-079), on a real process of an application group
+/// (as `init`'s children get): it can fill its MEMORY and channel quotas,
+/// then is refused while the system still has room; an object keeps its
+/// charge after leaving the creator's table and gives it back when it
+/// dies; and a child spawned by `init` gets a group of its own.
+pub fn quotas() -> Result<(), &'static str> {
+    use crate::security::quota::{self, Quota, Resource};
+    use crate::syscall::errno::E_NOMEM;
+    quota::selftest()?;
+    let space = crate::mm::uspace::UserSpace::new().map_err(|_| "no address space")?;
+    let app = Process::new_for_test(
+        space,
+        super::handles::HandleTable::new(),
+        Quota::for_child(&Quota::root())
+            .charge(Resource::Processes, 1)
+            .ok_or("no process slot for the application")?,
+    )
+    .ok_or("could not create the application process")?;
+    let group = Arc::clone(app.quota());
+
+    // MEMORY: the whole quota in one object, then not one page more.
+    let full = quota::MEMORY_PAGES * crate::mm::addr::PAGE_SIZE;
+    let big = app
+        .mem_create(full)
+        .map_err(|_| "a MEMORY object of the whole quota was refused")?;
+    if crate::mm::shared::total_pages() >= crate::mm::shared::MAX_TOTAL_PAGES {
+        return Err("the system MEMORY limit was reached before the quota");
+    }
+    if app.mem_create(1) != Err(E_NOMEM) {
+        return Err("a MEMORY page past the quota was accepted");
+    }
+    // Out of the creator's table (as a transfer does), still charged.
+    let big = u32::try_from(big).map_err(|_| "bad MEMORY handle")?;
+    let moved = app
+        .handles()
+        .lock()
+        .take(big)
+        .map_err(|_| "no MEMORY handle")?;
+    if group.used(Resource::MemoryPages) != quota::MEMORY_PAGES {
+        return Err("a MEMORY object lost its charge when it left its creator");
+    }
+    drop(moved);
+    if group.used(Resource::MemoryPages) != 0 {
+        return Err("a dropped MEMORY object kept its quota");
+    }
+
+    // Channels: the whole quota, then one more is refused.
+    let mut pairs = alloc::vec::Vec::new();
+    pairs
+        .try_reserve_exact(quota::CHANNELS as usize)
+        .map_err(|_| "no memory for the test")?;
+    for _ in 0..quota::CHANNELS {
+        pairs.push(
+            app.channel_create()
+                .map_err(|_| "a channel within the quota was refused")?,
+        );
+    }
+    if super::channel::live() >= super::channel::MAX_CHANNELS {
+        return Err("the system channel limit was reached before the quota");
+    }
+    if app.channel_create() != Err(E_NOMEM) {
+        return Err("a channel past the quota was accepted");
+    }
+    // Closing one end keeps the channel (and its charge); both free it.
+    let mut closed = alloc::vec::Vec::new();
+    closed
+        .try_reserve_exact(pairs.len() * 2)
+        .map_err(|_| "no memory for the test")?;
+    {
+        let mut table = app.handles().lock();
+        for &pair in &pairs {
+            for h in [pair as u32, (pair >> 32) as u32] {
+                closed.push(table.take(h).map_err(|_| "no channel handle")?);
+            }
+        }
+    }
+    drop(closed);
+    if group.used(Resource::Channels) != 0 {
+        return Err("closed channels kept their quota");
+    }
+    drop(app);
+
+    // A child spawned by a kernel-started process (`init`) gets its own
+    // group, which cannot hand out new ones.
+    let parent = Process::from_test_image(test_program(TestProgram::NullRead))
+        .map_err(|_| "could not create the parent")?;
+    let image = build_test_elf(
+        &[(0x40_0000, RX, test_program(TestProgram::NullRead), 0x1000)],
+        0x40_0000,
+    );
+    let (_, child) = super::spawn::spawn(&parent, VerifiedImage::kernel_built(&image), &[])
+        .map_err(|_| "could not spawn the child")?;
+    let own = !Arc::ptr_eq(parent.quota(), child.quota()) && !child.quota().delegates();
+    // Ended and reaped before the caller counts free frames (security
+    // review of D-079: a late reap would look like a leak).
+    let ended = wait_until(|| child.status() != Status::Running, 1_000_000);
+    drop((parent, child));
+    settle();
+    if !ended {
+        return Err("the quota test's child never ended");
+    }
+    if !own {
+        return Err("a child of init shares init's quota group");
+    }
+    Ok(())
+}
+
+// --------------------------------------------------------------- 12c ---
+
+/// IPC latency, measured in ring 3 with `rdtsc` (Phase 12c): 1000 send +
+/// non-blocking receive on one process's own channel, then 1000 round
+/// trips with a second process that blocks in `channel_recv` and answers.
+/// Returns the average cycles of each. On several CPUs the two processes
+/// may run on different CPUs (the wake-up then crosses CPUs).
+pub fn ipc_latency() -> Result<(u64, u64), &'static str> {
+    let image = |program| {
+        build_test_elf(
+            &[
+                (0x40_0000, RX, test_program(program), 0x1000),
+                (0x40_1000, RW, &[], 0x1000),
+            ],
+            0x40_0000,
+        )
+    };
+    let (a, b) = super::channel::selftest_pair().ok_or("no channel")?;
+    let pong = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::Pong),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(b), super::channel::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the pong process")?;
+    let ping = super::spawn::spawn_test_from_kernel(
+        &image(TestProgram::Ping),
+        alloc::vec![
+            (Object::Console, super::CONSOLE_RIGHTS),
+            (Object::Channel(a), super::channel::RIGHTS)
+        ],
+    )
+    .map_err(|_| "could not start the ping process")?;
+    wait_until(
+        || ping.status() != Status::Running && pong.status() != Status::Running,
+        1_000_000,
+    );
+    if ping.status() != Status::Exited(20) {
+        return Err("the ping process failed a channel call");
+    }
+    if pong.status() != Status::Exited(22) {
+        return Err("the pong process did not end with E_CLOSED");
+    }
+    let cycles = |i: u64| ping.peek_u64(DATA_BASE + 8 * i).unwrap_or(0) / 1000;
+    Ok((cycles(0), cycles(1)))
 }
 
 // ---------------------------------------------------------------- 8b ---
