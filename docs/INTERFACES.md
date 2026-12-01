@@ -1099,7 +1099,7 @@ Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, ini
 - **Latência (12c, D-076):** `[ipc] latency: ~N cycles per send + receive in one process, ~M cycles per round trip between two processes`, em cada arranque. É uma medida, não um limite: o teste não falha por valores altos. Com o ecrã de arranque ativo, aparece `[ipc] latency: not measured (boot screen running)`.
 
 ### Programas assinados (Fase 16, D-084) — INSTÁVEL
-Fornece: CLAUDE (`kernel/src/proc/signed.rs`; o assinador no xtask vem no PR seguinte). Usa: CODEX (empacotamento do initrd, programas de user space).
+Fornece: CLAUDE (`kernel/src/proc/signed.rs`, assinador `xtask/src/signing.rs`, assinatura Ed25519 em `kitty-crypto` com a feature `sign`, só no host). Usa: CODEX (empacotamento do initrd, programas de user space).
 - **Formato:** o ficheiro ELF, sem alterações, seguido de um **trailer de 80 bytes**:
 
   | Offset a contar do fim | Bytes | Campo |
@@ -1114,7 +1114,13 @@ Fornece: CLAUDE (`kernel/src/proc/signed.rs`; o assinador no xtask vem no PR seg
   - sem trailer;
   - versão ou campo reservado desconhecidos;
   - assinatura inválida.
-- **Estado:** a verificação existe e é testada em cada arranque (`[sign] self-test passed: …`). **Ainda não é aplicada** no `init` nem no `process_spawn`; isso entra com o assinador do host. Os loaders de ELF ignoram bytes depois dos segmentos, por isso o trailer não muda nada no carregamento.
+- **Estado: APLICADA.** O `/sbin/init` e o `process_spawn` só correm programas assinados com a chave da build. Os loaders de ELF ignoram bytes depois dos segmentos, por isso o trailer não muda nada no carregamento (e o loader do kernel só recebe a parte ELF).
+- **Como assinar** (xtask):
+  - o `shell-initrd`, o `test-shell` e o `test-display` já assinam o `/sbin/init` que empacotam;
+  - **um programa novo no initrd tem de ser assinado** no empacotamento: `crate::signing::sign_file(&caminho)?` depois de o copiar, ou `cargo xtask sign <elf>...` para um initrd feito à mão;
+  - a chave é local: `build/signing/ed25519.seed` (gerada na primeira vez, fora do git), ou o ficheiro indicado por `KITTY_SIGNING_KEY` (um **caminho** para 32 bytes, a semente Ed25519);
+  - o kernel construído pelo xtask embute a chave pública (`KITTY_SIGNING_PUBKEY`, 64 dígitos hex). Um kernel construído sem ela (`cargo build` direto) não confia em chave nenhuma e recusa todos os programas.
+- **Mensagens:** um `init` sem assinatura válida dá `[init] /sbin/init missing or invalid (/sbin/init is not signed with this build's key)`. Um kernel construído sem chave dá `(... this kernel was built without a signing key (build it with cargo xtask))`.
 
 ### Registo de auditoria (Fase 15, D-080) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/audit`). Usa: CODEX (`kitty-syscall`, `init`, a aplicação que mostra o registo).

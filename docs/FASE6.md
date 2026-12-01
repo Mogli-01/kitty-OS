@@ -71,7 +71,7 @@ Princípios:
 | -8 | `E_NOENT` | não existe |
 | -9 | `E_NOSYS` | syscall desconhecida |
 | -10 | `E_TOOBIG` | tamanho acima do limite |
-| -11 | `E_BADSIG` | reservado (Fase 16): imagem sem assinatura válida |
+| -11 | `E_BADSIG` | o programa não está assinado com a chave desta build (Fase 16, D-084): `process_spawn` |
 | -12 | `E_BADIMAGE` | a imagem não é um ELF executável válido (6d) |
 | -13 | `E_IO` | falha de leitura do armazenamento ou metadados do sistema de ficheiros corrompidos |
 | -14 | `E_CLOSED` | a outra ponta do canal está fechada (Fase 12b) |

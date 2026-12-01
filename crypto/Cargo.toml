@@ -3,6 +3,13 @@ name = "kitty-crypto"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
-description = "kitty-OS cryptography (educational, NOT audited): SHA-256, SHA-512, ChaCha20, Poly1305, ChaCha20-Poly1305, Ed25519 verification"
+description = "kitty-OS cryptography (educational, NOT audited): SHA-256, SHA-512, ChaCha20, Poly1305, ChaCha20-Poly1305, Ed25519 (verification; signing with the host-only feature `sign`)"
 
 [dependencies]
+
+[features]
+# Ed25519 signing: only for the host build tool (xtask). The kernel never
+# asks for it, so `cargo xtask` builds the kernel without it; a plain
+# `cargo build --workspace` may unify it into the kernel too (dead code,
+# no secret involved) (D-084).
+sign = []

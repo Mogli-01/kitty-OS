@@ -212,7 +212,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 |---|---|---|
 | Biblioteca de criptografia própria (crate `kitty-crypto`, educativa e não auditada, D-056/D-066): SHA-256, SHA-512, ChaCha20, Poly1305, o AEAD ChaCha20-Poly1305 e a verificação Ed25519 FEITOS (vetores FIPS 180-4 / RFC 8439 / RFC 8032, D-081 a D-083); falta o Argon2id. Vetores e CI em `tests/crypto/` (#80) | CLAUDE | EM CURSO |
 | CSPRNG sobre RDRAND/RDSEED + entropia (feito na Fase 8a) | CLAUDE | FEITO |
-| Binários assinados: o ELF loader recusa programas sem uma assinatura Ed25519 válida (`E_BADSIG`), com um modo de desenvolvimento explícito para testes | CLAUDE | EM CURSO (D-084): formato do trailer e verificação no kernel FEITOS, com autoteste `[sign]`. Falta assinar no host (xtask, chave local por máquina) e ligar a recusa no `init` e no `process_spawn`. Sem modo sem assinatura (decisão do Rodrigo) |
+| Binários assinados: o ELF loader recusa programas sem uma assinatura Ed25519 válida (`E_BADSIG`), com um modo de desenvolvimento explícito para testes | CLAUDE | FEITO (D-084): trailer de 80 bytes, verificação no kernel, assinatura Ed25519 em tempo constante no host, chave local por máquina no xtask, recusa com `E_BADSIG` no `init` e no `process_spawn`. Sem modo sem assinatura (decisão do Rodrigo) |
 | Ferramenta no xtask para gerar chaves e assinar o kernel e os programas (a chave privada nunca entra no repositório) | CODEX | TODO |
 | Camada de disco encriptado no sistema de ficheiros: password pedida no arranque, chave derivada com Argon2id | CODEX | Implementação pendente. Fuzzing do formato listado em `tests/fuzz-targets.md` |
 

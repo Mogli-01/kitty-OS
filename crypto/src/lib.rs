@@ -37,6 +37,15 @@ pub fn wipe(secret: &mut [u8]) {
     core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
 }
 
+/// [`wipe`] for 64-bit words (scalar limbs that held a secret).
+pub(crate) fn wipe_words(secret: &mut [u64]) {
+    for w in secret.iter_mut() {
+        *w = 0;
+    }
+    core::hint::black_box(&*secret);
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+}
+
 /// Compares two byte strings in time that depends only on their length
 /// (never on where they differ). Returns whether they are equal.
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {

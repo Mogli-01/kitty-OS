@@ -110,6 +110,7 @@ pub fn run() -> Result<Report, &'static str> {
     let channels_before = channels()?;
     object_waits()?;
     super::signed::selftest()?;
+    exec_signatures()?;
     audit_log()?;
     // With the boot screen drawing, every round trip can wait a whole
     // frame: the numbers would mean nothing and `test-shell --pantufa`
@@ -311,6 +312,7 @@ fn timer_running() -> bool {
 
 use super::elf::{ElfError, Image, build_test_elf};
 use super::handles::{Object, Rights};
+use super::signed::VerifiedImage;
 use super::spawn::{Grant, SPAWN_COPY, SPAWN_MOVE, SpawnFailure};
 
 const RW: u32 = 4 | 2;
@@ -450,7 +452,9 @@ pub fn spawn_rules() -> Result<(), &'static str> {
         rights,
         flags,
     };
-    let try_spawn = |grants: &[Grant]| super::spawn::spawn(&parent, &image, grants).map(|_| ());
+    let try_spawn = |grants: &[Grant]| {
+        super::spawn::spawn(&parent, VerifiedImage::kernel_built(&image), grants).map(|_| ())
+    };
     if try_spawn(&[g(weak, 1, SPAWN_COPY)]) != Err(SpawnFailure::Perm) {
         return Err("SPAWN_COPY without DUP was accepted");
     }
@@ -468,7 +472,11 @@ pub fn spawn_rules() -> Result<(), &'static str> {
     }
     // A failing image after valid grants: the parent keeps everything.
     let before = parent.handles().lock().len();
-    let refused = super::spawn::spawn(&parent, b"not an elf", &[g(0, 1, SPAWN_MOVE)]);
+    let refused = super::spawn::spawn(
+        &parent,
+        VerifiedImage::kernel_built(b"not an elf"),
+        &[g(0, 1, SPAWN_MOVE)],
+    );
     if !matches!(refused, Err(SpawnFailure::Elf(_)))
         || parent.handles().lock().len() != before
         || parent.handles().lock().get(0).is_err()
@@ -479,7 +487,7 @@ pub fn spawn_rules() -> Result<(), &'static str> {
     // and gets a PROCESS handle instead.
     let (h, child) = super::spawn::spawn(
         &parent,
-        &image,
+        VerifiedImage::kernel_built(&image),
         &[g(0, super::CONSOLE_RIGHTS.bits(), SPAWN_MOVE)],
     )
     .map_err(|_| "a valid spawn failed")?;
@@ -956,6 +964,86 @@ pub fn channels() -> Result<usize, &'static str> {
 /// really waits (with a timer), the error paths; then a process blocked on
 /// two channels is woken by a send from another process with the right
 /// mask, and a process blocked forever can be killed.
+/// The executable path of `/sbin/init` and `process_spawn` (D-084): an
+/// unsigned ELF, a file shorter than a trailer and an image signed with
+/// another key (the `[sign]` test key, which no kernel trusts) are all
+/// refused, and map to `E_BADSIG`. An unsigned file is refused after
+/// reading **only** its last 80 bytes, before the whole file is read.
+pub fn exec_signatures() -> Result<(), &'static str> {
+    use super::signed::{SignatureError, TRAILER_LEN};
+    use super::{ExecError, read_executable_from};
+    use core::cell::Cell;
+
+    let elf = build_test_elf(
+        &[(0x40_0000, RX, test_program(TestProgram::ElfMain), 0x1000)],
+        0x40_0000,
+    );
+    fn slice_reader<'a>(
+        data: &'a [u8],
+        reads: &'a Cell<usize>,
+    ) -> impl Fn(u64, &mut [u8]) -> Option<usize> + 'a {
+        move |offset, out| {
+            reads.set(reads.get() + 1);
+            let start = usize::try_from(offset).ok()?;
+            let src = data.get(start..start.checked_add(out.len())?)?;
+            out.copy_from_slice(src);
+            Some(out.len())
+        }
+    }
+    let reads = Cell::new(0usize);
+    let reader = |data| slice_reader(data, &reads);
+    let badsig = |r: Result<super::signed::Verified, ExecError>| match r {
+        Err(e) => crate::syscall::exec_errno(e) == crate::syscall::errno::E_BADSIG,
+        Ok(_) => false,
+    };
+
+    let unsigned = read_executable_from(elf.len(), reader(&elf));
+    if !matches!(
+        unsigned,
+        Err(ExecError::Signature(SignatureError::Unsigned))
+    ) {
+        return Err("an unsigned ELF was not refused as unsigned");
+    }
+    if reads.get() != 1 {
+        return Err("an unsigned ELF was read in full before being refused");
+    }
+    if !badsig(read_executable_from(elf.len(), reader(&elf))) {
+        return Err("an unsigned ELF did not give E_BADSIG");
+    }
+    let tiny = &elf[..TRAILER_LEN - 1];
+    if !badsig(read_executable_from(tiny.len(), reader(tiny))) {
+        return Err("a file shorter than a trailer did not give E_BADSIG");
+    }
+    // Correctly formed and signed, but with a key this kernel does not
+    // trust: refused after the full verification.
+    let foreign = super::signed::test_image();
+    let refused = read_executable_from(foreign.len(), reader(foreign));
+    if !matches!(
+        refused,
+        Err(ExecError::Signature(
+            SignatureError::Invalid | SignatureError::NoTrustedKey
+        ))
+    ) || !badsig(read_executable_from(foreign.len(), reader(foreign)))
+    {
+        return Err("an image signed with another key was not refused with E_BADSIG");
+    }
+    // A short read of the body is an I/O error, never a partial image.
+    let short = |offset: u64, out: &mut [u8]| {
+        if offset == 0 {
+            Some(out.len() / 2)
+        } else {
+            let start = usize::try_from(offset).ok()?;
+            let src = foreign.get(start..start.checked_add(out.len())?)?;
+            out.copy_from_slice(src);
+            Some(out.len())
+        }
+    };
+    if read_executable_from(foreign.len(), short).err() != Some(ExecError::Io) {
+        return Err("a short read reached the signature check");
+    }
+    Ok(())
+}
+
 pub fn object_waits() -> Result<(), &'static str> {
     use crate::syscall::errno::{E_BADHANDLE, E_INVAL, E_TOOBIG};
     let image = |program| {
@@ -1253,8 +1341,8 @@ pub fn quotas() -> Result<(), &'static str> {
         &[(0x40_0000, RX, test_program(TestProgram::NullRead), 0x1000)],
         0x40_0000,
     );
-    let (_, child) =
-        super::spawn::spawn(&parent, &image, &[]).map_err(|_| "could not spawn the child")?;
+    let (_, child) = super::spawn::spawn(&parent, VerifiedImage::kernel_built(&image), &[])
+        .map_err(|_| "could not spawn the child")?;
     let own = !Arc::ptr_eq(parent.quota(), child.quota()) && !child.quota().delegates();
     // Ended and reaped before the caller counts free frames (security
     // review of D-079: a late reap would look like a leak).
