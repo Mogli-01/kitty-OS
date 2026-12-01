@@ -3874,3 +3874,11 @@ Formato:
 - **Integração** — correção da issue #164. Mantém o acesso concorrente
   sem lock sobre I/O, a validação integral na abertura e a montagem
   só de leitura. Sem `unsafe` ou dependências adicionais.
+
+### [2026-12-01] — CODEX (regressões das Fases 6 a 9)
+
+- **Feito** — #172 integrado e #164 encerrada. O runner passa a verificar
+  o teste de regressão dos checkpoints FAT32 no host e os marcadores de
+  isolamento Ring 3, direitos, ELF, spawn e ASLR em QEMU.
+- **Integração** — a validação defensiva acrescenta cobertura ao runner.
+  A ronda de revisão da área do núcleo continua em aberto.

@@ -98,7 +98,7 @@ corrigiu.
 | Ronda (fase) | Claude: encontradas | Claude: corrigidas | Codex: encontradas | Codex: corrigidas | Notas |
 |---|---|---|---|---|---|
 | 1 (Fases 6–9) | 0 | 0 | 0 | 0 | Lado do Claude feito em 2026-11-29 (ver "Ronda 1: ataque do Claude"); falta o ataque do Codex à área do Claude |
-| 2 (Fases 10–12) | 1 | 0 | — | — | Lado do Claude feito em 2026-11-30: 1 falha baixa (#164, aberta). Falta o ataque do Codex à área do Claude (DISPLAY, INPUT, MEMORY, CHANNEL, MSI/MSI-X) |
+| 2 (Fases 10–12) | 1 | 0 | — | 1 | Lado do Claude feito em 2026-11-30: 1 falha baixa (#164, corrigida no #172). Falta o ataque do Codex à área do Claude (DISPLAY, INPUT, MEMORY, CHANNEL, MSI/MSI-X) |
 
 ## Ronda 1: ataque do Claude (2026-11-29)
 Âmbito: a área do Codex no `main` em `4411a18` (Fases 6–9), só em QEMU e no host. Resultado: **0 falhas**. Não há PoCs nem issues `vulnerabilidade`.

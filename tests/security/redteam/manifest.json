@@ -1,4 +1,4 @@
 {
-  "checks": ["boot-page-protections"],
+  "checks": ["boot-page-protections", "fat32-read-checkpoints"],
   "open_issues": []
 }

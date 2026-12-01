@@ -1,4 +1,4 @@
-"""Run reviewed QEMU protection checks and validate their issue register."""
+"""Run reviewed protection checks and validate their issue register."""
 
 import argparse
 import json
@@ -13,8 +13,17 @@ CHECKS = {
         "cargo", "xtask", "test", "--release",
         "--expect", "[mm] W^X audit:",
         "--expect", "0 writable+executable, 0 user pages in kernel half",
+        "--expect", "[proc] user-mode self-test passed:",
+        "--expect", "[syscall] self-test passed:",
+        "--expect", "[proc] ELF loader and process_spawn self-test passed:",
+        "--expect", "[aslr] self-test passed:",
+    ),
+    "fat32-read-checkpoints": (
+        "cargo", "test", "--locked", "-p", "kitty-fat32", "--lib",
+        "tests::shared_file_reuses_cluster_positions_for_reads_and_seeks", "--", "--exact",
     ),
 }
+FAT32_TEST_LINE = "test tests::shared_file_reuses_cluster_positions_for_reads_and_seeks ... ok"
 
 
 def load_checks():
@@ -58,8 +67,18 @@ def main():
         failed = []
         for check in checks:
             try:
-                subprocess.run(CHECKS[check], cwd=ROOT, check=True, timeout=180)
-            except (OSError, subprocess.SubprocessError) as error:
+                if check == "fat32-read-checkpoints":
+                    result = subprocess.run(
+                        CHECKS[check], cwd=ROOT, check=False, timeout=180,
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                    )
+                    print(result.stdout, end="", flush=True)
+                    result.check_returncode()
+                    if FAT32_TEST_LINE not in result.stdout.splitlines():
+                        raise ValueError("the FAT32 regression did not run")
+                else:
+                    subprocess.run(CHECKS[check], cwd=ROOT, check=True, timeout=180)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
                 failed.append(check)
                 print(f"{check}: FALHA ({error})", flush=True)
             else:
