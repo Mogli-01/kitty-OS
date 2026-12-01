@@ -21,14 +21,18 @@ use crate::arch::x86_64::usermode;
 use crate::mm::paging::MapError;
 use crate::mm::uspace::{UserPerm, UserSpace};
 use crate::sched::{self, SpawnError};
+use crate::security::quota::{Charge, Quota, Resource};
 use crate::sync::SpinLock;
 
+pub mod channel;
 mod display;
 pub mod elf;
 pub mod fs;
 pub mod handles;
 mod memory;
+pub mod signed;
 pub mod spawn;
+pub mod wait;
 
 use handles::{HandleTable, Object, Rights};
 
@@ -97,6 +101,17 @@ pub struct Process {
     exit_code: AtomicI32,
     /// Its handles (D-051). Never held across a user copy or a block.
     handles: SpinLock<HandleTable>,
+    /// The channel its thread is blocked on in `channel_recv`, so `kill`
+    /// can wake it (Phase 12b).
+    channel_wait: crate::sync::IrqSpinLock<Option<Arc<channel::Channel>>>,
+    /// Woken by `kill`, so a thread in `object_wait` gives up.
+    kill_wait: crate::sched::wait::WaitQueue,
+    /// Its quota group (Phase 15, D-079): what `mem_create` and
+    /// `channel_create` charge.
+    quota: Arc<Quota>,
+    /// This process's slot in its group's process quota (released with
+    /// the `Process`, D-079).
+    _slot: Charge,
 }
 
 static NEXT_PID: AtomicU32 = AtomicU32::new(1);
@@ -148,22 +163,34 @@ impl Process {
         handles
             .insert(Object::Console, CONSOLE_RIGHTS)
             .map_err(|_| ProcError::Map(MapError::OutOfMemory))?;
-        Self::create(space, handles, true).ok_or(ProcError::Map(MapError::OutOfMemory))
+        let slot = Quota::root()
+            .charge(Resource::Processes, 1)
+            .ok_or(ProcError::Map(MapError::OutOfMemory))?;
+        Self::create(space, handles, true, slot).ok_or(ProcError::Map(MapError::OutOfMemory))
     }
 
     /// A process with `space` and `handles` (nothing runs yet). `None` if
     /// [`MAX_PROCESSES`] processes already exist.
-    pub fn new(space: UserSpace, handles: HandleTable) -> Option<Arc<Self>> {
-        Self::create(space, handles, false)
+    /// `slot` is the process's place in its group's process quota.
+    pub fn new(space: UserSpace, handles: HandleTable, slot: Charge) -> Option<Arc<Self>> {
+        Self::create(space, handles, false, slot)
     }
 
     /// Like [`Process::new`], but the address space survives the process
     /// (self-tests read what it wrote after it ended).
-    pub fn new_for_test(space: UserSpace, handles: HandleTable) -> Option<Arc<Self>> {
-        Self::create(space, handles, true)
+    pub fn new_for_test(space: UserSpace, handles: HandleTable, slot: Charge) -> Option<Arc<Self>> {
+        Self::create(space, handles, true, slot)
     }
 
-    fn create(space: UserSpace, handles: HandleTable, retain_space: bool) -> Option<Arc<Self>> {
+    fn create(
+        space: UserSpace,
+        handles: HandleTable,
+        retain_space: bool,
+        slot: Charge,
+    ) -> Option<Arc<Self>> {
+        // The group's slot was charged by the caller (`spawn::build`
+        // reports a refusal precisely, D-079/D-080).
+        let quota = Arc::clone(slot.quota());
         if LIVE_PROCESSES.fetch_add(1, Ordering::AcqRel) >= MAX_PROCESSES {
             LIVE_PROCESSES.fetch_sub(1, Ordering::AcqRel);
             return None;
@@ -181,6 +208,10 @@ impl Process {
             status: AtomicU32::new(STATUS_RUNNING),
             exit_code: AtomicI32::new(0),
             handles: SpinLock::new(handles),
+            channel_wait: crate::sync::IrqSpinLock::new(None),
+            kill_wait: crate::sched::wait::WaitQueue::new(),
+            quota,
+            _slot: slot,
         }))
     }
 
@@ -215,6 +246,29 @@ impl Process {
     /// Process identifier.
     pub fn pid(&self) -> u32 {
         self.pid
+    }
+
+    /// Records that this process's syscall `number` was refused with
+    /// `E_PERM`, within its group's rate limit (D-080).
+    pub fn audit_denied(&self, number: u32) {
+        let Some(dropped) = self.quota.audit_admit() else {
+            return;
+        };
+        if dropped > 0 {
+            let dropped = u32::try_from(dropped).unwrap_or(u32::MAX);
+            self.audit(crate::audit::Kind::Suppressed, dropped, 0);
+        }
+        self.audit(
+            crate::audit::Kind::CapDenied,
+            number,
+            crate::syscall::errno::E_PERM,
+        );
+    }
+
+    /// Records an audit event caused by this process (D-080).
+    pub fn audit(&self, kind: crate::audit::Kind, object: u32, result: i64) {
+        let result = i32::try_from(result).unwrap_or(i32::MIN);
+        crate::audit::record(self.pid, self.uid, kind, object, result);
     }
 
     /// `(uid, gid)`; both 0 until Phase 15.
@@ -265,6 +319,12 @@ impl Process {
         self.kill.store(true, Ordering::Release);
         crate::console::wake_input_readers();
         crate::input::wake_readers();
+        self.kill_wait.wake_all();
+        // Cloned out of the lock: waking takes the scheduler's lock.
+        let waiting = self.channel_wait.lock().clone();
+        if let Some(channel) = waiting {
+            channel.wake_all();
+        }
     }
 
     /// Whether [`Process::kill`] was called (blocking calls give up).
@@ -275,6 +335,11 @@ impl Process {
     /// Its handle table (short critical sections only).
     pub fn handles(&self) -> &SpinLock<HandleTable> {
         &self.handles
+    }
+
+    /// Its quota group (D-079).
+    pub fn quota(&self) -> &Arc<Quota> {
+        &self.quota
     }
 
     fn end(&self, status: u32) {
@@ -297,6 +362,7 @@ pub fn start(process: &Arc<Process>, name: &'static str) -> Result<sched::Thread
 /// the current thread and records why. Never returns.
 pub fn exit_current_on_fault(vector: u8) -> ! {
     if let Some(process) = sched::current_process() {
+        process.audit(crate::audit::Kind::ProcessFault, u32::from(vector), 0);
         process.release_handles();
         process.end(STATUS_FAULT | u32::from(vector));
         // Drop our reference *before* leaving: `exit` never returns.
@@ -338,10 +404,14 @@ pub fn start_init() -> Result<Arc<Process>, &'static str> {
         Ok(fs::Opened::Dir(_)) => return Err("/sbin/init is a directory"),
         Err(_) => return Err("/sbin/init not found"),
     };
-    let image = read_file(file).map_err(|error| match error {
-        ReadFileError::TooBig => "/sbin/init too big",
-        ReadFileError::NoMemory => "/sbin/init out of memory",
-        ReadFileError::Io => "/sbin/init storage read failed",
+    let image = read_executable(&file).map_err(|error| match error {
+        ExecError::TooBig => "/sbin/init too big",
+        ExecError::NoMemory => "/sbin/init out of memory",
+        ExecError::Io => "/sbin/init storage read failed",
+        ExecError::Signature(signed::SignatureError::NoTrustedKey) => {
+            "this kernel was built without a signing key (build it with cargo xtask)"
+        }
+        ExecError::Signature(_) => "/sbin/init is not signed with this build's key",
     })?;
     // Keep the mandatory handles in their original slots on headless boots.
     let input = crate::input::grant().ok_or("the INPUT grant is already taken")?;
@@ -353,7 +423,12 @@ pub fn start_init() -> Result<Arc<Process>, &'static str> {
     if let Some(grant) = display::grant() {
         objects.push((Object::Display(grant), display::RIGHTS));
     }
-    spawn::spawn_from_kernel(&image, objects).map_err(|e| match e {
+    // The administrator's session reads the audit log (D-080). Its number
+    // depends on DISPLAY: `init` finds it by kind (9) with `handle_info`.
+    if let Some(reader) = crate::audit::grant() {
+        objects.push((Object::Audit(reader), crate::audit::RIGHTS));
+    }
+    spawn::spawn_from_kernel(image.image(), objects).map_err(|e| match e {
         spawn::SpawnFailure::Elf(_) => "invalid ELF image",
         _ => "could not create the process",
     })
@@ -372,30 +447,53 @@ pub fn can_commit(pages: u64) -> bool {
     crate::mm::pmm::stats().free_frames >= pages.saturating_add(RESERVE_FRAMES)
 }
 
+/// Why an executable could not be read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ReadFileError {
+pub enum ExecError {
     TooBig,
     NoMemory,
     Io,
+    /// Not signed with this build's key (`E_BADSIG`, D-084).
+    Signature(signed::SignatureError),
 }
 
-/// Reads a whole immutable file into a fresh buffer. Failed or short
-/// storage reads are never passed to the executable loader.
-pub fn read_file(file: fs::File) -> Result<alloc::vec::Vec<u8>, ReadFileError> {
-    if file.len() > MAX_EXEC_FILE {
-        return Err(ReadFileError::TooBig);
+/// Reads a signed executable into a fresh kernel buffer and verifies it
+/// there (D-084). The trailer is read first, so an unsigned file is
+/// refused before anything is allocated; then the whole file is read and
+/// verified **in the same buffer the loader will use**, so a file that
+/// changes between the two reads can never run unverified bytes. Failed
+/// or short storage reads never reach the loader.
+pub fn read_executable(file: &fs::File) -> Result<signed::Verified, ExecError> {
+    read_executable_from(file.len(), |offset, out| file.read_at(offset, out).ok())
+}
+
+/// [`read_executable`] over any reader (the self-test uses a slice).
+fn read_executable_from(
+    len: usize,
+    read: impl Fn(u64, &mut [u8]) -> Option<usize>,
+) -> Result<signed::Verified, ExecError> {
+    if len > MAX_EXEC_FILE {
+        return Err(ExecError::TooBig);
     }
-    if !can_commit((file.len() as u64).div_ceil(4096)) {
-        return Err(ReadFileError::NoMemory);
+    let start = len
+        .checked_sub(signed::TRAILER_LEN)
+        .ok_or(ExecError::Signature(signed::SignatureError::Unsigned))?;
+    let mut trailer = [0u8; signed::TRAILER_LEN];
+    if read(start as u64, &mut trailer) != Some(trailer.len()) {
+        return Err(ExecError::Io);
+    }
+    signed::check_trailer(&trailer).map_err(ExecError::Signature)?;
+    if !can_commit((len as u64).div_ceil(4096)) {
+        return Err(ExecError::NoMemory);
     }
     let mut buf = alloc::vec::Vec::new();
-    buf.try_reserve_exact(file.len())
-        .map_err(|_| ReadFileError::NoMemory)?;
-    buf.resize(file.len(), 0);
-    if file.read_at(0, &mut buf) != Ok(file.len()) {
-        return Err(ReadFileError::Io);
+    buf.try_reserve_exact(len)
+        .map_err(|_| ExecError::NoMemory)?;
+    buf.resize(len, 0);
+    if read(0, &mut buf) != Some(len) {
+        return Err(ExecError::Io);
     }
-    Ok(buf)
+    signed::verify_trusted(buf).map_err(ExecError::Signature)
 }
 
 impl Drop for Process {

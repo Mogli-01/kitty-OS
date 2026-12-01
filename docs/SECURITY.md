@@ -130,15 +130,17 @@ Estados: **ATIVA** · **PARCIAL** · **PLANEADA**.
 | Sem autoridade ambiente: syscalls "capability-first", sem nomes/caminhos globais, processo novo começa sem handles (D-055, D-058) | apps que acedem a tudo o que o utilizador pode; "confused deputy" | PLANEADA | 6 |
 | Direitos só diminuem (`dup`, transferência por canal); handles com geração | aumentar direitos; usar um handle reciclado | PLANEADA | 6/12 |
 | Filas de IPC limitadas | DoS da memória do kernel por user space | PLANEADA | 12 |
-| Objetos MEMORY: páginas a zeros, direitos READ/MAP/WRITE, NX, limites 16 MiB/objeto e 64 MiB/sistema; reserva física verificada sob o lock da alocação | partilha sem autoridade, escrita por handle só de leitura, consumo concorrente da reserva por objetos partilhados | ATIVA (D-074; quotas por processo pendentes) | 12 |
+| Objetos MEMORY: páginas a zeros, direitos READ/MAP/WRITE, NX, limites 16 MiB/objeto e 64 MiB/sistema; reserva física verificada sob o lock da alocação | partilha sem autoridade, escrita por handle só de leitura, consumo concorrente da reserva por objetos partilhados | ATIVA (D-074; quota de 16 MiB por grupo de processos, D-079) | 12 |
+| Quotas por grupo de processos: MEMORY, canais e processos; cada aplicação lançada pelo `init` num grupo próprio; pool das aplicações com reserva para o `init` | uma aplicação (ou várias juntas) esgotar a memória partilhada, os canais ou os processos do sistema; multiplicar a quota com filhos | ATIVA (D-079) | 15 |
+| Registo de auditoria no kernel: anel fixo, sem endereços do kernel, perda sempre visível (LOST), repetições agrupadas só antes de lidas, recusas limitadas a 32/s por grupo (SUPRIMIDOS); lido só com o handle AUDIT (o `init`) | ações recusadas sem rasto; esconder tentativas num registo já lido; uma aplicação a empurrar os registos dos outros para fora do anel | ATIVA (D-080; eventos de ficheiros, rede e autenticação pendentes) | 15 |
 | Compositor em user space (D-017) | bug no compositor comprometer o kernel | PLANEADA | 13 |
-| Isolamento entre janelas (ver secção abaixo) | ler o ecrã, o input ou os buffers de outra aplicação | PLANEADA | 10–13 |
+| Isolamento entre janelas (ver secção abaixo) | ler o ecrã, o input ou os buffers de outra aplicação | DESENHO (protocolo especificado em INTERFACES.md, D-077; implementação no compositor pendente) | 10–13 |
 | UIDs/GIDs e permissões em ficheiros e processos; sem "root" que salte as verificações (o admin é um conjunto de handles, D-055) | um utilizador ler ou alterar dados de outro; utilizador → admin | PLANEADA | 15 |
 | Registo de auditoria no kernel: só acrescentar, lido só com o handle `AUDIT`, limite por processo, contador de eventos perdidos, sem endereços do kernel | apagar rastos; encher o registo para esconder um ataque | PLANEADA | 15 |
 | Login: passwords guardadas só como Argon2id com sal; tentativas limitadas e auditadas | roubo de passwords; força bruta | PLANEADA | 15 |
 | Crypto própria (crate `kitty-crypto`, `forbid(unsafe)`) com vetores oficiais (FIPS 180-4 e RFC 8439 já; RFC 8032 e RFC 9106 na Fase 16) e tempo constante para segredos (D-056, D-066) | erros de implementação; ataques de timing | PARCIAL (SHA-256 e ChaCha20; educativa, não auditada) | 16 |
 | CSPRNG (ChaCha20) semeado por RDSEED/RDRAND + entropia; sem fonte de hardware de confiança arranca só com jitter e avisa (`weak`) (D-066) | chaves, nonces e ASLR previsíveis | ATIVA (8a) | 16 |
-| ELF loader só aceita programas com assinatura Ed25519 válida; o modo de desenvolvimento é explícito e anunciado no arranque | executar programas alterados ou não confiáveis | PLANEADA | 16 |
+| ELF loader só aceita programas com assinatura Ed25519 válida da chave da própria build (`init` e `process_spawn`, `E_BADSIG`); sem modo de desenvolvimento (D-084) | executar programas alterados ou não confiáveis (ainda não protege contra quem controla a imagem de arranque: não há Secure Boot) | ATIVA | 16 |
 | Disco encriptado (ChaCha20-Poly1305, nonce único por bloco, chave por Argon2id) | ler ou alterar o disco com a máquina desligada | PLANEADA | 16 |
 | Firewall no kernel, entrada nega tudo por defeito, regras por processo/porta/endereço (D-057) | serviços expostos sem querer; apps a falar com a rede sem a capacidade | PLANEADA | 17 |
 | IDS em user space: só pode apertar regras (nunca abrir portas) | scans e floods não detetados; IDS comprometido a abrir o firewall | PLANEADA | 17 |
@@ -148,16 +150,21 @@ Estados: **ATIVA** · **PARCIAL** · **PLANEADA**.
 ## Isolamento entre janelas (Fases 10–13)
 
 Objetivo: uma aplicação gráfica maliciosa não consegue ver nem influenciar
-outra aplicação, nem enganar o utilizador.
+outra aplicação, nem enganar o utilizador. O protocolo que põe estas regras
+em prática está em `docs/INTERFACES.md` ("Protocolo de janelas", D-077):
+ligações só através do `init`, com o nome confiável dado pelo `init`;
+buffers MEMORY sem `WRITE` do lado do compositor; mensagens de tamanho exato,
+em que uma violação desliga o cliente; foco e posição só do compositor;
+Ctrl+Alt+Del como secure attention key.
 
 | Regra | Como é garantida |
 |---|---|
 | Cada aplicação desenha só no **seu** buffer | o buffer é um objeto do kernel; a aplicação tem o handle com `WRITE`, o compositor recebe uma cópia do handle só com `READ`/`MAP`. Mais ninguém tem handle. |
 | Nenhuma aplicação lê o ecrã nem buffers de outras | só o compositor tem a capacidade `DISPLAY` (mapear o framebuffer); não existe syscall de "ler o ecrã". Capturas de ecrã só pelo compositor, com ação explícita do utilizador. |
 | Input só chega à janela com foco | só o compositor tem `INPUT` (D-019) e encaminha cada evento para uma única janela. Não há input global para aplicações (anti-keylogger). |
-| O foco não pode ser roubado | só o compositor muda o foco, como resposta a ações do utilizador (clique, atalho), nunca a pedido livre de uma aplicação. |
-| Secure attention key | uma combinação de teclas é sempre tratada pelo compositor e nunca entregue a aplicações: o utilizador tem sempre forma de chegar a UI confiável. |
-| Sem janelas impostoras / clickjacking | decorações (título, botões) desenhadas pelo compositor, não pela aplicação; janelas transparentes/sobrepostas não recebem cliques destinados a outras. |
+| O foco não pode ser roubado | só o compositor muda o foco, como resposta a ações do utilizador (clique, atalho), nunca a pedido livre de uma aplicação. Uma janela nova de um cliente sem foco vai para o fundo da pilha; o foco nunca passa para outro cliente sem ação do utilizador; as teclas premidas antes de uma troca de foco não chegam à nova janela. |
+| Secure attention key | Ctrl+Alt+Del (código físico) é sempre tratado pelo compositor e nunca entregue a aplicações: o utilizador tem sempre forma de chegar a UI confiável. A barra de topo é só do compositor e mostra o nome confiável (dado pelo `init`) da aplicação com foco. |
+| Sem janelas impostoras / clickjacking | decorações (título, botões) desenhadas pelo compositor, não pela aplicação, com o nome confiável dado pelo `init` sempre completo; títulos sem caracteres Unicode de controlo ou formatação; janelas transparentes/sobrepostas não recebem cliques destinados a outras (teste pelo retângulo); janelas novas sem foco vão para o fundo e uma janela que apareceu ou se mexeu há menos de 500 ms não recebe cliques; o primeiro clique numa janela sem foco só lhe dá o foco; um clique engolido abre uma captura muda (nem um arrasto chega à aplicação). Uma aplicação pode imitar UI confiável **dentro** da sua janela: a garantia é a SAK. |
 | O compositor trata buffers como não confiáveis | os píxeis são só copiados/compostos, nunca interpretados; estruturas lidas de memória partilhada são copiadas primeiro e validadas (contra double fetch/TOCTOU); tamanhos vêm do kernel, não da aplicação. |
 | Recursos libertados ao morrer | quando um processo morre o kernel fecha os seus handles; os frames só são reutilizados (e limpos a zero) quando a última referência desaparece. |
 | Clipboard e arrastar/largar | passam pelo compositor e só por ação explícita do utilizador; a aplicação de destino recebe uma cópia. |

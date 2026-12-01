@@ -1054,8 +1054,8 @@ Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscall
 ### Memória partilhada: objeto MEMORY (Fase 12a, D-074) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: CODEX (`kitty-syscall`, compositor e aplicações).
 - **Syscalls** (tabela em `docs/FASE6.md` §3):
-  - `mem_create(len) -> h` (15): páginas a zeros, `len` arredondado para cima a 4 KiB. O handle tem `READ|WRITE|MAP|TRANSFER|DUP`. `E_INVAL` com 0, `E_TOOBIG` acima de 16 MiB, `E_NOMEM` sem memória ou acima do limite do sistema (64 MiB vivos ao todo);
-  - `mem_map(h, flags) -> endereço` (16): mapeia o objeto inteiro. Exige `READ` e `MAP`; com `flags = 1` o mapeamento é de escrita e exige também `WRITE`. Outros bits de `flags` dão `E_INVAL`. **Nunca é executável.** O endereço é escolhido pelo kernel, a partir de um ponto aleatório por processo, e há sempre uma página de guarda a seguir. No máximo 64 mapeamentos por processo;
+  - `mem_create(len) -> h` (15): páginas a zeros, `len` arredondado para cima a 4 KiB. O handle tem `READ|WRITE|MAP|TRANSFER|DUP`. `E_INVAL` com 0, `E_TOOBIG` acima de 16 MiB, `E_NOMEM` sem memória, acima do limite do sistema (64 MiB vivos ao todo) ou acima da quota do grupo do processo (16 MiB vivos) ou do pool das aplicações (D-079);
+  - `mem_map(h, flags) -> endereço` (16): mapeia o objeto inteiro. Exige `READ` e `MAP`; com `flags = 1` o mapeamento é de escrita e exige também `WRITE`. Outros bits de `flags` dão `E_INVAL`. **Nunca é executável.** O endereço é escolhido pelo kernel, a partir de um ponto aleatório por processo, e há sempre uma página de guarda a seguir. No máximo 128 mapeamentos por processo (o compositor mapeia os buffers de todos os clientes, D-077), e cada objeto só pode estar mapeado uma vez em cada processo (`E_BUSY`);
   - `mem_unmap(addr) -> 0` (17): `addr` tem de ser o início de um mapeamento, senão `E_INVAL`;
   - `mem_size(h) -> bytes` (18): qualquer handle MEMORY.
 - `handle_info` dá o tipo **7** (MEMORY).
@@ -1064,6 +1064,108 @@ Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: C
 - **Vida:** o mapeamento mantém o objeto vivo depois de o handle ser fechado (como num ficheiro mapeado). As páginas voltam ao kernel quando não há handles nem mapeamentos.
 - **Conteúdo não é de confiança:** dois processos podem escrever a mesma página ao mesmo tempo. Quem lê dados de outro processo copia-os primeiro e só depois os valida (nunca valida e depois lê de novo).
 - **Marcador:** `[shm] self-test passed: MEMORY shared between two processes, read-only handle cannot write, every page freed`, em cada arranque.
+
+### Canais de mensagens: objeto CHANNEL (Fase 12b, D-075) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, init, compositor e aplicações).
+- **Syscalls** (tabela em `docs/FASE6.md` §3):
+  - `channel_create() -> h0 | h1 << 32` (19): duas pontas ligadas, cada uma com `READ|WRITE|TRANSFER|DUP`. Tipo **8** no `handle_info`. `E_NOMEM` acima de 256 canais no sistema ou de 64 canais vivos criados pelo grupo do processo, ou do pool das aplicações (quota, D-079);
+  - `channel_send(h, buf, len, handles, n) -> 0` (20): exige `WRITE`. Até **512 bytes** e **8 handles**. `handles` aponta para `n` pares `{u32 handle, u32 direitos}`;
+  - `channel_recv(h, buf, len, handles, max, flags) -> bytes | n << 32` (21): exige `READ`. Escreve os números dos handles recebidos como `u32` em `handles`. Bloqueia até haver uma mensagem, salvo com `flags = 1` (`E_AGAIN` se estiver vazio).
+- **Transferência de handles (D-058):**
+  - cada handle enviado precisa de `TRANSFER` e **sai** da tabela do emissor;
+  - chega com os direitos indicados, que têm de estar contidos nos que o emissor tinha. Nunca há escalada;
+  - é tudo ou nada: se um handle falha, nenhum sai, e a mensagem não é enviada.
+- **Recusas:**
+  - uma ponta do próprio canal não pode viajar nele (`E_INVAL`);
+  - um DISPLAY mapeado pelo emissor não sai (`E_BUSY`, como no `process_spawn`);
+  - handle repetido na lista (`E_INVAL`);
+  - **sem ciclos (`E_BUSY`):**
+    - mensagens com pontas de canal não vão para um lado cuja ponta esteja dentro de outra mensagem ("em voo");
+    - uma ponta com mensagens com pontas na fila não pode ser enviada.
+    Na prática: passa-se primeiro a ponta e só depois se manda o que ela deve receber, ou espera-se que seja entregue.
+  - **Ao dar cópias de uma ponta (`handle_dup`), tira-se o `TRANSFER`:** quem tiver uma cópia com `TRANSFER` pode deixá-la numa fila que nunca é lida e assim bloquear esse lado para receber pontas.
+- **Filas:**
+  - 16 mensagens por sentido. Com a fila cheia, `send` devolve `E_AGAIN` e nunca bloqueia;
+  - se a reserva de memória da fila falhar, `send` devolve `E_NOMEM` antes de retirar os handles do emissor;
+  - as mensagens já enviadas continuam a poder ser lidas depois de o emissor fechar a sua ponta. Só quando a fila está vazia é que `recv` devolve `E_CLOSED`;
+  - se a ponta destinatária já estiver fechada quando a fila é reservada, `send` devolve `E_CLOSED` e o emissor conserva os handles.
+  - se a reserva e a transferência forem concluídas, um fecho concorrente pode descartar a mensagem e os handles. Nesse caso, o envio devolve sucesso, tal como quando o destinatário fecha com mensagens ainda na fila.
+- **Receção:**
+  - se a mensagem não couber em `len`/`max`, devolve `E_TOOBIG` e a mensagem fica na fila;
+  - se não houver lugar ou falhar a reserva de memória da tabela de handles, devolve `E_NOMEM` e a mensagem também fica;
+  - se um ponteiro de user for inválido, a mensagem perde-se (`E_FAULT`), e os handles inseridos são fechados outra vez;
+  - um processo morto enquanto espera em `recv` acaba na mesma.
+- **Marcador:** `[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable`, em cada arranque.
+- **Latência (12c, D-076):** `[ipc] latency: ~N cycles per send + receive in one process, ~M cycles per round trip between two processes`, em cada arranque. É uma medida, não um limite: o teste não falha por valores altos. Com o ecrã de arranque ativo, aparece `[ipc] latency: not measured (boot screen running)`.
+
+### Programas assinados (Fase 16, D-084) — INSTÁVEL
+Fornece: CLAUDE (`kernel/src/proc/signed.rs`, assinador `xtask/src/signing.rs`, assinatura Ed25519 em `kitty-crypto` com a feature `sign`, só no host). Usa: CODEX (empacotamento do initrd, programas de user space).
+- **Formato:** o ficheiro ELF, sem alterações, seguido de um **trailer de 80 bytes**:
+
+  | Offset a contar do fim | Bytes | Campo |
+  |---|---|---|
+  | −80 | 64 | assinatura Ed25519 |
+  | −16 | 8 | magic `KITTYSIG` |
+  | −8 | 4 | versão, u32 LE = 1 |
+  | −4 | 4 | reservado, 0 |
+- **Mensagem assinada:** `"kitty-os signed elf v1\0"` (23 bytes, com o zero) seguido de `SHA-512(ELF)` (64 bytes). O ELF é tudo o que vem antes do trailer.
+- **Chave:** só a que está embutida no kernel. Nunca vem do ficheiro nem do user space.
+- **Recusas:** dão `E_BADSIG` (−11):
+  - sem trailer;
+  - versão ou campo reservado desconhecidos;
+  - assinatura inválida.
+- **Estado: APLICADA.** O `/sbin/init` e o `process_spawn` só correm programas assinados com a chave da build. Os loaders de ELF ignoram bytes depois dos segmentos, por isso o trailer não muda nada no carregamento (e o loader do kernel só recebe a parte ELF).
+- **Como assinar** (xtask):
+  - o `shell-initrd`, o `test-shell` e o `test-display` já assinam o `/sbin/init` que empacotam;
+  - **um programa novo no initrd tem de ser assinado** no empacotamento: `crate::signing::sign_file(&caminho)?` depois de o copiar, ou `cargo xtask sign <elf>...` para um initrd feito à mão;
+  - a chave é local: `build/signing/ed25519.seed` (gerada na primeira vez, fora do git), ou o ficheiro indicado por `KITTY_SIGNING_KEY` (um **caminho** para 32 bytes, a semente Ed25519);
+  - o kernel construído pelo xtask embute a chave pública (`KITTY_SIGNING_PUBKEY`, 64 dígitos hex). Um kernel construído sem ela (`cargo build` direto) não confia em chave nenhuma e recusa todos os programas.
+- **Mensagens:** um `init` sem assinatura válida dá `[init] /sbin/init missing or invalid (/sbin/init is not signed with this build's key)`. Um kernel construído sem chave dá `(... this kernel was built without a signing key (build it with cargo xtask))`.
+
+### Registo de auditoria (Fase 15, D-080) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/audit`). Usa: CODEX (`kitty-syscall`, `init`, a aplicação que mostra o registo).
+- **Handle AUDIT** (tipo **9** no `handle_info`): o `init` recebe um no arranque, com `READ|TRANSFER` (sem `DUP`). Vem depois do DISPLAY, por isso o número muda conforme haja ecrã: procurar pelo tipo 9. Só há um por arranque. Cada handle tem a sua posição de leitura e começa no primeiro registo.
+- **`audit_read(h, buf, max) -> n`** (23): escreve até `max` registos (≤ 16), cada um com 40 bytes, e devolve quantos escreveu (0 = nada novo). Precisa de `READ`. Outro tipo de handle dá `E_INVAL`. Valida o buffer inteiro primeiro; se a cópia falhar, nada é consumido.
+- **Registo** (little-endian):
+
+  | Offset | Tipo | Campo |
+  |---|---|---|
+  | 0 | u64 | `seq` |
+  | 8 | u64 | `time_ns` |
+  | 16 | u32 | `pid` |
+  | 20 | u32 | `uid` |
+  | 24 | u16 | `kind` |
+  | 26 | u16 | reservado (0) |
+  | 28 | u32 | `object` |
+  | 32 | i32 | `result` |
+  | 36 | u32 | `count` |
+- **`kind`:**
+  - 0 LOST: `object` registos perdidos;
+  - 1 CAPACIDADE RECUSADA: `object` = número da syscall que deu `E_PERM`;
+  - 2 QUOTA: `object` = 0 MEMORY, 1 canais, 2 processos;
+  - 3 SPAWN: `object` = pid do filho;
+  - 4 FALHA: `object` = vetor da CPU;
+  - 5 SUPRIMIDOS: `object` recusas do grupo de quota deste processo que passaram o limite de 32 por segundo e não ficaram registadas.
+- **Regras:**
+  - o anel guarda 256 registos e, quando está cheio, escreve por cima do mais antigo. Um leitor atrasado recebe primeiro um LOST;
+  - um evento igual ao último (mesmo processo, tipo, `object` e resultado) só incrementa o `count` desse registo enquanto nenhum leitor o recebeu. Depois disso, uma repetição é um registo novo;
+  - as recusas (`E_PERM`) têm um limite de 32 registos por segundo por grupo de quota. As que passam o limite são contadas e aparecem num SUPRIMIDOS antes da recusa seguinte que fica registada;
+  - nunca há endereços do kernel.
+- **Marcador:** `[audit] self-test passed: …`, em cada arranque.
+
+### Relógio e espera em vários objetos (Fase 13, D-078) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/time.rs`, `kernel/src/proc/wait.rs`, `sched::wait::wait_any`). Usa: CODEX (compositor, `kitty-syscall`).
+- **`clock_now() -> ns`** (7): nanossegundos desde que o temporizador do scheduler arrancou, com a resolução de um tick (10 ms a 100 Hz). Sem temporizador dá `E_NOENT`. Não recebe handle, porque não dá autoridade sobre nada. Mais tarde (TSC calibrado) a resolução melhora, sem mudar a ABI.
+- **`object_wait(handles, n, timeout_ms) -> máscara`** (22):
+  - `handles` aponta para `n` (≤ 32) handles `u32`, cada um com `READ`, de um CHANNEL ou do INPUT. Outro tipo dá `E_INVAL`; acima de 32, devolve `E_TOOBIG`;
+  - devolve a máscara dos que estão **prontos**: o bit `i` corresponde ao handle `i`. Um CHANNEL está pronto com uma mensagem na fila **ou** com a outra ponta fechada (o `recv` dá então `E_CLOSED`). O INPUT está pronto com eventos ou com o marcador de perda;
+  - **não consome nada:** só diz quem ler a seguir. Ler continua a ser `channel_recv`/`input_read`;
+  - `timeout_ms = 0` só verifica; `u64::MAX` espera sem limite. Um valor finito precisa de temporizador (senão `E_INVAL`) e, quando acaba, a função devolve 0. O prazo é arredondado para cima até ao tick seguinte, por isso nunca acaba antes do tempo (pode acabar até um tick depois);
+  - `n = 0` com um timeout finito funciona como um `sleep`; `n = 0` sem limite dá `E_INVAL`;
+  - um processo morto enquanto espera acaba na mesma.
+- O compositor pode incluir na mesma espera os 24 canais de clientes,
+  o canal de controlo e o INPUT previstos na D-077.
+- **Marcador:** `[wait] self-test passed: clock_now, object_wait masks and timeout, blocked waiter woken by another process and killable`, em cada arranque.
 
 ### INPUT: `input::push` e `input_read` (Fase 6e) — INSTÁVEL
 Fornece: CLAUDE (`kernel/src/input.rs`, D-065). Usa: CODEX (driver PS/2 e, mais tarde, USB HID e o compositor).
@@ -1337,6 +1439,169 @@ A CI liga uma cópia descartável da imagem ATA, com escritas recusadas, para
 os dois firmwares/perfis. Esta etapa ainda não executa leituras AHCI de
 sectores nem publica um segundo mount de disco.
 
+### Protocolo de janelas: compositor ↔ aplicações (Fase 13, D-077) — DESENHO
+Fornece: CLAUDE (especificação). Implementa: CODEX: o compositor, a biblioteca do cliente e um crate partilhado de codificação (por exemplo `kitty-wm-proto`, com fuzzing), com **tipos separados** para o canal de controlo e para os canais de cliente, para não se poderem confundir.
+
+Assenta em CHANNEL (12b, D-075, #162) e em MEMORY (12a, D-074):
+- o `channel_send` recebe pares `{handle, direitos}` e entrega cada handle **só com os direitos indicados**, que têm de estar contidos nos do emissor;
+- cada mensagem tem no máximo 512 B e 8 handles;
+- a fila do kernel guarda 16 mensagens por sentido;
+- `E_AGAIN` com a fila cheia e `E_CLOSED` quando a outra ponta fechou;
+- se o `recv` devolver `E_TOOBIG` ou `E_NOMEM`, a mensagem fica na fila. Põe em prática a tabela "Isolamento entre janelas" do `docs/SECURITY.md`.
+
+**Quem fala com quem:**
+- O `init` tem `DISPLAY` e `INPUT` e cria o compositor com `process_spawn`, dando-lhe esses handles e uma ponta de um **canal de controlo**. O `init` fica com a outra ponta.
+- Uma aplicação **não se liga sozinha**: não há nomes globais. Para cada aplicação, o `init`:
+  1. faz `channel_create`;
+  2. envia **primeiro** uma ponta ao compositor num `NEW_CLIENT`, com o **nome confiável** da aplicação, com direitos `READ|WRITE`. Trata `E_AGAIN` com um número limitado de tentativas;
+  3. **só depois** cria a aplicação, dando-lhe a outra ponta como **handle 1**, só com `READ|WRITE`. Sem `TRANSFER` nem `DUP`, a aplicação não pode passar a ligação, e o nome confiável, a outro processo.
+  4. Em **qualquer** falha (tentativas esgotadas, `process_spawn` recusado), fecha as pontas que ainda tem, para não deixar um lugar ocupado.
+- O compositor confirma com `handle_info` que o handle do `NEW_CLIENT` é um CHANNEL (tipo 8), e que `label_len` está entre 1 e 32 e o nome passa nas regras do texto.
+  - Se recusar o `NEW_CLIENT` (limite de clientes, nome inválido, handle errado), fecha o canal recebido e regista o motivo. A aplicação vê `E_CLOSED` no seu handle 1.
+- **Canal de controlo:** é lido como os outros, sem bloquear e com 16 mensagens por volta. Um `E_CLOSED` (o `init` morreu) mantém os clientes que já existem, mas não entram mais.
+
+**Cada canal tem o seu conjunto de operações:**
+- no canal de controlo só vale `0x40`;
+- num canal de cliente só valem `0x01`–`0x06`.
+- Qualquer outra é uma violação: no de controlo é ignorada e registada; num de cliente desliga o cliente. Um `NEW_CLIENT` vindo de uma aplicação nunca cria nada.
+
+**Formato de cada mensagem** (uma mensagem do canal, little-endian, sem padding implícito):
+
+| Campo | Tipo | Regra |
+|---|---|---|
+| `op` | u16 | operação (tabelas abaixo) |
+| `len` | u16 | bytes da mensagem inteira, cabeçalho incluído. Tem de ser **exatamente** igual ao que o `channel_recv` devolveu **e** a `8 + campos fixos + partes variáveis` (`title_len`, `label_len`, `16 * count`). Não pode haver bytes a mais no fim. |
+| `serial` | u32 | escolhido pelo cliente nos pedidos; as respostas repetem-no; os eventos espontâneos levam 0 |
+| corpo | — | campos da operação, pela ordem indicada |
+
+- **Violação do protocolo** (desliga o cliente: o compositor fecha os handles recebidos e o canal, e destrói as janelas):
+  - `op` desconhecido ou de outro canal;
+  - `len` errado;
+  - número de handles diferente do da operação (0, salvo indicação);
+  - campo reservado diferente de 0;
+  - `slot` ≥ 2 ou `count` > 16;
+  - texto inválido;
+  - qualquer pedido antes do `HELLO`, ou um segundo `HELLO`.
+- **Handles recebidos:** um handle que não fica guardado num slot é **fechado em qualquer caminho**: erro, violação ou substituição.
+- **Texto:** UTF-8 válido, com tamanho explícito (`u16`). Títulos até 64 bytes; nomes do `init` de 1 a 32. A regra é uma **lista de permissão**: só passam os caracteres que a fonte do compositor sabe desenhar. Por omissão são o ASCII imprimível e as letras acentuadas do português; tudo o resto é recusado. Assim ficam de fora os controlos, os caracteres de formatação (como o RLO), os invisíveis e as marcas combinatórias. O desenho do título é sempre recortado ao retângulo da decoração.
+- **Píxeis:** BGRA8888 com alfa direto (D-126), `stride = largura * 4`, sem padding entre linhas, com a largura **real** da janela (a do `WINDOW`).
+- **Contas:** em u64 ou com `checked_*`. Primeiro verificam-se os lados, só depois o produto. Um retângulo com `x ≥ largura` ou `y ≥ altura` é vazio; os outros são recortados com contas sem overflow.
+
+**Controlo (`init` → compositor):**
+
+| op | Nome | Corpo | Handles |
+|---|---|---|---|
+| 0x40 | `NEW_CLIENT` | `u16 label_len`, `label` (≤ 32 B) | 1: CHANNEL do cliente (`READ\|WRITE`) |
+
+**Pedidos (aplicação → compositor):**
+
+| op | Nome | Corpo | Handles | Resposta |
+|---|---|---|---|---|
+| 0x01 | `HELLO` | `u32 version` (= 1) | 0 | `WELCOME` (versão diferente: desliga) |
+| 0x02 | `CREATE_WINDOW` | `u32 width`, `u32 height`, `u16 title_len`, `title` | 0 | `WINDOW` ou `ERROR` |
+| 0x03 | `ATTACH_BUFFER` | `u32 window`, `u32 slot` (0 ou 1) | 1: MEMORY | `ERROR` só se falhar |
+| 0x04 | `COMMIT` | `u32 window`, `u32 slot`, `u16 count`, `u16 0`, `count` × {`u32 x, y, w, h`} (≤ 16; 0 = janela inteira) | 0 | `FRAME_DONE`; mais tarde `RELEASE` do outro slot |
+| 0x05 | `SET_TITLE` | `u32 window`, `u16 title_len`, `title` | 0 | `ERROR` só se falhar |
+| 0x06 | `DESTROY_WINDOW` | `u32 window` | 0 | — (desmapeia e fecha os buffers da janela) |
+
+**Eventos (compositor → aplicação):**
+
+| op | Nome | Corpo |
+|---|---|---|
+| 0x81 | `WELCOME` | `u32 version`, `u32 max_windows`, `u32 max_buffers` |
+| 0x82 | `WINDOW` | `u32 window`, `u32 width`, `u32 height` (o tamanho **real**) |
+| 0x84 | `RELEASE` | `u32 window`, `u32 slot` (o compositor deixou de ler esse buffer: pode ser reescrito) |
+| 0x85 | `FRAME_DONE` | `u32 window`, `u32 0`, `u64 time_ns` (o último `COMMIT` apareceu no ecrã; `serial` 0) |
+| 0x86 | `FOCUS` | `u32 window`, `u32 focused` (1 ganhou, 0 perdeu: tratar **todas** as teclas como largadas) |
+| 0x87 | `KEY` | `u32 window`, `u16 code`, `u16 state` (0 largada, 1 premida, 2 repetição), `u32 modifiers`, `u32 char` (escalar Unicode do layout ativo, 0 se nenhum), `u64 time_ns` |
+| 0x88 | `POINTER` | `u32 window`, `i32 x`, `i32 y` (coordenadas **locais**), `u32 buttons`, `u64 time_ns` |
+| 0x89 | `POINTER_LEAVE` | `u32 window` |
+| 0x8A | `CLOSE_REQUEST` | `u32 window` (o utilizador pediu para fechar; a aplicação decide) |
+| 0xFF | `ERROR` | `u32 code`: 1 argumento inválido, 2 janela inexistente, 3 limite atingido, 4 buffer recusado |
+
+**Janelas:**
+- `window` é um identificador **do próprio cliente**: 16 bits de índice na tabela do cliente mais 16 bits de geração, que muda quando o índice é reutilizado.
+  - O identificador de uma janela de outro cliente, ou de uma janela já destruída, é tratado como inexistente (`ERROR 2`).
+  - Os eventos atrasados de uma janela destruída nunca se confundem com os de uma nova.
+- **Tamanho real:** o compositor ajusta sempre a janela:
+  - **reduz** até ela **e** a sua decoração caberem inteiras na área visível abaixo da barra de topo (a decoração fica sempre visível), e até `largura * altura * 4` ≤ 16 MiB, o máximo de um MEMORY;
+  - **alarga**, se for preciso, até a decoração ter espaço para o nome confiável completo.
+  - O tamanho real vem no `WINDOW`, e é ele que conta para os buffers.
+
+**Buffers:**
+- A aplicação cria o MEMORY (`mem_create`) com `largura * altura * 4` bytes, usando o tamanho **real**; o kernel arredonda a 4 KiB, mapeia-o com escrita, faz `handle_dup(h, READ|MAP|TRANSFER)` e envia essa cópia no `ATTACH_BUFFER` pedindo os direitos `READ|MAP`. A transferência tira a cópia à aplicação, que fica com o seu handle original.
+- O compositor **recusa** (`ERROR 4`, fechando o handle) se:
+  - o objeto não for um MEMORY (`handle_info` tipo 7);
+  - os direitos não forem **exatamente** `READ|MAP`;
+  - o `mem_size` não for exatamente `round_up(largura * altura * 4, 4096)`, com o tamanho **real**. O tamanho vem do kernel, nunca da mensagem, e um buffer maior do que a janela seria memória presa à custa do compositor.
+- O compositor mapeia sempre só para leitura (`mem_map(h, 0)`).
+- **Slots:** há dois por janela, e cada um está num de quatro estados: **livre** (sem buffer), **pronto** (com buffer, sem `COMMIT`, ou já largado), **pendente** (com `COMMIT` ainda não mostrado) e **no ecrã**.
+  - **`ATTACH_BUFFER`:** só é aceite num slot livre ou pronto; nos outros dá `ERROR 1`. Substitui o buffer: o anterior é desmapeado e fechado **antes** de mapear o novo. O limite de 4 buffers por cliente é contado **depois** de largar o anterior.
+  - **`COMMIT`:**
+    - de um slot sem buffer dá `ERROR 4`;
+    - de um slot pronto passa-o a pendente. Quando aparece no ecrã, o slot que lá estava passa a pronto e recebe `RELEASE`;
+    - voltar a fazer `COMMIT` do slot que está no ecrã (só zonas novas) é permitido e não gera `RELEASE`;
+    - voltar a fazer `COMMIT` de um slot pendente junta as zonas.
+  - Até ao primeiro `COMMIT`, a janela mostra só a decoração.
+- Depois de um `COMMIT`, a aplicação só reescreve o slot que estava no ecrã quando receber o `RELEASE` dele. Se não esperar, só a sua própria janela rasga: os píxeis nunca são interpretados.
+
+**Limites:**
+- 24 clientes, 4 janelas por cliente e **4 buffers por cliente** no total. Os mapeamentos do compositor ficam limitados a 24 × 4 = 96, mais o DISPLAY; o kernel tem de permitir pelo menos 128 (pré-requisito abaixo).
+- Lado de pelo menos 1. O máximo real é o ecrã e os 16 MiB por buffer, porque o compositor reduz a janela.
+- Com um ecrã de 1080p, cada buffer de janela inteira tem ~8 MiB: um só cliente com 4 buffers gasta metade dos 64 MiB de MEMORY do sistema, e dois esgotam-nos. Hoje isto já é um DoS possível entre aplicações confiáveis. As quotas da Fase 15 (por processo) e a escolha de tamanhos modestos pelas aplicações são a mitigação.
+- 16 retângulos por `COMMIT`.
+- Acima de um limite: `ERROR 3`, e o handle recebido é fechado.
+- Até haver quotas de MEMORY e de canais por processo (Fase 15), uma aplicação pode gastar os 64 MiB de MEMORY e os 256 canais do sistema. As quotas são **pré-requisito para correr aplicações não confiáveis** (instaladas, Fase 18).
+
+**Foco, input e confiança** (regras obrigatórias do compositor):
+- **Posição e ordem:** só o compositor posiciona, empilha e dimensiona janelas. Não há pedidos de posição, "sempre por cima" nem ecrã inteiro para aplicações.
+- **Foco:** nunca passa para outro cliente sem uma ação do utilizador (um clique ou o atalho de trocar de janela do compositor). Não há pedido de foco.
+  - **Janela nova:** só recebe o foco se o seu cliente já o tiver, ou se for a primeira janela da sessão (antes de **alguma** janela ter existido). Caso contrário, vai para o **fundo** da pilha, com um indicador de atenção na decoração.
+  - **Janela com foco destruída:** o foco passa para outra janela do **mesmo** cliente, se houver, e essa janela **sobe**. Se não houver, fica sem foco até ao próximo clique ou atalho.
+  - A janela que recebe o foco sobe sempre para o topo.
+- **Proteção contra cliques à traição:**
+  - **Janelas recentes:** uma janela que apareceu, se mexeu, ficou descoberta ou subiu **sem** ser por um clique do utilizador nela (por exemplo, por passagem de foco) há menos de 500 ms não aceita cliques. O clique é deitado fora: não passa à janela de baixo e não dá o foco.
+  - **Primeiro clique:** o primeiro clique numa janela sem foco **só** lhe dá o foco e a sobe. Esta subida, feita pelo próprio utilizador, não reinicia os 500 ms.
+  - Nos dois casos, o clique abre uma **captura muda**: nenhuma janela recebe `POINTER` até todos os botões serem largados. Assim, nem um arrasto deixa passar o clique engolido.
+- **Teclado:** cada `KEY` vai só para a janela com foco.
+  - Ao mudar o foco, a janela que o perde recebe `FOCUS 0`.
+  - As teclas premidas antes da troca não chegam à nova janela: nem o largar nem as repetições. O campo `modifiers` só conta modificadores premidos **depois** de a janela ganhar o foco.
+  - O atalho de trocar de janela (Alt+Tab) é do compositor, como a SAK: o Tab com o Alt premido nunca é entregue, nem premido nem largado.
+- **Rato:**
+  - cada `POINTER` vai para a janela por baixo do cursor, pelo **retângulo** dela, incluindo os píxeis transparentes;
+  - enquanto um botão estiver premido, os eventos vão para a janela onde o clique começou ("captura");
+  - a captura acaba quando o botão é largado, quando essa janela é destruída, numa mudança de foco e com a SAK;
+  - ao sair de uma janela, esta recebe `POINTER_LEAVE`.
+- **Secure attention key:** Ctrl+Alt+Del, com o Ctrl e o Alt da esquerda ou da direita, por código físico. É **sempre** tratado pelo compositor: o Del premido com o Ctrl e o Alt em baixo nunca é entregue, nem premido nem largado. Sozinho, o Del é uma tecla normal.
+  - Abre a UI confiável (trocar de janela, fechar, mais tarde o login e o bloqueio) e manda `FOCUS 0` à janela que tinha o foco, para ela largar o Ctrl e o Alt.
+  - Enquanto a UI confiável estiver aberta, nenhuma aplicação recebe input.
+  - Ao fechá-la, o foco volta à janela que o tinha (ou à escolhida na UI), com `FOCUS 1`.
+- **Zona confiável:**
+  - a barra de topo é só do compositor e nenhuma janela a pode cobrir;
+  - a barra mostra o **nome confiável** da aplicação com foco (dado pelo `init`), sempre completo e com um estilo próprio;
+  - as decorações também são do compositor: o nome confiável vem sempre completo, e só o título da aplicação é cortado quando falta espaço.
+  - Uma aplicação pode **desenhar** uma imitação da barra ou de um ecrã confiável **dentro da sua janela**, por isso a única garantia real para o utilizador é a SAK: depois de Ctrl+Alt+Del, o que aparece é sempre o compositor.
+- **Sem leitura do ecrã:** não há operação para ler o ecrã nem buffers de outros clientes. As capturas e a área de transferência (Fase 14) são do compositor e só por ação explícita do utilizador.
+
+**O compositor nunca bloqueia num cliente:**
+- Lê cada canal sem bloquear (`flags = 1`), **sempre** com um buffer de 512 B e 8 lugares para handles (assim o `E_TOOBIG` é impossível), e no máximo 16 mensagens por cliente em cada volta.
+  - `E_AGAIN`: o cliente não tem mais nada.
+  - `E_CLOSED`: destrói as janelas do cliente, desmapeia os buffers e fecha os handles.
+  - **Qualquer outro erro** (`E_NOMEM`, `E_FAULT`, `E_TOOBIG`): desliga o cliente. Uma mensagem que fica na fila não pode prender o ciclo.
+- **Eventos para um cliente:** passam por uma **fila ordenada de 32** por cliente. Um evento novo vai sempre para o fim, mesmo que a fila do kernel tenha espaço, e é enviado por ordem com `channel_send`. As exceções:
+  - os `POINTER` de **movimento**, para a mesma janela e sem mudança de botões, juntam-se num só (o mais recente). As mudanças de botões nunca se juntam;
+  - os `RELEASE` ficam pendentes num bit **por slot** e os `FRAME_DONE` num bit **por janela** (com o `time_ns` mais recente). Estes bits só são enviados quando a fila ordenada estiver vazia, depois de tudo o que lá está.
+- **Contrapressão:** enquanto um cliente tiver respostas por entregar (`WELCOME`, `WINDOW`, `ERROR`), o compositor não lê mais pedidos dele.
+- Se a fila de 32 encher, o cliente é desligado. É uma consequência aceite: uma aplicação que não lê eventos durante mais de ~1 s, com o utilizador a escrever, perde a ligação. Mais vale isso do que um compositor preso.
+
+**Pré-requisitos do kernel** (CLAUDE, antes do compositor final):
+- **esperar em vários objetos:** o compositor dorme até haver input **ou** uma mensagem de qualquer cliente;
+- **`clock_now`** para o ritmo das frames e para os 500 ms da proteção de cliques;
+- subir o limite de mapeamentos de MEMORY por processo para **128**;
+- quotas de MEMORY e de canais por processo (Fase 15), antes de correr aplicações não confiáveis.
+
+Até lá, um protótipo pode ler em ciclo, sem bloquear, e ceder o CPU com `yield`.
+
 ## Planeadas (assinaturas propostas, podem mudar)
 
 | Interface | Fornece | Usa | Fase |
@@ -1347,9 +1612,7 @@ sectores nem publica um segundo mount de disco.
 | `process_spawn(imagem: Handle, handles: UserSlice<(Handle, Rights)>) -> Handle` — a única forma de dar autoridade a um processo novo (D-058) | CLAUDE | CODEX (init, shell) | 6 |
 | `open_at(dir: Handle, caminho, rights) -> Handle`, sem caminhos globais; o VFS recusa sair do diretório do handle (D-058) | CLAUDE (syscall) + CODEX (VFS) | ambos | 7 |
 | `struct InputEvent` unificado (teclado + rato: tipo, código, valor, timestamp) e `input::push(InputEvent)` chamada pelos drivers | CODEX (formato) + CLAUDE (entrega) | ambos | 11 |
-| Syscalls de canais: `channel_create() -> (Handle, Handle)`, `channel_send(h, bytes, handles)`, `channel_recv(h, …)` (bloqueante e não bloqueante), tamanho máximo fixo por mensagem | CLAUDE | CODEX | 12 |
 | Objetos `DISPLAY` (`display_map(h, out) -> framebuffer WC + geometria`, exige `MAP`) e `INPUT` (`input_read(h, …)`); os handles são dados pelo kernel ao `init`, sem syscall de "abrir" (D-058) | CLAUDE | CODEX (compositor) | 10–11 |
-| Protocolo compositor ↔ aplicações (criar janela, anexar buffer, damage, eventos, foco) | CLAUDE (spec) | CODEX (implementação) | 13 |
 
 ## Esboços das Fases 15–17 (só desenho, vão mudar)
 
@@ -1385,7 +1648,20 @@ pub struct AuditEvent {
 audit_read(h_audit, buf, max) -> n        // devolve eventos inteiros; o primeiro pode ser "perdidos: N"
 ```
 
-### Criptografia (Fase 16) — CLAUDE, `kernel/src/crypto` (educativa, não auditada)
+### Criptografia (Fase 16) — CLAUDE, crate `kitty-crypto` (educativa, não auditada)
+**Disponível hoje** (D-066, D-081), no `kitty-crypto`, usado pelo kernel e testável no host:
+```rust
+kitty_crypto::sha256::sha256(data) -> [u8; 32]   // ou Sha256::new / update / finish
+kitty_crypto::sha512::sha512(data) -> [u8; 64]   // ou Sha512::new / update / finish (para o Ed25519)
+kitty_crypto::ed25519::verify(public: &[u8; 32], msg, sig: &[u8; 64]) -> Result<(), VerifyError> // estrita: S < L, A e R canónicos e sem ordem pequena; a chave pública tem de vir de fonte confiável
+kitty_crypto::chacha20::xor_stream(key, counter, nonce, data) -> Result<(), CounterOverflow>
+kitty_crypto::poly1305::mac(key: &[u8; 32], msg) -> [u8; 16]        // chave de uso único
+kitty_crypto::aead::seal(key: &[u8; 32], nonce: &[u8; 12], aad, data: &mut [u8]) -> Result<[u8; 16], CounterOverflow>
+kitty_crypto::aead::open(key, nonce, aad, data: &mut [u8], tag: &[u8; 16]) -> Result<(), OpenError> // BadTag | TooLong
+```
+O `open` verifica a tag em tempo constante **antes** de decifrar. Com qualquer erro, `data` fica como estava, por isso nunca sai texto não autenticado. Nunca repetir um nonce com a mesma chave.
+
+Planeado (o resto desta secção):
 ```rust
 pub fn sha256(data: &[u8]) -> [u8; 32];
 pub fn chacha20poly1305_seal(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], buf: &mut [u8]) -> [u8; 16];
