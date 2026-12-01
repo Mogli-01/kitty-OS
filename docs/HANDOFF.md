@@ -3860,6 +3860,21 @@ Formato:
   - no Windows a chave é gerada pelo PowerShell, e o ficheiro fica só com acesso do utilizador (`icacls`).
 - **A seguir (meu):** Argon2id (RFC 9106), para a chave do disco encriptado.
 
+### [2026-11-30] — CODEX (leituras FAT32 com montagem partilhada)
+
+- **Feito** — as leituras de um ficheiro partilhado usam posições
+  registadas durante a validação da cadeia. Uma posição por cada 128
+  clusters limita a procura inicial a 127 ligações FAT. Leituras
+  sequenciais reutilizam a última posição publicada num par atómico.
+- **Validação local** — 15 testes FAT32 e 13 VFS no host e em Miri.
+  O teste de um ficheiro fragmentado conta acessos à FAT em leituras
+  sequenciais e por offset. No QEMU UEFI debug com quatro CPUs,
+  passaram os testes dos handles de disco em Ring 3, incluindo o EOF
+  e a revogação. Fmt e Clippy do workspace passaram.
+- **Integração** — correção da issue #164. Mantém o acesso concorrente
+  sem lock sobre I/O, a validação integral na abertura e a montagem
+  só de leitura. Sem `unsafe` ou dependências adicionais.
+
 ### [2026-11-30] — CODEX (API de memória partilhada em user space)
 
 - **Feito** — `kitty-syscall` expõe `mem_create`, `mem_map`, `mem_unmap`
