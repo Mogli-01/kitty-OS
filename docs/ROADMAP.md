@@ -176,7 +176,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 ## Fase 13 — Compositor / gestor de janelas (user space)
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Descodificação de mensagens de controlo e pedidos D-077 | CODEX | Implementada e coberta por testes e fuzzing em `codex/fase13-window-protocol`. Codificação, eventos e ligação ao compositor pendentes |
+| Codificação e descodificação de mensagens D-077 | CODEX | Controlo, pedidos, respostas e eventos implementados com testes e fuzzing. Ligação ao compositor e estados das janelas pendentes |
 | Protocolo compositor ↔ aplicações (mensagens, buffers, eventos) em `docs/INTERFACES.md` | CLAUDE | FEITO (especificação, D-077): ligações pelo `init` com nome confiável, mensagens de tamanho exato, buffers MEMORY sem `WRITE` para o compositor, double buffering com `RELEASE`/`FRAME_DONE`, compositor que nunca bloqueia. Implementação: Codex |
 | Foco, encaminhamento do input e "secure attention key" (combinação de teclas que só o compositor vê) | CLAUDE | Regras especificadas (D-077): foco só por ação do utilizador, rato pelo retângulo com captura durante o clique, Ctrl+Alt+Del nunca entregue, barra de topo confiável. A implementar no compositor (Codex); revisão minha na "Revisão de segurança do compositor" |
 | Composição das janelas, cursor, cliques | CODEX | Composição com alfa, cursor por software e seleção por ordem das janelas em revisão. Encaminhamento de cliques pendente |

@@ -157,7 +157,7 @@ jobs:
         env:
           CARGO_NET_OFFLINE: 'true'
         run: cargo fuzz run --fuzz-dir fuzz/graphics psf2 -- -max_total_time=15 -timeout=5 -max_len=65536
-      - name: Fuzz inbound window messages under AddressSanitizer
+      - name: Fuzz the window protocol round trips under AddressSanitizer
         env:
           CARGO_NET_OFFLINE: 'true'
         run: cargo fuzz run --fuzz-dir fuzz/graphics window_protocol -- -max_total_time=15 -timeout=5 -max_len=1024

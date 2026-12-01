@@ -1,4 +1,4 @@
-//! Inbound version 1 messages for the window protocol in docs/INTERFACES.md.
+//! Version 1 messages for the window protocol in docs/INTERFACES.md.
 //!
 //! Decoding checks wire format and the number of received handles. The
 //! compositor still owns connection state and must check handle types and
@@ -6,11 +6,28 @@
 
 use core::str;
 
+mod encode;
+mod event;
+
+pub use encode::{EncodeError, encode_control, encode_request};
+pub use event::{Event, KeyState, Rejection, decode_event, encode_event};
+
 pub const MAX_MESSAGE_BYTES: usize = 512;
 pub const MAX_DAMAGE_RECTS: usize = 16;
 
 const HEADER_BYTES: usize = 8;
 const RECT_BYTES: usize = 16;
+const VERSION: u32 = 1;
+const MAX_LABEL_BYTES: usize = 32;
+const MAX_TITLE_BYTES: usize = 64;
+
+const NEW_CLIENT: u16 = 0x40;
+const HELLO: u16 = 0x01;
+const CREATE_WINDOW: u16 = 0x02;
+const ATTACH_BUFFER: u16 = 0x03;
+const COMMIT: u16 = 0x04;
+const SET_TITLE: u16 = 0x05;
+const DESTROY_WINDOW: u16 = 0x06;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DecodeError {
@@ -22,6 +39,8 @@ pub enum DecodeError {
     Reserved,
     DamageCount,
     Text,
+    Field,
+    Serial,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,9 +55,10 @@ pub enum Control<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
 pub enum BufferSlot {
-    First,
-    Second,
+    First = 0,
+    Second = 1,
 }
 
 impl TryFrom<u32> for BufferSlot {
@@ -61,23 +81,51 @@ pub struct DamageRect {
     pub height: u32,
 }
 
-/// Borrowed rectangles from a COMMIT. An empty list means the whole window.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DamageRects<'a>(&'a [[u8; RECT_BYTES]]);
+/// Borrowed rectangles for a COMMIT. An empty list means the whole window.
+#[derive(Clone, Copy, Debug)]
+pub struct DamageRects<'a>(Rects<'a>);
 
-impl DamageRects<'_> {
+#[derive(Clone, Copy, Debug)]
+enum Rects<'a> {
+    Wire(&'a [[u8; RECT_BYTES]]),
+    Native(&'a [DamageRect]),
+}
+
+impl<'a> DamageRects<'a> {
+    pub const fn from_slice(rectangles: &'a [DamageRect]) -> Self {
+        Self(Rects::Native(rectangles))
+    }
+
+    fn len(self) -> usize {
+        match self.0 {
+            Rects::Wire(rects) => rects.len(),
+            Rects::Native(rects) => rects.len(),
+        }
+    }
+
     pub fn iter(&self) -> impl ExactSizeIterator<Item = DamageRect> + '_ {
-        self.0.iter().map(|bytes| {
-            let (fields, _) = bytes.as_chunks::<4>();
-            DamageRect {
-                x: u32::from_le_bytes(fields[0]),
-                y: u32::from_le_bytes(fields[1]),
-                width: u32::from_le_bytes(fields[2]),
-                height: u32::from_le_bytes(fields[3]),
+        (0..self.len()).map(|index| match self.0 {
+            Rects::Native(rects) => rects[index],
+            Rects::Wire(rects) => {
+                let (fields, _) = rects[index].as_chunks::<4>();
+                DamageRect {
+                    x: u32::from_le_bytes(fields[0]),
+                    y: u32::from_le_bytes(fields[1]),
+                    width: u32::from_le_bytes(fields[2]),
+                    height: u32::from_le_bytes(fields[3]),
+                }
             }
         })
     }
 }
+
+impl PartialEq for DamageRects<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for DamageRects<'_> {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Request<'a> {
@@ -107,39 +155,39 @@ pub enum Request<'a> {
 
 pub fn decode_control(bytes: &[u8], handles: usize) -> Result<Message<Control<'_>>, DecodeError> {
     decode(bytes, |op, reader| {
-        if op != 0x40 {
+        if op != NEW_CLIENT {
             return Err(DecodeError::Operation);
         }
         check_handles(handles, 1)?;
-        let label = reader.text(1, 32)?;
+        let label = reader.text(1, MAX_LABEL_BYTES)?;
         Ok(Control::NewClient { label })
     })
 }
 
 pub fn decode_request(bytes: &[u8], handles: usize) -> Result<Message<Request<'_>>, DecodeError> {
     decode(bytes, |op, reader| {
-        if !(0x01..=0x06).contains(&op) {
+        if !(HELLO..=DESTROY_WINDOW).contains(&op) {
             return Err(DecodeError::Operation);
         }
-        check_handles(handles, usize::from(op == 0x03))?;
+        check_handles(handles, usize::from(op == ATTACH_BUFFER))?;
 
         Ok(match op {
-            0x01 => {
-                if reader.u32()? != 1 {
+            HELLO => {
+                if reader.u32()? != VERSION {
                     return Err(DecodeError::Version);
                 }
                 Request::Hello
             }
-            0x02 => Request::CreateWindow {
+            CREATE_WINDOW => Request::CreateWindow {
                 width: reader.u32()?,
                 height: reader.u32()?,
-                title: reader.text(0, 64)?,
+                title: reader.text(0, MAX_TITLE_BYTES)?,
             },
-            0x03 => Request::AttachBuffer {
+            ATTACH_BUFFER => Request::AttachBuffer {
                 window: reader.u32()?,
                 slot: reader.u32()?.try_into()?,
             },
-            0x04 => {
+            COMMIT => {
                 let window = reader.u32()?;
                 let slot = reader.u32()?.try_into()?;
                 let count = usize::from(reader.u16()?);
@@ -154,14 +202,14 @@ pub fn decode_request(bytes: &[u8], handles: usize) -> Result<Message<Request<'_
                 Request::Commit {
                     window,
                     slot,
-                    damage: DamageRects(rects),
+                    damage: DamageRects(Rects::Wire(rects)),
                 }
             }
-            0x05 => Request::SetTitle {
+            SET_TITLE => Request::SetTitle {
                 window: reader.u32()?,
-                title: reader.text(0, 64)?,
+                title: reader.text(0, MAX_TITLE_BYTES)?,
             },
-            0x06 => Request::DestroyWindow {
+            DESTROY_WINDOW => Request::DestroyWindow {
                 window: reader.u32()?,
             },
             _ => return Err(DecodeError::Operation),
