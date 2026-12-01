@@ -3901,3 +3901,14 @@ Formato:
   e o fecho em UEFI debug e BIOS release com quatro CPUs.
 - **Integração** — assenta no #175. O kernel conserva a validação de
   autoridade. O chamador passa a deter os handles recebidos.
+
+### [2026-12-01] — CODEX (Fase 12, casos gerados para IPC)
+
+- **Feito** — `cargo xtask test-ipc` corre 256 casos reproduzíveis
+  num programa assinado em Ring 3. Cobre a fila, a transferência
+  de MEMORY, o tamanho arredondado, os direitos, os mapeamentos e
+  a retenção da mensagem quando a receção tem espaço insuficiente.
+- **Integração** — assenta no #179, que agora usa a base do #169.
+  A CI corre o teste em BIOS e UEFI release com quatro CPUs.
+- **Proteções de segurança alteradas** — nenhum código do kernel
+  foi alterado. O teste usa a mesma ABI que as aplicações.
