@@ -375,3 +375,22 @@ fn refuses_untrusted_identification_and_preserves_the_poison_afterward() {
     assert_eq!(queue.identify(&hw, 10), Err(QueueError::Poisoned));
     assert_eq!(hw.commands.get(), 1);
 }
+
+#[test]
+fn discovery_skips_unimplemented_packet_and_inactive_ports() {
+    let hardware = Hardware::new(Memory::new(), 512);
+    hardware.put(PI, 0b1101);
+    let at = |port: u8| port_base(port);
+    for port in [0, 1, 2, 3] {
+        hardware.put(at(port) + 0x28, 0x123);
+        hardware.put(at(port) + 0x24, 0x101);
+    }
+    hardware.put(at(0) + 0x24, 0xeb14_0101);
+    hardware.put(at(2) + 0x28, 0x603);
+
+    assert_eq!(first_ata_port(&hardware), Ok(Some(3)));
+    hardware.put(PI, 0b0101);
+    assert_eq!(first_ata_port(&hardware), Ok(None));
+    hardware.denied.set(true);
+    assert_eq!(first_ata_port(&hardware), Err(QueueError::Registers));
+}
