@@ -88,6 +88,7 @@ impl<T> SpinLock<T> {
 ///   enough) a `T` such as `Cell` could be accessed from two threads at
 ///   once through `&guard` — a data race in safe code. Same rule as the
 ///   standard library's `MutexGuard`.
+#[clippy::has_significant_drop]
 pub struct SpinLockGuard<'a, T> {
     lock: &'a SpinLock<T>,
     _not_send: PhantomData<*mut ()>,

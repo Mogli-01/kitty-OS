@@ -71,9 +71,10 @@ Princípios:
 | -8 | `E_NOENT` | não existe |
 | -9 | `E_NOSYS` | syscall desconhecida |
 | -10 | `E_TOOBIG` | tamanho acima do limite |
-| -11 | `E_BADSIG` | reservado (Fase 16): imagem sem assinatura válida |
+| -11 | `E_BADSIG` | o programa não está assinado com a chave desta build (Fase 16, D-084): `process_spawn` |
 | -12 | `E_BADIMAGE` | a imagem não é um ELF executável válido (6d) |
 | -13 | `E_IO` | falha de leitura do armazenamento ou metadados do sistema de ficheiros corrompidos |
+| -14 | `E_CLOSED` | a outra ponta do canal está fechada (Fase 12b) |
 
 - **Todos** os argumentos são validados antes de qualquer efeito. Números
   de syscall fora da tabela → `E_NOSYS` (nunca indexar uma tabela sem
@@ -100,7 +101,7 @@ Princípios:
 | 4 | `handle_info(h)` | — | `(tipo << 32) \| direitos` (tipo 1 = CONSOLE) |
 | 5 | `console_write(h, buf, len)` | `WRITE` | bytes aceites |
 | 6 | `console_read(h, buf, len)` | `READ` | bytes lidos (bloqueia) |
-| 7 | `clock_now()` | — | reservado (`E_NOSYS` até haver relógio) |
+| 7 | `clock_now()` | — | ns desde o arranque do temporizador (resolução de um tick); `E_NOENT` sem temporizador (Fase 13, D-078) |
 | 8 | `random_fill(buf, len)` | — | bytes aleatórios do CSPRNG do kernel (máx. 512 por chamada) (8a, D-066) |
 | 9 | `open_at(dir, path, path_len, rights)` | `READ` no `dir`; `rights` ⊆ direitos do `dir`, nunca `WRITE`/`MAP` | handle FILE ou DIR |
 | 10 | `file_read(h, buf, len, offset)` | `READ` | bytes lidos (máx. 512 por chamada; 0 no fim) |
@@ -112,6 +113,11 @@ Princípios:
 | 16 | `mem_map(h, flags)` | `READ` + `MAP` no MEMORY; `WRITE` se `flags` = 1 | endereço do mapeamento (nunca executável) |
 | 17 | `mem_unmap(addr)` | — (o próprio espaço) | 0; `E_INVAL` se `addr` não for o início de um mapeamento |
 | 18 | `mem_size(h)` | qualquer handle MEMORY | tamanho em bytes |
+| 19 | `channel_create()` | — (cria objetos próprios) | `h0 \| h1 << 32`: duas pontas CHANNEL com `READ\|WRITE\|TRANSFER\|DUP` (Fase 12b) |
+| 20 | `channel_send(h, buf, len, handles, n)` | `WRITE` no CHANNEL; `TRANSFER` em cada handle enviado | 0; até 512 B e 8 handles (`{u32 handle, u32 direitos}`); `E_AGAIN` com a fila cheia |
+| 22 | `object_wait(handles, n, timeout_ms)` | `READ` em cada handle (CHANNEL ou INPUT), até 32 handles | máscara dos prontos (bit i = handle i); 0 se o tempo acabou; `timeout_ms` 0 = só verificar, `u64::MAX` = sem limite (Fase 13, D-078) |
+| 23 | `audit_read(h, buf, max)` | `READ` num handle AUDIT | nº de registos de 40 bytes escritos (≤ `max`, ≤ 16); o primeiro pode ser LOST; 0 se não há nada novo; um buffer inválido não consome nada (Fase 15, D-080) |
+| 21 | `channel_recv(h, buf, len, handles, max, flags)` | `READ` no CHANNEL | `bytes \| n << 32`, números dos handles em `handles` (u32); bloqueia salvo `flags` = 1 |
 
 - **Grants do `process_spawn`:** `n` (≤ 64) registos de 16 bytes `{handle: u32, rights: u32, flags: u32, 0: u32}`, com `flags = 1` (`SPAWN_COPY`) ou `2` (`SPAWN_MOVE`). A lista é copiada **uma vez** para o kernel. O handle `i` do filho é o grant `i`.
 - **Caminhos do `open_at`:** sempre relativos ao diretório do handle, só com componentes simples (sem vazio, `.`, `..` nem NUL) e com no máximo 255 bytes. Um processo não consegue sair do diretório que lhe deram.
