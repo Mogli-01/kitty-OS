@@ -5,7 +5,7 @@ use crate::window_protocol::{BufferSlot, DamageRects, MAX_DAMAGE_RECTS, Rejectio
 use crate::{Damage, Error, PIXEL_BYTES, Point, Rect};
 
 const PAGE_SIZE: u64 = 4096;
-const MAX_BUFFER_BYTES: u64 = 16 * 1024 * 1024;
+pub(super) const MAX_BUFFER_PIXELS: u64 = 16 * 1024 * 1024 / PIXEL_BYTES as u64;
 
 struct Slot<T> {
     mapping: Option<T>,
@@ -38,10 +38,11 @@ pub struct BufferFrame<'a, T> {
 impl<T> WindowBuffers<T> {
     /// Uses the actual size reported in WINDOW, excluding decorations.
     pub fn new(width: u32, height: u32) -> Result<Self, Error> {
-        let bytes = (u64::from(width) * u64::from(height))
-            .checked_mul(PIXEL_BYTES as u64)
-            .filter(|&bytes| bytes != 0 && bytes <= MAX_BUFFER_BYTES)
-            .ok_or(Error::InvalidDimensions)?;
+        let pixels = u64::from(width) * u64::from(height);
+        if pixels == 0 || pixels > MAX_BUFFER_PIXELS {
+            return Err(Error::InvalidDimensions);
+        }
+        let bytes = pixels * PIXEL_BYTES as u64;
         let damage = Damage::new(width, height)?;
         Ok(Self {
             size: bytes.next_multiple_of(PAGE_SIZE),

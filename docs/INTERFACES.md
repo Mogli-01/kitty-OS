@@ -1547,6 +1547,13 @@ Assenta em CHANNEL (12b, D-075, #162) e em MEMORY (12a, D-074):
   - **alarga**, se for preciso, até a decoração ter espaço para o nome confiável completo.
   - O tamanho real vem no `WINDOW`, e é ele que conta para os buffers.
 
+`kitty_gfx::window_session::geometry::Workspace` reserva espaço para a
+barra de topo e as decorações. O compositor fornece a posição preferida
+e mede o nome confiável com o padding da decoração. `place_window`
+recusa lados iguais a zero e nomes cuja largura não cabe. A geometria
+ajustada separa decoração e conteúdo. `ClientSession::create_window`
+usa esse mesmo conteúdo para criar os slots e responder com `WINDOW`.
+
 **Buffers:**
 - A aplicação cria o MEMORY (`mem_create`) com `largura * altura * 4` bytes, usando o tamanho **real**; o kernel arredonda a 4 KiB, mapeia-o com escrita, faz `handle_dup(h, READ|MAP|TRANSFER)` e envia essa cópia no `ATTACH_BUFFER` pedindo os direitos `READ|MAP`. A transferência tira a cópia à aplicação, que fica com o seu handle original.
 - O compositor **recusa** (`ERROR 4`, fechando o handle) se:
@@ -1612,6 +1619,13 @@ Assenta em CHANNEL (12b, D-075, #162) e em MEMORY (12a, D-074):
   - os `RELEASE` ficam pendentes num bit **por slot** e os `FRAME_DONE` num bit **por janela** (com o `time_ns` mais recente). Estes bits só são enviados quando a fila ordenada estiver vazia, depois de tudo o que lá está.
 - **Contrapressão:** enquanto um cliente tiver respostas por entregar (`WELCOME`, `WINDOW`, `ERROR`), o compositor não lê mais pedidos dele.
 - Se a fila de 32 encher, o cliente é desligado. É uma consequência aceite: uma aplicação que não lê eventos durante mais de ~1 s, com o utilizador a escrever, perde a ligação. Mais vale isso do que um compositor preso.
+
+`ClientSession::enqueue` guarda respostas e transições de botões.
+`enqueue_pointer_motion` junta apenas movimentos consecutivos para a
+mesma janela e com a mesma máscara de botões. O transporte consulta
+`can_read_requests` depois de enfileirar uma resposta e passa o
+envio não bloqueante a `send_next`. Uma falha de envio mantém a mensagem
+pendente. Uma fila cheia fecha a sessão para o transporte a recolher.
 
 **Pré-requisitos do kernel** (CLAUDE, antes do compositor final):
 - **esperar em vários objetos:** o compositor dorme até haver input **ou** uma mensagem de qualquer cliente;
