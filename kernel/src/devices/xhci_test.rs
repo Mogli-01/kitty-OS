@@ -10,8 +10,8 @@ use crate::arch::x86_64::pci::{
 use crate::mm::vmm::MmioRegion;
 use kitty_hal::RegisterBlock;
 use kitty_xhci::{
-    Capabilities, CommandQueue, DMA_BYTES, Handoff, QueueError, halt_and_reset, scan_ports,
-    take_ownership,
+    Capabilities, CommandQueue, DMA_BYTES, Handoff, PortProtocols, QueueError, halt_and_reset,
+    scan_ports, take_ownership,
 };
 
 const POLLS: u32 = 1_000_000;
@@ -78,16 +78,35 @@ pub(super) fn check() {
 }
 
 fn check_root_ports(registers: &MmioRegion, ports: u8) {
+    let protocols = match PortProtocols::read(registers, registers.len()) {
+        Ok(protocols) => protocols,
+        Err(error) => panic!("xHCI Supported Protocol capabilities rejected: {error:?}"),
+    };
     let mut scanned = 0;
     let mut connected = 0;
+    let mut usb2 = 0;
+    let mut usb3 = 0;
     if let Err(error) = scan_ports(registers, registers.len(), |port| {
         scanned += 1;
         connected += u8::from(port.connected);
+        let Some(protocol) = protocols.for_port(port.number) else {
+            panic!("xHCI root hub port has no protocol");
+        };
+        assert_eq!(protocol.name, *b"USB ");
+        match protocol.major {
+            2 => usb2 += 1,
+            3 if !port.connected => usb3 += 1,
+            _ => panic!("unexpected protocol or fixture attachment on xHCI root hub"),
+        }
     }) {
         panic!("xHCI root port scan failed: {error:?}");
     }
     assert_eq!(scanned, ports);
     assert_eq!(connected, 2, "xHCI USB keyboard and mouse must be attached");
+    assert_eq!((usb2, usb3), (3, 2));
+    crate::console::debug_print(format_args!(
+        "[xhci] port protocols verified: {usb2} USB 2 ports, {usb3} USB 3 ports\n"
+    ));
     crate::console::debug_print(format_args!(
         "[xhci] root hub scan verified: {connected} of {scanned} ports connected\n"
     ));

@@ -3962,3 +3962,14 @@ Formato:
   emulados. Os 48 comandos No Op e a revogação do DMA continuam a passar.
 - **Pendências** — capacidades de protocolo, reset de porta, enumeração
   e entrega de eventos HID ao sistema.
+
+### [2026-12-01] — CODEX (Fase 11, protocolos das portas xHCI)
+
+- **Feito** — associação de cada porta ao protocolo e ao tipo de slot
+  anunciado pelo controlador. A leitura partilha a validação da lista
+  de capacidades estendidas com a transferência de posse.
+- **Validação** — 25 testes no host e em Miri. Em BIOS e UEFI, o QEMU
+  8.2.2 distingue três portas USB 2 de duas USB 3 e confirma ambas as
+  ligações em USB 2.
+- **Pendências** — descodificação da velocidade, reset das portas,
+  atribuição de slots e enumeração.

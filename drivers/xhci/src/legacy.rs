@@ -1,8 +1,8 @@
-use crate::{CAPABILITY_BYTES, Capabilities, Error, overlaps};
+use crate::extended::{read, walk};
+use crate::{Capabilities, Error, ExtendedError};
 use kitty_hal::RegisterBlock;
 
 const LEGACY_CAPABILITY: u8 = 1;
-const MAX_EXTENDED_CAPABILITIES: usize = 256;
 const BIOS_OWNED: u32 = 1 << 16;
 const OS_OWNED: u32 = 1 << 24;
 // USBLEGCTLSTS: preserve RsvdP fields and clear the three legacy events
@@ -27,6 +27,17 @@ pub enum HandoffError {
     RegisterUnavailable(u64),
     OwnershipTimeout,
     SmiStillEnabled,
+}
+
+impl From<ExtendedError> for HandoffError {
+    fn from(error: ExtendedError) -> Self {
+        match error {
+            ExtendedError::InvalidOffset(offset) => Self::InvalidOffset(offset),
+            ExtendedError::InvalidCapabilityId(offset) => Self::InvalidCapabilityId(offset),
+            ExtendedError::CapabilityLimit => Self::CapabilityLimit,
+            ExtendedError::RegisterUnavailable(offset) => Self::RegisterUnavailable(offset),
+        }
+    }
 }
 
 /// Transfer the optional xHCI USB Legacy Support capability to the OS.
@@ -75,60 +86,17 @@ fn legacy_offset(
     capabilities: &Capabilities,
     window_bytes: u64,
 ) -> Result<Option<u64>, HandoffError> {
-    let mut offset = capabilities.first_extended;
-    if offset == 0 {
-        return Ok(None);
-    }
     let mut legacy = None;
-    for _ in 0..MAX_EXTENDED_CAPABILITIES {
-        check_range(capabilities, window_bytes, offset, 4)?;
-        let header = read(io, offset)?;
-        let next_dwords = u64::from((header >> 8) & 0xff);
-        match header as u8 {
-            0 => return Err(HandoffError::InvalidCapabilityId(offset)),
-            LEGACY_CAPABILITY => {
-                check_range(capabilities, window_bytes, offset, 8)?;
-                if next_dwords == 1 {
-                    return Err(HandoffError::InvalidOffset(offset + 4));
-                }
-                if legacy.replace(offset).is_some() {
-                    return Err(HandoffError::DuplicateLegacy);
-                }
+    walk(io, capabilities, window_bytes, |entry| {
+        if entry.header as u8 == LEGACY_CAPABILITY {
+            entry.check_span(capabilities, window_bytes, 8)?;
+            if legacy.replace(entry.offset).is_some() {
+                return Err(HandoffError::DuplicateLegacy);
             }
-            _ => {}
         }
-        if next_dwords == 0 {
-            return Ok(legacy);
-        }
-        offset += next_dwords * 4;
-    }
-    Err(HandoffError::CapabilityLimit)
-}
-
-fn check_range(
-    capabilities: &Capabilities,
-    window_bytes: u64,
-    offset: u64,
-    bytes: u64,
-) -> Result<(), HandoffError> {
-    // xECP is a 16-bit dword offset. Each of at most 256 links adds at
-    // most 255 dwords, so these offsets cannot overflow.
-    let range = offset..offset + bytes;
-    if offset < CAPABILITY_BYTES
-        || range.end > window_bytes
-        || overlaps(&range, &capabilities.operational)
-        || overlaps(&range, &capabilities.doorbells)
-        || overlaps(&range, &capabilities.runtime)
-    {
-        return Err(HandoffError::InvalidOffset(offset));
-    }
-    Ok(())
-}
-
-fn read(io: &impl RegisterBlock, offset: u64) -> Result<u32, HandoffError> {
-    io.read32(offset)
-        .filter(|&value| value != u32::MAX)
-        .ok_or(HandoffError::RegisterUnavailable(offset))
+        Ok(())
+    })?;
+    Ok(legacy)
 }
 
 fn write(io: &impl RegisterBlock, offset: u64, value: u32) -> Result<(), HandoffError> {

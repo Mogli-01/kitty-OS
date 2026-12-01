@@ -315,6 +315,7 @@ jobs:
               --expect '[xhci] extended capabilities verified: firmware handoff not required' \
               --expect '[xhci] controller reset verified: halted, ready, slot configuration cleared' \
               --expect '[xhci] root hub scan verified: 2 of 5 ports connected' \
+              --expect '[xhci] port protocols verified: 3 USB 2 ports, 2 USB 3 ports' \
               --expect '[xhci] 48 No Op commands completed: command and event rings reused, DMA freed after reset'
             KITTY_QEMU="$xhci_qemu" KITTY_XHCI_MSIX=on \
               run_case xhci-protected-bar --features selftest-xhci-pci \
