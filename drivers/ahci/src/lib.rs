@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod queue;
-pub use queue::{DMA_BYTES, QueueError, ReadQueue, stop_all};
+pub use queue::{DMA_BYTES, QueueError, ReadQueue, first_ata_port, stop_all};
 
 const LBA_LIMIT: u64 = 1 << 48;
 
