@@ -3896,3 +3896,14 @@ Formato:
   da ausência de disco.
 - **Integração** — a posse permanente, a seleção do disco de produção
   e a entrega ao VFS continuam em aberto (#201).
+
+### [2026-12-01] — CODEX (Fase 11, capacidades xHCI)
+
+- **Feito** — leitura do cabeçalho xHCI através de `RegisterBlock`.
+  Valida os três intervalos MMIO com base nas contagens anunciadas
+  pelo controlador. O acesso é de leitura e limitado ao cabeçalho.
+- **Validação** — testes host e Miri, Clippy do workspace e compilação
+  para `x86_64-unknown-none`. A amostra de teste vem do BAR0 do
+  controlador xHCI emulado pelo QEMU 10.0.13.
+- **Próximo passo** — ligar a descoberta à posse PCI e inicializar
+  as filas do controlador antes de enumerar dispositivos USB.

@@ -313,3 +313,22 @@ Encodings reservados ou antigos e pares de 64 bits incompletos
 produzem um erro com a posição. O resultado descreve o endereço lido
 e o atributo de prefetch quando presente. O tamanho e o acesso ao
 recurso dependem de descoberta e validação próprias.
+
+## Capacidades xHCI
+
+`kitty-xhci` lê o cabeçalho de capacidades de um controlador xHCI 1.0 ou
+posterior a partir de uma janela MMIO. Calcula os intervalos dos registos
+operacionais, de runtime e de doorbell a partir das contagens anunciadas
+de portas, grupos de registos de interrupção e slots. Recusa sobreposições e intervalos que
+ultrapassem a janela concedida. Expõe ainda o tamanho dos contextos e o
+suporte de endereços de 64 bits.
+
+A leitura usa apenas o cabeçalho e pode correr antes de habilitar o
+controlador. A inicialização, as filas de transferência e a entrega de
+eventos USB ao sistema continuam pendentes.
+
+```sh
+cargo test -p kitty-xhci --locked
+cargo miri test -p kitty-xhci --locked
+cargo build -p kitty-xhci --target x86_64-unknown-none --release --locked
+```
