@@ -3894,3 +3894,17 @@ Formato:
 - **Integração** — assenta no #168. O codec trabalha sem alocações e
   não altera a ABI do kernel. Segue-se ligar o estado das sessões
   ao transporte e ao compositor.
+
+### [2026-11-30] — CODEX (sessões e IDs de janela)
+
+- **Feito** — a sessão do cliente exige um `HELLO` inicial e devolve
+  `WELCOME` com o serial do pedido. A tabela guarda quatro janelas.
+  Os identificadores têm geração por slot e um slot esgotado é retirado
+  de circulação. O compositor pode recolher os recursos ao fechar a sessão.
+- **Validação** — 49 testes de `kitty-gfx` no host e 49 em Miri.
+  Passaram Fmt, Clippy no host e no alvo freestanding. Um executável
+  Rust em Ring 3 trocou `HELLO`, `WELCOME`, `CREATE_WINDOW` e
+  `WINDOW` por um canal real em QEMU UEFI debug e BIOS release.
+- **Integração** — assenta no #177. A tabela já pode ser usada pelo
+  compositor. Faltam o desenho, a gestão de buffers e o encaminhamento
+  dos eventos de input.
