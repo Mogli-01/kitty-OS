@@ -304,7 +304,9 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           exec qemu-system-x86_64 "$@" -nic none \
-            -device "nec-usb-xhci,msix=${KITTY_XHCI_MSIX:?},p2=3,p3=2"
+            -device "nec-usb-xhci,id=kitty-usb,msix=${KITTY_XHCI_MSIX:?},p2=3,p3=2" \
+            -device usb-kbd,bus=kitty-usb.0,port=1 \
+            -device usb-mouse,bus=kitty-usb.0,port=2
           EOF
             chmod +x "$xhci_qemu"
             KITTY_QEMU="$xhci_qemu" KITTY_XHCI_MSIX=off \
@@ -312,6 +314,7 @@ jobs:
               --expect '[xhci] PCI capabilities verified: 5 ports, 64 slots, 16 interrupters, 32-byte contexts; bus mastering disabled' \
               --expect '[xhci] extended capabilities verified: firmware handoff not required' \
               --expect '[xhci] controller reset verified: halted, ready, slot configuration cleared' \
+              --expect '[xhci] root hub scan verified: 2 of 5 ports connected' \
               --expect '[xhci] 48 No Op commands completed: command and event rings reused, DMA freed after reset'
             KITTY_QEMU="$xhci_qemu" KITTY_XHCI_MSIX=on \
               run_case xhci-protected-bar --features selftest-xhci-pci \
