@@ -325,8 +325,10 @@ jobs:
               if [[ "${KITTY_ATA_TEST_VFS:-0}" == 1 ]]; then
                 # The VFS prefers discovered virtio-blk disks. Boot from
                 # an emulated NVMe volume outside the supported backends.
+                # With no explicit bootindex, OVMF connects the secondary
+                # AHCI controller as well before booting from the NVMe disk.
                 qemu_args+=(-drive "if=none,id=uefi-boot,$2"
-                  -device nvme,drive=uefi-boot,serial=kitty-uefi,bootindex=1)
+                  -device nvme,drive=uefi-boot,serial=kitty-uefi)
               else
                 qemu_args+=(-drive "if=virtio,$2")
               fi

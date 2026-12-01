@@ -3905,6 +3905,8 @@ Formato:
 - **Validação** — BIOS e UEFI release com quatro CPUs montaram GPT/FAT32
   em SATA, leram por handles em Ring 3 e verificaram revogação e
   libertação DMA. O ensaio virtio existente também passou em UEFI.
+  Com QEMU 8.2.2 e OVMF com imagem de variáveis, o teste UEFI deixa
+  o firmware enumerar o SATA secundário antes de arrancar pelo NVMe.
 - **Integração** — o controlador AHCI é ativado pelo ensaio
   `selftest-ahci-disk-fs`. A seleção em hardware real e o controlador
   NVMe continuam pendentes.
