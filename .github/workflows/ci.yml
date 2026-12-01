@@ -321,15 +321,33 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           boot_args=()
-          for arg in "$@"; do
-            if [[ "$arg" == -cdrom ]]; then boot_args=(-boot order=d); fi
+          qemu_args=()
+          while (( $# )); do
+            if [[ "$1" == -cdrom ]]; then boot_args=(-boot order=d); fi
+            # Keep the UEFI boot volume off SATA so the scan only sees data disks.
+            if [[ "$1" == -drive && "${2:-}" == format=raw,file=fat:* ]]; then
+              qemu_args+=(-drive "if=virtio,$2")
+              shift 2
+              continue
+            fi
+            qemu_args+=("$1")
+            shift
           done
+          if [[ "${KITTY_ATA_NO_TEST_DISK:-0}" == 1 ]]; then
+            exec qemu-system-x86_64 "${qemu_args[@]}" "${boot_args[@]}" -nic none
+          fi
           # IDE requires a writable front end. An isolated copy protects the
           # source; write errors prevent OVMF repairing the backup GPT fixture.
           ata_copy=$(mktemp "$KITTY_ATA_TEST_DISK.copy.XXXXXX")
           cp --sparse=always "$KITTY_ATA_TEST_DISK" "$ata_copy"
-          exec qemu-system-x86_64 "$@" "${boot_args[@]}" -nic none \
-            -drive "if=ide,index=1,media=disk,format=raw,file=blkdebug:$KITTY_ATA_DENY_WRITES:$ata_copy"
+          disk="format=raw,file=blkdebug:$KITTY_ATA_DENY_WRITES:$ata_copy"
+          if [[ "${KITTY_ATA_ALT_TOPOLOGY:-0}" == 1 ]]; then
+            exec qemu-system-x86_64 "${qemu_args[@]}" "${boot_args[@]}" -nic none \
+              -device ich9-ahci,id=extra-ata -drive "if=none,id=ata-disk,$disk" \
+              -device ide-hd,drive=ata-disk,bus=extra-ata.3
+          fi
+          exec qemu-system-x86_64 "${qemu_args[@]}" "${boot_args[@]}" -nic none \
+            -drive "if=ide,index=1,media=disk,$disk"
           EOF
           chmod +x "$ahci_qemu"
           KITTY_QEMU="$ahci_qemu" run_case ahci-identify --features selftest-ahci-identify \
@@ -342,13 +360,17 @@ jobs:
                   disk.write(bytes((sector * 17 + offset) % 251 for offset in range(512)))
           EOF
           KITTY_QEMU="$ahci_qemu" run_case ahci-read --features selftest-ahci-read --cpus 4 \
+            --expect '[ahci] selected SATA port 1' \
             --expect '[ahci] sector reads verified: 12 sectors, slot reused, DMA freed after stop' \
             --expect '[sched] SMP self-test passed: 4 CPUs schedule'
           if [[ "$PROFILE" == release ]]; then
-            run_case ahci-read-absent --features selftest-ahci-read --expect-panic \
+            KITTY_QEMU="$ahci_qemu" KITTY_ATA_NO_TEST_DISK=1 \
+              run_case ahci-read-absent --features selftest-ahci-read --expect-panic \
               --expect 'AHCI sector self-test failed: NoDisk'
             python3 tests/storage/make_fixture.py --raw "$KITTY_ATA_TEST_DISK"
-            KITTY_QEMU="$ahci_qemu" run_case ahci-storage-primary --features selftest-ahci-storage --cpus 4 \
+            KITTY_QEMU="$ahci_qemu" KITTY_ATA_ALT_TOPOLOGY=1 \
+              run_case ahci-storage-primary --features selftest-ahci-storage --cpus 4 \
+              --expect '[ahci] selected SATA port 3' \
               --expect '[ahci] GPT/FAT32 read verified (Primary GPT), DMA freed after stop' \
               --expect '[vfs] shared FAT32 file retained its mount: contents and EOF verified'
             python3 tests/storage/make_fixture.py --raw "$KITTY_ATA_TEST_DISK" --backup-only
