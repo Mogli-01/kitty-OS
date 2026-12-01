@@ -16,6 +16,7 @@ struct Disk {
     sectors: BTreeMap<u64, [u8; SECTOR]>,
     bytes: u64,
     fail_at: Option<u64>,
+    fat_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl Disk {
@@ -34,6 +35,7 @@ impl Disk {
             sectors: BTreeMap::from([(0, boot)]),
             bytes: u64::from(total_sectors) * SECTOR as u64,
             fail_at: None,
+            fat_reads: std::sync::atomic::AtomicUsize::new(0),
         };
         disk.link(2, EOC);
         disk
@@ -74,6 +76,11 @@ impl ReadAt for Disk {
     }
 
     fn read_exact_at(&self, offset: u64, out: &mut [u8]) -> Result<(), ReadError> {
+        if (u64::from(RESERVED) * SECTOR as u64..u64::from(DATA_SECTOR) * SECTOR as u64)
+            .contains(&offset)
+        {
+            self.fat_reads.fetch_add(1, Ordering::Relaxed);
+        }
         let end = offset.checked_add(out.len() as u64).ok_or(ReadError)?;
         if end > self.bytes
             || self
@@ -494,4 +501,47 @@ fn shared_file_preserves_empty_files_chain_validation_and_read_errors() {
     ));
     let file = fs.open_shared("/unread.txt").unwrap();
     assert_eq!(file.read_at(0, &mut [0; 4]), Err(Error::Read));
+}
+
+#[test]
+fn shared_file_reuses_cluster_positions_for_reads_and_seeks() {
+    let mut disk = Disk::new();
+    let count = CHECKPOINT_INTERVAL * 3 + 5;
+    disk.entry(2, 0, entry(b"INDEXED BIN", 0x20, 3, count * SECTOR as u32));
+    for index in 0..count {
+        let cluster = 3 + 2 * index;
+        let next = if index + 1 == count { EOC } else { cluster + 2 };
+        disk.link(cluster, next);
+        disk.cluster(cluster)[0] = (index % 251) as u8;
+    }
+
+    let fs = Arc::new(Fat32::mount(disk).unwrap());
+    let file = fs.open_shared("/indexed.bin").unwrap();
+    assert_eq!(
+        fs.source.fat_reads.swap(0, Ordering::Relaxed),
+        count as usize
+    );
+    let mut byte = [0];
+    for index in 0..count {
+        assert_eq!(
+            file.read_at(u64::from(index) * SECTOR as u64, &mut byte),
+            Ok(1)
+        );
+        assert_eq!(byte, [(index % 251) as u8]);
+    }
+    assert!(fs.source.fat_reads.swap(0, Ordering::Relaxed) < count as usize);
+
+    for index in [
+        count - 1,
+        CHECKPOINT_INTERVAL * 2 - 1,
+        CHECKPOINT_INTERVAL,
+        0,
+    ] {
+        assert_eq!(
+            file.read_at(u64::from(index) * SECTOR as u64, &mut byte),
+            Ok(1)
+        );
+        assert_eq!(byte, [(index % 251) as u8]);
+        assert!(fs.source.fat_reads.swap(0, Ordering::Relaxed) < CHECKPOINT_INTERVAL as usize);
+    }
 }
