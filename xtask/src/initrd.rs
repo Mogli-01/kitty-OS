@@ -100,6 +100,7 @@ mod tests {
         ));
     }
     #[test]
+    #[cfg_attr(miri, ignore = "exercises filesystem rename and cleanup")]
     fn signs_before_replacing_the_staged_executable() {
         let dir = std::env::temp_dir().join(format!("kitty-stage-test-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
