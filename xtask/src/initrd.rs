@@ -42,6 +42,40 @@ pub(crate) fn load(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Stages an executable for a generated initrd. Publish the destination
+/// only after signing succeeds, preserving any previously staged image.
+pub(crate) fn stage_executable(source: &Path, destination: &Path) -> Result<()> {
+    stage_with(source, destination, crate::signing::sign_file)
+}
+
+fn stage_with(
+    source: &Path,
+    destination: &Path,
+    sign: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let source_error = |error| format!("reading {}: {error}", source.display());
+    let mut input = File::open(source).map_err(source_error)?;
+    let permissions = input.metadata().map_err(source_error)?.permissions();
+    let temporary = destination.with_extension(format!("signed-{}.tmp", std::process::id()));
+    let file_error = |error| format!("staging {}: {error}", destination.display());
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(file_error)?;
+    let result = (|| {
+        std::io::copy(&mut input, &mut output).map_err(file_error)?;
+        drop(output);
+        sign(&temporary)?;
+        fs::set_permissions(&temporary, permissions).map_err(file_error)?;
+        fs::rename(&temporary, destination).map_err(file_error)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
 pub(crate) fn limine_config(with_initrd: bool) -> String {
     let mut config = LIMINE_CONF.to_owned();
     if with_initrd {
@@ -64,5 +98,30 @@ mod tests {
         assert!(enabled.ends_with(
             "    module_path: boot():/boot/initrd.tar\n    module_string: kitty-initrd\n"
         ));
+    }
+    #[test]
+    fn signs_before_replacing_the_staged_executable() {
+        let dir = std::env::temp_dir().join(format!("kitty-stage-test-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let source = dir.join("program");
+        let destination = dir.join("init");
+        fs::write(&source, b"source").unwrap();
+        fs::write(&destination, b"previous").unwrap();
+
+        let rejected = stage_with(&source, &destination, |temporary| {
+            assert_eq!(fs::read(temporary).unwrap(), b"source");
+            assert_eq!(fs::read(&destination).unwrap(), b"previous");
+            Err("test signing failure".into())
+        });
+        assert_eq!(rejected, Err("test signing failure".into()));
+        assert_eq!(fs::read(&destination).unwrap(), b"previous");
+        stage_with(&source, &destination, |temporary| {
+            fs::write(temporary, b"signed").map_err(|error| error.to_string())
+        })
+        .unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), b"signed");
+        assert_eq!(fs::read(&source).unwrap(), b"source");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

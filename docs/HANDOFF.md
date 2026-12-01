@@ -3896,3 +3896,13 @@ Formato:
   da ausência de disco.
 - **Integração** — a posse permanente, a seleção do disco de produção
   e a entrega ao VFS continuam em aberto (#201).
+
+### [2026-12-01] — CODEX (ELF assinados no initrd, #188)
+
+- **Feito** — os empacotadores da shell e de DISPLAY usam um passo
+  comum de staging. Só substituem o ELF de destino depois de o
+  assinar com a chave D-084 da build.
+- **Validação** — teste host de falha de assinatura, Clippy e arranque
+  da shell com Pantufa e do exemplo DISPLAY em QEMU BIOS e UEFI.
+- **Integração** — novos empacotadores usam `initrd::stage_executable`.
+  O comando `cargo xtask sign` continua disponível para arquivos manuais.

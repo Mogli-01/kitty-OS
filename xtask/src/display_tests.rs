@@ -86,8 +86,7 @@ fn build_fixture() -> Result<PathBuf> {
 fn package(program: &Path, output: &Path, exit_mode: bool) -> Result<Vec<u8>> {
     let files = output.join("files");
     fs::create_dir_all(files.join("sbin")).map_err(|e| format!("creating sbin: {e}"))?;
-    fs::copy(program, files.join("sbin/init")).map_err(|e| format!("copying /sbin/init: {e}"))?;
-    crate::signing::sign_file(&files.join("sbin/init"))?;
+    crate::initrd::stage_executable(program, &files.join("sbin/init"))?;
     let archive = output.join("display.tar");
     let mut tar = Command::new("tar");
     tar.args(["--format=ustar", "-cf"])
