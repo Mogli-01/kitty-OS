@@ -1712,7 +1712,7 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
   - `mem_unmap(addr)` age só no próprio espaço;
   - `mem_size(h)`.
 - **W^X:** as páginas partilhadas nunca são executáveis. Mapear código partilhado ficaria para uma decisão própria, com assinatura (Fase 16).
-- **Endereços:** o kernel escolhe-os, numa janela de 64 GiB em 0x5000_0000_0000, a partir de uma página aleatória nos primeiros 4 GiB, diferente por processo. Cada mapeamento tem uma página de guarda a seguir. No máximo 64 mapeamentos por processo.
+- **Endereços:** o kernel escolhe-os, numa janela de 64 GiB em 0x5000_0000_0000, a partir de uma página aleatória nos primeiros 4 GiB, diferente por processo. Cada mapeamento tem uma página de guarda a seguir. No máximo 64 mapeamentos por processo (passou a 128 na D-078, para o compositor).
 - **Limites** (sem quotas por utilizador até à Fase 15): 16 MiB por objeto, 64 MiB vivos no sistema inteiro. `can_commit` faz a triagem inicial; cada frame do objeto é depois obtido por `alloc_frame_reserving`, que verifica a reserva e retira a página sob o mesmo lock do PMM.
 - **Ordem dos locks:** espaço de endereços → tabela de handles, como no `display_map` e no `close_handle`. O `Arc` devolvido pelo `mem_unmap` é largado fora dos locks.
 - **Desmapear:** limpar as entradas e fazer o TLB shootdown do intervalo, antes de largar o `Arc` (a página pode ser libertada logo a seguir). Ao destruir um espaço, ninguém o tem carregado (está verificado no `destroy_user`), e só depois são largados os objetos.
@@ -1728,6 +1728,58 @@ O transporte não cria uma API de escrita, NCQ ou controlador global.
   - também fica uma página de guarda **antes** de um mapeamento que siga outra coisa já mapeada;
   - **fica para a Fase 15:** um processo pode ocupar sozinho os 64 MiB do sistema (por handles ou por mapeamentos que mantêm os objetos vivos). A quota por processo/utilizador tem de contar também os objetos que só os mapeamentos mantêm vivos.
 - **A seguir (12b):** canais de mensagens com transferência de handles (D-058).
+
+### D-075 — Fase 12b: canais de mensagens com transferência de handles (2026-11-30, CLAUDE)
+- **Objeto:** um CHANNEL tem duas pontas (`Endpoint`) e uma fila por sentido. `channel_create` não recebe handle: tal como o `mem_create` (D-074), cria objetos novos, só do chamador.
+- **Mensagens copiadas:** o corpo (até 512 B) e a lista de handles são copiados **uma vez** para o kernel e só depois validados. O emissor não consegue mudá-los depois da validação (não há TOCTOU). Dados grandes vão por um MEMORY passado na mensagem.
+- **Transferência (D-058):**
+  - cada handle precisa de `TRANSFER` e sai do emissor;
+  - os direitos só podem diminuir;
+  - tudo ou nada: primeiro valida-se a lista inteira, só depois se tiram os handles;
+  - recusa-se enviar uma ponta do próprio canal, a forma mais simples de um canal se manter vivo sozinho;
+  - recusa-se enviar um DISPLAY que o emissor tenha mapeado.
+- **Lugar reservado antes de tirar os handles:** o `send` reserva primeiro um lugar na fila do outro lado. Assim, uma fila cheia (`E_AGAIN`) nunca leva os handles do emissor, e o `send` nunca bloqueia.
+- **Bloqueio:** só o `recv` bloqueia, numa fila de espera **de cada lado de cada canal**, acordada pelo `send` para esse lado e pelo fecho da outra ponta. O processo guarda o canal em que espera (`channel_wait`), e o `kill` acorda esse canal. O `kill` primeiro marca o processo e só depois lê o canal, e a condição de espera inclui `is_killed`, por isso nunca se perde.
+- **Sem ciclos:** uma ponta dentro de uma mensagem está "em voo".
+  - Mensagens que levam pontas são recusadas (`E_BUSY`) para um lado cuja ponta esteja em voo.
+  - Uma ponta cuja fila tenha mensagens com pontas não pode ser enviada (`E_BUSY`).
+  - As duas contagens vivem sob o mesmo lock do canal e nunca são as duas diferentes de zero.
+  - Assim, uma ponta que guarda outra está sempre na tabela de algum processo e é fechada quando ele acaba. Um ciclo perdido manteria vivos para sempre MEMORY, PROCESS ou os grants únicos INPUT/DISPLAY.
+  - Consequência: uma ponta em voo (ou com uma cópia por `DUP` em voo) não recebe pontas até ser entregue. Quem tem uma cópia com `TRANSFER` pode fazer isto de propósito e bloquear esse lado (deixando a cópia numa fila que nunca é lida). Por isso, ao dar cópias de uma ponta, tira-se o `TRANSFER`.
+  - As contagens são exatas. O fecho de uma ponta desconta só as mensagens que enterra, e cada desconto é saturado: um erro de contas nunca vira um pânico do kernel. A 2.ª revisão encontrou um underflow quando o outro lado fechava a meio de um `send` falhado.
+- **Libertar sem recursão:** uma mensagem pode levar uma ponta cuja fila tem mensagens. As pontas fechadas entregam as mensagens a um "cemitério", esvaziado por um ciclo com profundidade 1. Quem chega enquanto outro esvazia limita-se a acrescentar.
+- **Ordem dos locks:** espaço de endereços → tabela de handles → estado de **um** canal de cada vez (o `take_for_transfer` marca as pontas em voo com a tabela tomada). Nunca o contrário: nenhum caminho toma a tabela ou o espaço com o estado de um canal tomado, e nenhuma `Message` ou `Endpoint` é largada debaixo da tabela ou do estado de um canal. O estado do canal é um `IrqSpinLock` (o `wait_until` só aceita esses na condição).
+- **Limites:** 512 B e 8 handles por mensagem, 16 mensagens por sentido, 256 canais no sistema.
+- Revisão de segurança da 12b (1 problema alto, 1 médio e 2 baixos, todos corrigidos):
+  - **alto:** no cemitério, `while let Some(m) = GRAVEYARD.lock().pop_front()` mantinha o lock preso durante o corpo do ciclo. Uma cadeia de canais bloqueava o CPU (com 5 syscalls, sem privilégios). Corrigido: o lock é largado numa instrução própria. Há um autoteste com uma cadeia, que antes pendurava o kernel;
+  - **lint:** os guardas do `SpinLock` e do `IrqSpinLock` passaram a ter `#[clippy::has_significant_drop]` e o crate tem `deny(clippy::significant_drop_in_scrutinee)`. O lint encontrou também o `WaitQueue::wake_all`, que mantinha o lock da fila durante cada `wake` (contra o que a própria documentação dizia), e dois casos sem efeito, todos corrigidos;
+  - **médio:** os ciclos de canais prendiam objetos para sempre. Corrigido com a regra "sem ciclos" acima;
+  - **baixo:** os objetos recusados pela tabela de handles passam a ser largados fora do lock (`insert_or_return`);
+  - **baixo:** a fila de espera global passou a ser uma por lado de cada canal, para um `send` não acordar todos os receptores do sistema.
+- **Autoteste em cada arranque**, em Ring 3:
+  - um processo percorre todas as regras e erros;
+  - um receptor bloqueado em `recv` recebe um MEMORY de outro processo e lê o que este escreveu;
+  - um processo bloqueado em `recv` pode ser morto;
+  - uma cadeia (uma ponta com mensagens por ler, dentro da fila de outra) é fechada sem pendurar o kernel, e as duas regras contra ciclos dão `E_BUSY`;
+  - no fim, todos os canais foram libertados.
+  - Experiências negativas feitas à mão: aceitar direitos a mais e não acordar os receptores no `kill` são ambos apanhados.
+
+### D-076 — Fase 12c: medição da latência do IPC (2026-11-30, CLAUDE)
+- **O que se mede:** a medição corre em cada arranque, em Ring 3, com `rdtsc` e 1000 repetições:
+  - `send` + `recv` não bloqueante num canal do próprio processo;
+  - uma ida e volta com um segundo processo, que bloqueia em `recv` e responde.
+- **Marcador:** `[ipc] latency: ~N cycles per send + receive in one process, ~M cycles per round trip between two processes`.
+- **Base (QEMU TCG neste PC, release):**
+  - syscall nula: ~7 000 ciclos;
+  - `send` + `recv` no mesmo processo: ~35 000 (≈ 5 syscalls nulas);
+  - ida e volta entre processos: ~580 000 (≈ 80 syscalls nulas).
+  - Com 1 e 4 CPUs os valores são parecidos. Em debug são cerca de 10× maiores.
+- **Leitura:**
+  - o caminho num só processo custa o esperado: 2 syscalls, a cópia e os locks;
+  - a ida e volta é dominada pelas 2 trocas de espaço de endereços (o TCG deita fora o TLB de software a cada `CR3`) e pela thread do autoteste, que cede o CPU enquanto espera.
+  - Os números do TCG **não** representam o hardware.
+- **Com o ecrã de arranque ativo** (Pantufa ou splash), a medição não corre: `[ipc] latency: not measured (boot screen running)`. A thread da animação está sempre pronta e cada ida e volta podia esperar uma frame inteira. Os números não teriam sentido e o `test-shell --pantufa` dava timeout (revisão de segurança da 12c, apanhado antes do PR).
+- **Decisão:** não se otimiza nada agora (CLAUDE.md: só o que for medido). Ficam como linha de base. O próximo passo é medir em KVM ou em hardware real (Fase 19). Candidatos, se a medição o justificar: PCID (evita esvaziar o TLB em cada troca), entrega direta ao receptor bloqueado ("handoff" sem passar pela fila de prontos) e uma espera bloqueante na thread do autoteste.
 
 ### D-077 — Fase 13: protocolo de janelas entre o compositor e as aplicações (2026-11-30, CLAUDE)
 A especificação completa está em `docs/INTERFACES.md` ("Protocolo de janelas"). Aqui ficam as escolhas e o porquê.
@@ -1789,3 +1841,184 @@ A especificação completa está em `docs/INTERFACES.md` ("Protocolo de janelas"
     - direitos exatos `READ|MAP` no buffer;
     - a SAK larga as teclas e cancela a captura do rato.
 - **Fora desta versão:** redimensionar pelo utilizador (`CONFIGURE`), área de transferência e arrastar/largar (Fase 14, sempre pelo compositor e por ação explícita), vários ecrãs, cursor definido pela aplicação.
+
+### D-078 — Fase 13 (kernel): relógio, espera em vários objetos e mais mapeamentos (2026-11-30, CLAUDE)
+Pré-requisitos do compositor (D-077).
+- **`clock_now`** (syscall 7, que estava reservada): devolve ns desde o arranque do temporizador, com a resolução de um tick. Sem temporizador dá `E_NOENT`, e nunca inventa um valor. Não recebe handle (como o `random_fill`): ler o tempo não dá autoridade. O `rdtsc` já está disponível em Ring 3, por isso isto não acrescenta resolução para ataques de timing.
+- **`object_wait`** (syscall 22): espera até um de vários objetos (CHANNEL ou INPUT, com `READ`) estar pronto, com um timeout opcional. Devolve uma máscara e não consome nada. O limite passou de 16 para 32 para acomodar os 24 canais de clientes, o canal de controlo e o INPUT da D-077.
+  - **Como dorme:** com o `wait_any`, uma generalização do `WaitQueue::wait_until`. A thread regista-se em **todas** as filas (a de cada objeto, a fila de `kill` do processo e, com timeout, a fila do temporizador) e só **depois** verifica a condição. A ordem é a mesma que torna o `wait_until` seguro com vários CPUs, por isso nenhum wake-up se perde. À saída retira-se de todas, e passa à frente um `wake_one` que tenha absorvido sem precisar dele.
+  - **Timeout:** o kernel não tinha forma de acordar uma thread num prazo (o `sleep_ms` só cedia o CPU). Agora há uma fila acordada em cada tick do scheduler; quem tem um prazo regista-se nela e verifica o relógio sozinho. Com poucos processos à espera é barato; se for preciso, uma lista ordenada por prazo vem depois de uma medição.
+  - **Kill:** cada processo tem uma fila de `kill`, e o `Process::kill` acorda-a. Nenhum processo fica preso a esperar.
+- **Mapeamentos de MEMORY por processo:** passam de 64 para 128. O compositor mapeia até 24 × 4 buffers mais o DISPLAY (D-077).
+- Revisão de segurança (sem problemas altos; 2 baixo-médios e 3 pequenos, todos corrigidos):
+  - **o tick acordava toda a gente com prazo**, mesmo os prazos distantes, e sem limite de trabalho dentro da interrupção. Agora o kernel guarda o prazo mais próximo (`time::arm`, `fetch_min`), e o tick só acorda quando ele passa. Acorda só as threads que já estavam na fila quando começou (`WaitQueue::wake_snapshot`). As que ainda não acabaram voltam a armar o seu prazo, depois de estarem na fila, para nenhum wake-up se perder;
+  - **as tabelas de páginas dos mapeamentos não eram contadas**: com 128 mapeamentos do mesmo objeto, um processo prendia vários MiB de tabelas. Agora cada objeto só pode ser mapeado uma vez em cada espaço (`E_BUSY`), por isso o que um processo mapeia, e as suas tabelas, fica limitado pelos 64 MiB de MEMORY do sistema;
+  - o prazo ganha mais um tick (o relógio conta ticks inteiros), para nunca acabar antes do pedido;
+  - `n = 0` sem limite de tempo dá `E_INVAL`, porque só acabaria com `kill`;
+  - um comentário fora do sítio no `input.rs`.
+- **Autoteste em cada arranque**, em Ring 3:
+  - verificação com timeout 0 antes e depois de um `send`;
+  - a máscara com dois canais;
+  - uma ponta fechada conta como pronta;
+  - um timeout de 50 ms que espera mesmo (medido com o `clock_now`);
+  - a máscara com o bit 31 e os erros (CONSOLE, 33 objetos, handle inválido);
+  - um processo bloqueado em dois canais é acordado pelo `send` de outro processo, com o bit certo;
+  - um processo bloqueado sem limite é morto.
+  - Experiência negativa feita à mão: sem acordar a fila de `kill`, o teste falha ("could not be killed").
+
+### D-079 — Fase 15: quotas por grupo de processos (2026-11-30, CLAUDE)
+**Problema:** o `mem_create`, o `channel_create` e o `process_spawn` não pedem nenhum direito especial (D-074, D-075). Os únicos limites eram os do sistema: 64 MiB de MEMORY, 256 canais e 256 processos. Uma aplicação podia gastá-los todos e deixar o `init` e o compositor sem nada para as outras.
+- **A quota é de um grupo, não de um processo.** Se cada processo tivesse a sua, uma aplicação com um diretório `EXEC` lançava filhos e multiplicava-a: até 256 processos × a quota de cada um. Por isso:
+  - os processos lançados pelo kernel (o `init` e os autotestes) têm um grupo **raiz**, que delega: cada filho recebe um grupo novo, ou seja, uma quota por aplicação lançada pelo `init`;
+  - os filhos de qualquer outro processo entram no grupo do pai e partilham os limites.
+  - Não muda a ABI. Se um dia houver outro lançador de confiança, precisa de um direito explícito para delegar.
+- **Dois limites para cada grupo de aplicação:**
+  - **o do grupo:** 16 MiB de MEMORY (4096 páginas, onde cabem dois buffers de 1920×1080×4), 64 canais e 32 processos (vivos ou ainda não libertados);
+  - **o pool das aplicações**, partilhado por todos os grupos de aplicação: o limite do sistema menos uma reserva do tamanho de um grupo, que só os grupos raiz usam.
+- **Grupos raiz:** só têm os limites do sistema. O `init` cria um canal por cliente e não pode ficar sem quota por causa de canais que os clientes mantêm vivos.
+- **Revisão de segurança:** a primeira versão só tinha o limite por grupo, e quatro aplicações juntas esgotavam o sistema. Nesse caso o `init` já não conseguia criar o canal do cliente seguinte, nem lançar ninguém. Com o pool, nem todas as aplicações juntas tocam na reserva do `init`. Faltava também uma quota de processos, e um grupo podia ocupar os 256 lugares.
+- **Quem paga:** o grupo de quem **cria**, enquanto o objeto viver. A `Charge` vai dentro do objeto (`SharedMemory`, `Channel`), por isso continua cobrada quando o handle passa para outro processo ou quando só um mapeamento mantém o objeto vivo (como pedia a D-074). Devolve a quota no `Drop`, depois de as páginas voltarem ao alocador. Um processo que morre não liberta o que ainda está vivo noutro sítio.
+- **Erro:** `E_NOMEM`, o mesmo de quando os limites do sistema se esgotam. Não há errno novo nem mudança de ABI.
+- **Atómico:** verificar e somar é um único `try_update`, por isso dois criadores do mesmo grupo nunca passam os dois pelo último lugar.
+- **Autoteste em cada arranque** (`[quota]`):
+  - as regras do grupo (limites exatos, uma recusa não cobra nada, o `drop` devolve, raiz e herança);
+  - para cada recurso, vários grupos enchem o pool das aplicações, o seguinte é recusado e um grupo raiz ainda consegue a sua reserva. Só usa contadores, sem alocar nada;
+  - num processo de aplicação: enche a quota de MEMORY e de canais e é recusado enquanto o sistema ainda tem margem;
+  - um objeto tirado da tabela continua cobrado e devolve a quota ao morrer;
+  - o filho de um processo lançado pelo kernel tem um grupo próprio.
+  - Corre no aquecimento, antes da contagem de frames: o objeto de 16 MiB e os 64 canais fazem crescer o heap do kernel, que não devolve as páginas. Uma segunda execução, dentro da contagem, não deixou fugas.
+  - Experiências negativas: sem cobrar o MEMORY, o teste falha ("a MEMORY page past the quota was accepted"); sem o pool, falha ("applications together passed the application pool").
+- **Limites conhecidos** (revisão de segurança):
+  - o grupo é **por lançamento**: uma aplicação que deixa um filho órfão vivo e é relançada fica com um grupo novo. O pool limita o total e o `init` mantém a reserva, mas várias aplicações podem ficar sem recursos;
+  - quem cria paga: os canais que o `init` cria para os clientes contam para o grupo raiz. Por isso o gestor de sessão deve matar a árvore de uma aplicação desligada;
+  - os frames de imagem e de pilha de cada processo só têm o limite global (`can_commit`). Dentro de um grupo, são limitados pelos 32 processos.
+- **A seguir:** quando houver UIDs (Fase 15), passa a haver também um limite por utilizador, e o `init` pode matar o grupo inteiro de uma aplicação que sai.
+
+### D-080 — Fase 15: registo de auditoria no kernel (2026-11-30, CLAUDE)
+**Objetivo:** deixar rasto das ações relevantes para a segurança e permitir que só o administrador o leia.
+- **Onde fica:** `kernel/src/audit`, sem `unsafe`. É um anel fixo de 256 registos sob um `IrqSpinLock`. Registar nunca bloqueia nem aloca, por isso qualquer caminho do kernel pode registar.
+- **Quem lê:** só quem tem um handle **AUDIT** (tipo 9), lido com `audit_read` (syscall 23).
+  - O `init` recebe o único que existe, com `READ|TRANSFER` e sem `DUP`. Pode entregá-lo à aplicação do registo, mas não o pode copiar.
+  - Cada handle tem a sua posição de leitura. Ler não apaga nada do anel.
+- **Eventos desta versão:**
+  - uma syscall que dá `E_PERM` (verificação central no dispatcher, por isso nenhuma escapa);
+  - uma quota recusada (MEMORY, canais, processos). É registada onde a recusa acontece: o lugar do processo passou a ser cobrado no início do `spawn::build`, e assim não aparecem registos falsos nem faltam recusas. As recusas pelos limites globais (`MAX_*`) não são registadas, porque não são de nenhum grupo;
+  - um spawn bem-sucedido (pid do filho);
+  - um processo morto por uma falha (vetor).
+  - Os eventos de ficheiros protegidos, rede, permissões e autenticação entram quando essas funcionalidades existirem.
+- **Proteções:**
+  - **sem endereços do kernel:** o `object` é um número de syscall, um pid, um vetor ou um índice;
+  - **a perda nunca é silenciosa:** quando o anel está cheio, escreve por cima do mais antigo, e o leitor atrasado recebe primeiro um registo LOST com quantos perdeu;
+  - **repetições agrupadas, mas só antes de serem lidas:** um evento igual ao anterior só incrementa o `count` enquanto nenhum leitor recebeu esse registo. A primeira versão continuava a agrupar depois da leitura. Um atacante podia então fazer uma recusa, esperar que o `init` a lesse e esconder um milhão de tentativas iguais num registo já entregue (revisão de segurança);
+  - **limite de recusas por grupo de quota:** 32 registos de `E_PERM` por segundo. O excesso é contado e aparece num registo SUPRIMIDOS antes da recusa seguinte que fica registada. Na primeira versão, uma aplicação que alternasse duas recusas empurrava todos os registos dos outros para fora do anel. Agora precisa de pelo menos 8 s para encher o anel, e os filhos partilham o mesmo limite (D-079). Sem temporizador não há limite;
+  - **ler em duas fases:** o `audit_read` copia primeiro e só consome depois de a cópia ter sucesso. Um buffer inválido não faz perder registos.
+- **Autoteste em cada arranque** (`[audit]`):
+  - as regras do anel numa instância privada: ordem, `seq`, repetições, LOST depois de dar a volta e o formato dos 40 bytes;
+  - em Ring 3, um processo escreve por uma cópia só de leitura da CONSOLE (`E_PERM`) e lê o registo pelo seu handle AUDIT. O evento tem de lá estar, com o seu pid e a syscall 5;
+  - `audit_read` sobre a CONSOLE dá `E_INVAL`;
+  - um buffer do espaço de utilizador que não está mapeado falha a meio da cópia (`E_FAULT`) sem consumir nada. A leitura seguinte ainda vê o evento, e o kernel continua a ler até o encontrar;
+  - as regras do limite de recusas e de não agrupar num registo já entregue.
+  - Experiências negativas: sem o registo no dispatcher, o teste falha; com o `commit` antes da cópia, também falha.
+
+### D-081 — Fase 16: Poly1305 e AEAD ChaCha20-Poly1305 (2026-11-30, CLAUDE)
+No `kitty-crypto` (D-066), educativos e não auditados (D-056). São a base do disco encriptado e da rede segura.
+- **Poly1305** (`crypto/src/poly1305.rs`, RFC 8439 §2.5):
+  - o acumulador e `r` em cinco limbs de 26 bits, por isso cada produto cabe num `u64`;
+  - a redução final, "subtrair p ou não", escolhe com uma máscara e não com um `if`. Não há ramos nem acessos que dependam da chave, da mensagem ou do acumulador;
+  - API incremental (`update`, `pad16`, `finish`). O estado guarda a chave e é apagado no `finish` e no `drop`.
+- **AEAD ChaCha20-Poly1305** (`crypto/src/aead.rs`, RFC 8439 §2.8):
+  - cifra em place;
+  - o `open` calcula a tag sobre o texto cifrado, compara-a em tempo constante (`ct_eq`) e **só depois** decifra. Com uma tag errada o buffer não muda: nunca sai texto não autenticado;
+  - a chave de uso único do Poly1305 é o bloco 0 do ChaCha20 e é apagada logo a seguir.
+- **Testes:**
+  - os vetores da RFC 8439 (§2.5.2, e §2.8.2 completo a partir de `tests/crypto/vectors`);
+  - 8 vetores de casos-limite gerados com uma referência em Python com inteiros de precisão arbitrária (`acc = (acc + n) · r mod 2¹³⁰−5`): mensagem vazia e blocos parciais, `r` e `s` no máximo, `h` a chegar a `p` e o transporte final para `s`;
+  - a mesma tag com qualquer forma de partir a mensagem;
+  - recusa de AAD, nonce, tag ou tamanho alterados, com o buffer intacto.
+  - O kernel corre os testes de resposta conhecida de ambos no arranque (`[rng] … known-answer tests passed`).
+  - **Experiência negativa:** sem a seleção final, só os vetores de casos-limite apanham o erro; o vetor da RFC passa na mesma. Por isso os vetores próprios são obrigatórios.
+- **Erro apanhado ao escrever:** na redução parcial, `c · 5` pode passar os 32 bits nos piores valores. Fica em 64 bits.
+- **Revisão de segurança:** sem problemas altos nem médios. O revisor recalculou os vetores de forma independente e correu um teste diferencial de 30 000 casos contra uma referência de inteiros de precisão arbitrária. Das notas baixas:
+  - a chave de uso único deixou de ter um caminho para "chave a zeros", que tornaria a tag forjável, mesmo sendo inalcançável;
+  - as cópias do acumulador na pilha são apagadas no fim do `finish`, com o mesmo cuidado de "best effort" da D-056;
+  - o caminho `TooLong` do `open` (~256 GiB) não tem teste direto. Foi verificado analiticamente que o limite coincide com o do `xor_stream`.
+
+### D-082 — Fase 16: SHA-512 (2026-11-30, CLAUDE)
+É o hash dentro do Ed25519 (RFC 8032) e o primeiro passo para os binários assinados. Está em `crypto/src/sha512.rs` (FIPS 180-4 §6.4), é educativo e não foi auditado (D-056).
+- **Estrutura:** a mesma do SHA-256, com palavras de 64 bits, 80 rondas e blocos de 128 bytes. O comprimento vai em 128 bits no padding. Usa só somas, rotações e operações de bits, por isso corre em tempo constante.
+- **Constantes:** não foram copiadas de lado nenhum. Foram calculadas como a norma as define (§4.2.3 e §5.3.5): os primeiros 64 bits da parte fracionária das raízes cúbicas dos primeiros 80 primos e das raízes quadradas dos primeiros 8, com raízes inteiras exatas. Um SHA-512 de referência em Python, feito com essas constantes, coincidiu com o `hashlib` em 302 comprimentos.
+- **Testes:**
+  - os exemplos NIST: vazio, "abc", a mensagem de 896 bits e um milhão de "a";
+  - 11 comprimentos nas fronteiras do padding (111/112 bytes, 1 e 2 blocos), com resultados do `hashlib`;
+  - o mesmo digest com qualquer forma de partir a mensagem.
+  - O kernel corre o teste de resposta conhecida no arranque.
+  - Experiência negativa: com uma constante alterada, 4 testes falham.
+- **Revisão de segurança:** o algoritmo está correto; o revisor recalculou as 88 constantes e os vetores de forma independente. Faltava apagar o estado no `drop`, como já faz o SHA-256. No Ed25519, esse estado final é a chave privada expandida. Corrigido.
+
+### D-083 — Fase 16: verificação de assinaturas Ed25519 (2026-11-30, CLAUDE)
+É a base dos binários assinados. Está em `crypto/src/ed25519.rs` e `crypto/src/field25519.rs`, é educativa e não foi auditada (D-056).
+- **Só verificação.** A chave privada e a assinatura ficam numa ferramenta do host (D-056, INTERFACES). Como todos os dados da verificação são públicos (chave pública, mensagem e assinatura), a aritmética pode demorar tempos diferentes conforme os dados. Isso permitiu código simples e fácil de rever: double-and-add, exponenciação bit a bit e divisão longa binária para reduzir módulo L.
+- **Corpo GF(2²⁵⁵−19):** cinco limbs de 51 bits, com produtos em `u128` e 2²⁵⁵ convertido em 19. São precisas três passagens de carry para garantir limbs abaixo de 2⁵¹, que é o que a codificação canónica exige; a terceira foi apanhada ao reler o código.
+- **Constantes calculadas, não copiadas:** `d = −121665/121666`, `√−1 = 2^((p−1)/4)` e o ponto base (`y = 4/5`, `x` par).
+- **Verificação estrita:**
+  - **`S < L`:** sem esta verificação, `S + L` é uma segunda assinatura válida da mesma mensagem (maleabilidade). A experiência negativa confirmou-o: sem ela, a assinatura S + L é aceite;
+  - **A e R canónicos e na curva:** `y < p`. O R é comparado **byte a byte** com o ponto recalculado, por isso um R não canónico nunca coincide;
+  - **A e R sem ordem pequena:** recusados se `[8]P` for a identidade. Com uma chave de ordem pequena, a equação sem cofator deixa de depender da mensagem. Por exemplo, com A = identidade, R = B e S = 1, a mesma assinatura verificava para **qualquer** mensagem. Foi encontrado pela revisão de segurança e provado com o código real; não era explorável com a chave embutida, mas a verificação dizia-se estrita. Os 8 pontos de ordem pequena ficam nos testes;
+  - **equação sem cofator,** `[S]B = R + [k]A`, que a RFC 8032 permite ("sufficient, but not required"). Para binários assinados por nós, as duas formas aceitam as mesmas assinaturas honestas.
+  - **Uma assinatura só vale tanto como a origem da chave pública:** ela tem de vir de um sítio de confiança, embutida no kernel. Quem escolhe a chave escolhe o que é aceite.
+- **Testes** (`cargo test -p kitty-crypto`, 25 no crate):
+  - RFC 8032 §7.1 TEST 1 (também a partir de `tests/crypto/vectors`) e TEST 2;
+  - 9 assinaturas válidas, com mensagens de 0 a 500 bytes, geradas com uma referência de inteiros de precisão arbitrária. Essa referência reproduz os TEST 1 e 2, incluindo a chave pública e a assinatura;
+  - 7 inválidas: mensagem, R ou S alterados, S + L, outra chave, A não canónico e A fora da curva;
+  - os 8 pontos de ordem pequena como A, com a falsificação universal recusada, e como R;
+  - R com o sinal trocado e o "−0" como R e como A;
+  - S = L e S = 2²⁵⁶ − 1;
+  - redução módulo L (L → 0, L + 1 → 1, 2⁵¹² − 1);
+  - aritmética do corpo (inversos, p − 1, p recusado).
+  - O kernel corre o TEST 1, o TEST 2 e duas recusas em cada arranque. Em debug, o arranque continua a demorar cerca de 13 s.
+
+### D-084 — Fase 16: programas assinados (2026-11-30, CLAUDE + Rodrigo)
+O kernel só vai correr programas assinados com a chave da sua própria build.
+- **Formato:** o ELF, sem alterações, mais um trailer de 80 bytes no fim: assinatura (64), magic `KITTYSIG` (8), versão 1 (u32), reservado 0 (u32).
+  - **Porquê no fim:** os loaders de ELF ignoram bytes depois dos segmentos, por isso não é preciso mexer no ELF nem no linker. A verificação faz-se sobre os bytes exatos que vão ser carregados.
+- **Mensagem assinada:** `"kitty-os signed elf v1\0" ‖ SHA-512(ELF)`.
+  - **A string no início** (separação de domínio) garante que uma assinatura feita com a mesma chave para outra coisa nunca é aceite como programa.
+  - **Assinar o hash** evita copiar um ELF de até 16 MiB para memória contígua no kernel. A segurança passa a depender também da resistência a colisões do SHA-512.
+- **Verificação:** estrita (D-083). A chave pública é **só** a que está embutida no kernel; nunca vem do ficheiro nem do user space.
+- **Chave privada** (decisão do Rodrigo): **local por máquina**.
+  - O xtask gera-a no primeiro build em `build/`, fora do git, e o kernel embute a chave pública correspondente. Com `KITTY_SIGNING_KEY` usa-se outra chave.
+  - A CI gera uma chave nova em cada execução.
+  - Cada kernel só confia nos programas da sua própria build. O repositório é público e nunca tem chaves privadas.
+- **Sem modo de desenvolvimento sem assinatura** (decisão do Rodrigo). Como o build assina sempre, não é preciso abrir exceções, nem existe uma porta que alguém possa esquecer aberta.
+- **Em dois PRs**, para o arranque nunca ficar partido:
+  1. **este:** o formato, a verificação no kernel e o autoteste `[sign]`, com uma imagem assinada no host por uma chave de teste descartável (a semente não fica guardada e nenhum kernel confia nessa chave);
+  2. **o seguinte:**
+     - a assinatura Ed25519 no host, em tempo constante, porque usa a chave privada;
+     - a geração e o cache da chave no xtask;
+     - assinar `/sbin/init` e os programas do initrd;
+     - embutir a chave pública;
+     - recusar no `init` e no `process_spawn` com `E_BADSIG`.
+
+     Os autotestes do kernel que constroem imagens dentro do próprio kernel não passam pelo loader de ficheiros e não precisam de assinatura.
+- **Coordenação com o Codex:** o empacotamento do initrd é dele. O PR seguinte assina no fim do empacotamento, por isso não muda nada na forma como o initrd é feito.
+- **Não é Ed25519ph:** é Ed25519 normal sobre uma mensagem curta que já contém o hash. Uma biblioteca Ed25519ph (com `dom2`/`phflag`) não verifica estas assinaturas.
+- **Versões futuras:** cada versão tem a sua string de domínio. Qualquer campo do trailer com significado (por exemplo flags) tem de entrar na mensagem assinada, por exemplo `domínio ‖ versão ‖ flags ‖ SHA-512(ELF)`. Hoje a versão e o campo reservado não estão assinados, por isso só se aceita v1 com reservado = 0.
+- **Modelo de ameaça atual:** a assinatura não protege contra quem controla a imagem de arranque. O kernel e o initrd vêm juntos, e quem muda um muda o outro e a chave embutida; não há Secure Boot. Ganha valor real com programas carregados de disco gravável. A assinatura também não está ligada ao nome do programa nem a uma versão: qualquer programa da mesma build pode substituir outro, e não há revogação.
+- **Regras para o PR seguinte** (revisão de segurança):
+  - **Recusa imposta pelo tipo:** um `VerifiedImage` que só `signed::verify` constrói, e o `spawn` e o `spawn_from_kernel` só aceitam esse tipo. Os autotestes que constroem ELFs dentro do kernel usam um construtor com nome explícito, visível só em `proc`. Nada de uma flag booleana dentro do `spawn`.
+  - **O loader recebe só a parte ELF,** nunca a imagem com o trailer. Assim um segmento nunca pode apontar para bytes não assinados.
+  - **Verificar e carregar a partir do mesmo buffer do kernel** (`read_file`), nunca de memória partilhada.
+  - **Ler primeiro os 80 bytes do fim,** para recusar barato antes de alocar 16 MiB. Contar o custo do hash e da verificação no `process_spawn`, que se pode chamar em ciclo.
+  - **Sem chave embutida, o build falha.** Nunca usar uma chave de reserva. Verificar que a chave embutida não é a de teste e reconstruir quando a chave muda, para não ficar com uma chave antiga por causa do mtime.
+  - **`KITTY_SIGNING_KEY` é um caminho para o ficheiro,** nunca a semente. A chave da CI nunca vai para artefactos nem caches, e o ficheiro é criado com permissões restritas.
+  - **Assinar todos os ELF do initrd,** e ter um teste que prove que um programa sem trailer é recusado pelo `process_spawn` real com `E_BADSIG`.
+
+- **Parte 2 (2026-12-01), como ficou:**
+  - **Assinatura no host:** `kitty_crypto::ed25519::{public_key, sign}`, só com a feature `sign` (o xtask liga-a; o kernel nunca). Tempo constante: a multiplicação escalar soma em todos os bits e escolhe com uma máscara, e a redução mod L e `r + k·a` não têm ramos sobre os valores. Validada com os vetores RFC 8032 TEST 1–3, e cada assinatura é verificada pelo próprio xtask antes de ser escrita.
+  - **Feature `sign` e o kernel:** o `cargo xtask` constrói o kernel sem ela. Um `cargo build --workspace` pode unificá-la também no kernel, mas aí é só código morto, sem segredo nenhum.
+  - **Aleatoriedade da chave:** `/dev/urandom` em Unix. No Windows, o CSPRNG do .NET através do PowerShell, porque a biblioteca padrão não o expõe e não queremos crates novos nem `unsafe` no xtask.
+  - **Chave:** `build/signing/ed25519.seed` (32 bytes; em Unix pasta 0700 e ficheiro 0600, e uma chave legível por outros é recusada, como no ssh; no Windows uma ACL só do utilizador, com `icacls`, antes de escrever a semente). A chave nova é escrita num ficheiro temporário e publicada com um hard link, por isso nunca fica um ficheiro meio escrito ou o caminho em `KITTY_SIGNING_KEY`. A chave de teste do autoteste `[sign]` é recusada no xtask e numa asserção em tempo de compilação no kernel.
+  - **Desvio da regra "sem chave, o build falha":** o `cargo xtask` falha sempre sem chave, mas o `cargo build`/`clippy` direto (CI de lint, IDE) compila um kernel **sem chave confiável**, que recusa **todos** os programas (`NoTrustedKey`). É falha fechada, nunca uma chave de reserva. Uma chave mal formada em `KITTY_SIGNING_PUBKEY` falha o build. O `option_env!` faz o cargo reconstruir o kernel quando a chave muda.
+  - **Recusa imposta pelo tipo:** `VerifiedImage` só sai de `signed::verify_trusted` ou de `VerifiedImage::kernel_built` (visível só em `proc`, para as imagens que os autotestes constroem no kernel). O `spawn_test_from_kernel` passou a ser só de `proc`.
+  - **Ordem no `read_executable`:** primeiro os 80 bytes do fim (um ficheiro sem trailer é recusado sem alocar), depois o ficheiro todo para um buffer do kernel, e a verificação e o loader usam esse mesmo buffer.
+  - **Custo:** um programa sem trailer custa uma leitura de 80 bytes. Um programa com trailer custa a cópia (já existia), o SHA-512 e uma verificação Ed25519.

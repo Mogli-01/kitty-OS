@@ -186,7 +186,8 @@ pub fn run() -> Result<(), &'static str> {
             0,
             4,
             errno::E_FAULT,
-            errno::E_BADIMAGE,
+            // An unsigned file is refused before the ELF loader (D-084).
+            errno::E_BADSIG,
             errno::E_PERM,
         ];
         for (slot, expected) in expected.into_iter().enumerate() {

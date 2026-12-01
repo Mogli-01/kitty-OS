@@ -21,11 +21,15 @@
 #![deny(clippy::missing_safety_doc)]
 #![deny(clippy::multiple_unsafe_ops_per_block)]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
+// A lock guard in a `match`/`while let` scrutinee lives through the body
+// (the 12b graveyard deadlock): make that visible.
+#![deny(clippy::significant_drop_in_scrutinee)]
 
 extern crate alloc;
 
 #[allow(unsafe_code)]
 pub mod arch;
+pub mod audit;
 pub mod boot_info;
 pub mod bootstage;
 pub mod console;
@@ -149,7 +153,7 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
         panic!("RNG self-test failed: {}", why);
     }
     kprintln!(
-        "[rng] seeded (RDSEED {} words, RDRAND {} words, {} rejected, {} jitter samples){}; SHA-256 and ChaCha20 known-answer tests passed",
+        "[rng] seeded (RDSEED {} words, RDRAND {} words, {} rejected, {} jitter samples){}; SHA-256, SHA-512, ChaCha20, Poly1305, ChaCha20-Poly1305 and Ed25519 known-answer tests passed",
         seed.rdseed,
         seed.rdrand,
         seed.rejected,
@@ -430,6 +434,29 @@ extern "C" fn kmain_on_kernel_stack() -> ! {
             );
             kprintln!(
                 "[shm] self-test passed: MEMORY shared between two processes, read-only handle cannot write, every page freed"
+            );
+            kprintln!(
+                "[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable"
+            );
+            match r.ipc_cycles {
+                Some((local, round_trip)) => kprintln!(
+                    "[ipc] latency: ~{} cycles per send + receive in one process, ~{} cycles per round trip between two processes",
+                    local,
+                    round_trip
+                ),
+                None => kprintln!("[ipc] latency: not measured (boot screen running)"),
+            }
+            kprintln!(
+                "[wait] self-test passed: clock_now, object_wait masks and timeout, blocked waiter woken by another process and killable"
+            );
+            kprintln!(
+                "[sign] self-test passed: signed image verified, changed ELF, damaged R and S, another valid key, missing trailer, unknown version and reserved field refused; unsigned, short and foreign-key programs give E_BADSIG, unsigned ones after reading only the trailer"
+            );
+            kprintln!(
+                "[audit] self-test passed: ring order, repeats folded, LOST for a reader left behind, a refused call read back from ring 3 with its pid"
+            );
+            kprintln!(
+                "[quota] self-test passed: MEMORY, channel and process quotas per group, application pool keeps a reserve for init, given back when objects die, children of init get their own group"
             );
         }
         Err(why) => panic!("user-mode self-test failed: {}", why),
