@@ -2,22 +2,29 @@
 //!
 //! Written from the specifications to learn how these primitives work,
 //! and checked against the **official test vectors** (FIPS 180-4 / NIST
-//! examples for SHA-256, RFC 8439 for ChaCha20). Do not use it to protect
+//! examples for SHA-256 and SHA-512, RFC 8439 for ChaCha20, Poly1305 and the
+//! ChaCha20-Poly1305 AEAD). Do not use it to protect
 //! anything that matters: audited implementations exist for that.
 //!
 //! Rules (D-056):
 //! - no `unsafe`, no allocation, `no_std` (the kernel and host tests use
 //!   the same code);
-//! - no branches or table lookups that depend on secret data: both
-//!   primitives here are add-rotate-xor / bit operations only;
+//! - no branches or table lookups that depend on secret data: every
+//!   primitive here is add-rotate-xor, multiply or mask operations only
+//!   (Poly1305's final reduction selects with a mask);
 //! - secrets are wiped with [`wipe`] when no longer needed.
 
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+pub mod aead;
 pub mod chacha20;
+pub mod ed25519;
+pub(crate) mod field25519;
+pub mod poly1305;
 pub mod sha256;
+pub mod sha512;
 
 /// Overwrites `secret` with zeros in a way the compiler should not remove
 /// (best effort without `unsafe`: the zeros are passed to `black_box`, so
@@ -25,6 +32,15 @@ pub mod sha256;
 pub fn wipe(secret: &mut [u8]) {
     for b in secret.iter_mut() {
         *b = 0;
+    }
+    core::hint::black_box(&*secret);
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+}
+
+/// [`wipe`] for 64-bit words (scalar limbs that held a secret).
+pub(crate) fn wipe_words(secret: &mut [u64]) {
+    for w in secret.iter_mut() {
+        *w = 0;
     }
     core::hint::black_box(&*secret);
     core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);

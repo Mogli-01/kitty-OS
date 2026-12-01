@@ -16,6 +16,7 @@
 //!   bench-scheduler [--release] [--bios]   sample cooperative yield+switch TSC cycles
 //!   bench-syscall [--release] [--bios]     sample null syscall TSC cycles
 //!   test-initrd [--release] [--bios]   check initrd mounting and rejection in QEMU
+//!   sign <elf>...                      sign programs in place for a hand-made initrd
 //!
 //! Extra options:
 //!   --disk <path>     attach a raw image as a read-only modern virtio disk
@@ -29,7 +30,8 @@
 //!
 //! Environment overrides: KITTY_QEMU (qemu binary), KITTY_QEMU_CPU (CPU model),
 //! KITTY_OVMF (UEFI code firmware), KITTY_XORRISO (xorriso binary),
-//! KITTY_BENCH_AGAINST (baseline ELF).
+//! KITTY_BENCH_AGAINST (baseline ELF), KITTY_SIGNING_KEY (path of a 32-byte
+//! Ed25519 seed; default: build/signing/ed25519.seed, generated once).
 //!
 //! Host standard library and the project's VFS for initrd validation.
 
@@ -54,6 +56,7 @@ mod memory_tests;
 #[path = "../../kernel/src/arch/x86_64/pci/claim/msix_layout.rs"]
 mod msix_layout_tests;
 mod shell_tests;
+mod signing;
 mod uart_tests;
 mod visual_test;
 
@@ -99,6 +102,15 @@ impl Opts {
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let cmd = args.next().unwrap_or_default();
+    if cmd == "sign" {
+        return match signing::cli(args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("xtask: error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let mut opts = Opts::default();
     let mut expect_pie = false;
     while let Some(a) = args.next() {
@@ -232,6 +244,7 @@ fn main() -> ExitCode {
                 "       cargo xtask test-uart [--release] [--bios] [--features a,b] [--expect text]"
             );
             eprintln!("       cargo xtask shell-initrd");
+            eprintln!("       cargo xtask sign <elf>...");
             eprintln!("       add --cpus <n> to specify the CPU count for QEMU commands");
             eprintln!(
                 "       add --disk <raw-image> to run, test or test-shell (read-only virtio)"
@@ -286,6 +299,12 @@ fn build_kernel(opts: &Opts, qemu_exit: bool) -> Result<PathBuf> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = Command::new(cargo);
     cmd.current_dir(root()).args(["build", "-p", KERNEL_NAME]);
+    // The kernel trusts only programs signed with this machine's key
+    // (D-084); cargo rebuilds it when the key changes.
+    cmd.env(
+        "KITTY_SIGNING_PUBKEY",
+        signing::SigningKey::load()?.public_hex(),
+    );
     if opts.release {
         cmd.arg("--release");
     }
