@@ -1,0 +1,11 @@
+[package]
+name = "redteam-2-fat32-leitura-quadratica"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Its own workspace: a red team PoC, not a member of the main build.
+[workspace]
+
+[dependencies]
+kitty-fat32 = { path = "../../../../fs/fat32" }

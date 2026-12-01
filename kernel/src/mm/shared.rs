@@ -40,6 +40,9 @@ pub struct SharedMemory {
     frames: Vec<PhysFrame>,
     /// Pages charged to [`TOTAL`] (given back on drop).
     charged: u64,
+    /// The creator's quota group (Phase 15, D-079), given back after the
+    /// frames (fields drop after `Drop::drop`).
+    quota: Option<crate::security::quota::Charge>,
 }
 
 impl SharedMemory {
@@ -63,6 +66,7 @@ impl SharedMemory {
         let mut object = Self {
             frames: Vec::new(),
             charged: pages,
+            quota: None,
         };
         object
             .frames
@@ -76,6 +80,12 @@ impl SharedMemory {
                 .push(pmm::alloc_frame_reserving(reserve).ok_or(SharedError::NoMemory)?);
         }
         Ok(object)
+    }
+
+    /// Keeps `charge` until the object is dropped (D-079).
+    pub fn charged_to(mut self, charge: crate::security::quota::Charge) -> Self {
+        self.quota = Some(charge);
+        self
     }
 
     /// Number of pages.

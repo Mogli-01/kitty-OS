@@ -51,6 +51,8 @@ pub mod errno {
     pub const E_BADIMAGE: i64 = -12;
     /// Storage read failed or filesystem metadata is corrupt.
     pub const E_IO: i64 = -13;
+    /// The other end of a channel is closed (Phase 12b).
+    pub const E_CLOSED: i64 = -14;
 }
 use errno::*;
 
@@ -70,7 +72,8 @@ pub mod nr {
     pub const CONSOLE_WRITE: u64 = 5;
     /// `console_read(h, buf, len) -> bytes read`, blocks (needs READ)
     pub const CONSOLE_READ: u64 = 6;
-    /// `clock_now() -> ms` (reserved: E_NOSYS until the clock lands)
+    /// `clock_now() -> ns` since the scheduler timer started (resolution
+    /// one tick); `E_NOENT` without a timer. No handle: it grants nothing
     pub const CLOCK_NOW: u64 = 7;
     /// `random_fill(buf, len) -> bytes` (Phase 8a): up to 512 random bytes
     /// per call from the kernel CSPRNG; no handle (it grants no authority)
@@ -102,6 +105,25 @@ pub mod nr {
     pub const MEM_UNMAP: u64 = 17;
     /// `mem_size(h) -> bytes` (any MEMORY handle)
     pub const MEM_SIZE: u64 = 18;
+    /// `channel_create() -> h0 | h1 << 32` (Phase 12b): two connected
+    /// CHANNEL endpoints, each with READ, WRITE, TRANSFER and DUP
+    pub const CHANNEL_CREATE: u64 = 19;
+    /// `channel_send(h, buf, len, handles, n) -> 0` (needs WRITE): up to
+    /// 512 bytes and 8 handles ({u32 handle, u32 rights}, each needs
+    /// TRANSFER and leaves the sender); `E_AGAIN` if the queue is full
+    pub const CHANNEL_SEND: u64 = 20;
+    /// `channel_recv(h, buf, len, handles, max, flags) -> bytes | n << 32`
+    /// (needs READ): blocks unless flag 1; handle numbers as u32s
+    pub const CHANNEL_RECV: u64 = 21;
+    /// `object_wait(handles, n, timeout_ms) -> ready mask` (Phase 13):
+    /// `n` (<= 16) u32 handles with READ, CHANNEL or INPUT; bit i set when
+    /// handle i is readable; 0 when the timeout ran out (0 = poll,
+    /// u64::MAX = forever; a finite one needs a timer, else E_INVAL)
+    pub const OBJECT_WAIT: u64 = 22;
+    /// `audit_read(h, buf, max) -> n` (Phase 15, D-080): up to `max`
+    /// (<= 16) records of 40 bytes from an AUDIT handle with READ; the
+    /// first may be LOST. 0 when there is nothing new
+    pub const AUDIT_READ: u64 = 23;
 }
 
 /// Largest buffer for one console call (docs/FASE6.md §6).
@@ -125,7 +147,7 @@ pub fn dispatch(number: u64, args: [u64; 6]) -> i64 {
         return E_NOSYS;
     };
     let [a0, a1, a2, ..] = args;
-    match number {
+    let result = match number {
         nr::EXIT => {
             drop(process);
             // The code is the low 32 bits of the argument (documented ABI).
@@ -134,7 +156,7 @@ pub fn dispatch(number: u64, args: [u64; 6]) -> i64 {
         nr::YIELD => {
             drop(process);
             sched::yield_now();
-            0
+            return 0;
         }
         nr::HANDLE_CLOSE => with_handle(a0, |h| {
             process.close_handle(h).map(|()| 0).map_err(handle_err)
@@ -167,10 +189,61 @@ pub fn dispatch(number: u64, args: [u64; 6]) -> i64 {
         nr::MEM_MAP => with_handle(a0, |h| process.mem_map(h, a1)),
         nr::MEM_UNMAP => process.mem_unmap(a0).unwrap_or_else(|e| e),
         nr::MEM_SIZE => with_handle(a0, |h| process.mem_size(h)),
+        nr::CHANNEL_CREATE => process.channel_create().unwrap_or_else(|e| e),
+        nr::CHANNEL_SEND => process
+            .channel_send(a0, a1, a2, args[3], args[4])
+            .unwrap_or_else(|e| e),
+        nr::CHANNEL_RECV => process.channel_recv(args).unwrap_or_else(|e| e),
         nr::RANDOM_FILL => random_fill(a0, a1).unwrap_or_else(|e| e),
-        nr::CLOCK_NOW => E_NOSYS,
+        nr::CLOCK_NOW => crate::time::monotonic_ns()
+            .and_then(|ns| i64::try_from(ns).ok())
+            .unwrap_or(E_NOENT),
+        nr::OBJECT_WAIT => process.object_wait(a0, a1, a2).unwrap_or_else(|e| e),
+        nr::AUDIT_READ => audit_read(&process, a0, a1, a2).unwrap_or_else(|e| e),
         _ => E_NOSYS,
+    };
+    // A refused capability check is a security event (D-080). The number
+    // is below 32 here: only known syscalls give E_PERM.
+    if result == E_PERM {
+        process.audit_denied(number as u32);
     }
+    result
+}
+
+/// `audit_read(h, buf, max)`: copies the next records out, then consumes
+/// them; a fault in the copy consumes nothing.
+fn audit_read(process: &Process, handle: u64, buf: u64, max: u64) -> Result<i64, i64> {
+    use crate::audit::{MAX_READ, RECORD_BYTES, Record};
+    let (object, _) = object(process, handle, Rights::READ)?;
+    let Object::Audit(reader) = object else {
+        return Err(E_INVAL);
+    };
+    let max = usize::try_from(max).map_err(|_| E_TOOBIG)?.min(MAX_READ);
+    // The whole buffer is checked first; exactly `n` records are copied.
+    UserSlice::new(buf, max * RECORD_BYTES).map_err(user_err)?;
+    let mut records = [Record {
+        seq: 0,
+        time_ns: 0,
+        pid: 0,
+        uid: 0,
+        kind: crate::audit::Kind::Lost,
+        object: 0,
+        result: 0,
+        count: 0,
+    }; MAX_READ];
+    let (n, commit) = reader.peek(records.get_mut(..max).unwrap_or(&mut []));
+    let mut bytes = [0u8; MAX_READ * RECORD_BYTES];
+    for (record, slot) in records
+        .iter()
+        .take(n)
+        .zip(bytes.as_chunks_mut::<RECORD_BYTES>().0)
+    {
+        *slot = record.encode();
+    }
+    let out = UserSlice::new(buf, n * RECORD_BYTES).map_err(user_err)?;
+    copy_to_user(out, bytes.get(..n * RECORD_BYTES).unwrap_or(&[])).map_err(user_err)?;
+    reader.commit(commit);
+    Ok(n as i64)
 }
 
 /// Validates a handle argument (it must fit in 32 bits) and runs `f`.
@@ -199,12 +272,12 @@ fn user_err(e: UserError) -> i64 {
 /// is released before returning (never held across copies or blocking).
 fn console_handle(process: &Process, handle: u64, needed: Rights) -> Result<(), i64> {
     let handle = u32::try_from(handle).map_err(|_| E_BADHANDLE)?;
-    match process
+    let object = process
         .handles()
         .lock()
         .check(handle, needed)
-        .map_err(handle_err)?
-    {
+        .map_err(handle_err)?;
+    match object {
         Object::Console => Ok(()),
         // A handle of another type: the call does not apply to it.
         _ => Err(E_INVAL),
@@ -366,19 +439,29 @@ fn process_spawn(process: &Process, image: u64, grants: u64, count: u64) -> Resu
     if file.len() > proc::MAX_EXEC_FILE {
         return Err(E_TOOBIG);
     }
-    let image = proc::read_file(file).map_err(|error| match error {
-        proc::ReadFileError::TooBig => E_TOOBIG,
-        proc::ReadFileError::NoMemory => E_NOMEM,
-        proc::ReadFileError::Io => E_IO,
-    })?;
-    match proc::spawn::spawn(process, &image, &list) {
-        Ok((handle, _child)) => Ok(i64::from(handle)),
+    // Signed with this build's key, or E_BADSIG (D-084).
+    let image = proc::read_executable(&file).map_err(exec_errno)?;
+    match proc::spawn::spawn(process, image.image(), &list) {
+        Ok((handle, child)) => {
+            process.audit(crate::audit::Kind::ProcessSpawn, child.pid(), 0);
+            Ok(i64::from(handle))
+        }
         Err(SpawnFailure::BadHandle) => Err(E_BADHANDLE),
         Err(SpawnFailure::Perm) => Err(E_PERM),
         Err(SpawnFailure::Invalid) => Err(E_INVAL),
         Err(SpawnFailure::Busy) => Err(E_BUSY),
         Err(SpawnFailure::Elf(_)) => Err(E_BADIMAGE),
-        Err(SpawnFailure::NoMemory) => Err(E_NOMEM),
+        Err(SpawnFailure::NoMemory | SpawnFailure::Quota) => Err(E_NOMEM),
+    }
+}
+
+/// The `process_spawn` error for an executable that could not be read.
+pub(crate) fn exec_errno(error: proc::ExecError) -> i64 {
+    match error {
+        proc::ExecError::TooBig => E_TOOBIG,
+        proc::ExecError::NoMemory => E_NOMEM,
+        proc::ExecError::Io => E_IO,
+        proc::ExecError::Signature(_) => E_BADSIG,
     }
 }
 

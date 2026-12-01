@@ -1054,8 +1054,8 @@ Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscall
 ### Memória partilhada: objeto MEMORY (Fase 12a, D-074) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: CODEX (`kitty-syscall`, compositor e aplicações).
 - **Syscalls** (tabela em `docs/FASE6.md` §3):
-  - `mem_create(len) -> h` (15): páginas a zeros, `len` arredondado para cima a 4 KiB. O handle tem `READ|WRITE|MAP|TRANSFER|DUP`. `E_INVAL` com 0, `E_TOOBIG` acima de 16 MiB, `E_NOMEM` sem memória ou acima do limite do sistema (64 MiB vivos ao todo);
-  - `mem_map(h, flags) -> endereço` (16): mapeia o objeto inteiro. Exige `READ` e `MAP`; com `flags = 1` o mapeamento é de escrita e exige também `WRITE`. Outros bits de `flags` dão `E_INVAL`. **Nunca é executável.** O endereço é escolhido pelo kernel, a partir de um ponto aleatório por processo, e há sempre uma página de guarda a seguir. No máximo 64 mapeamentos por processo;
+  - `mem_create(len) -> h` (15): páginas a zeros, `len` arredondado para cima a 4 KiB. O handle tem `READ|WRITE|MAP|TRANSFER|DUP`. `E_INVAL` com 0, `E_TOOBIG` acima de 16 MiB, `E_NOMEM` sem memória, acima do limite do sistema (64 MiB vivos ao todo) ou acima da quota do grupo do processo (16 MiB vivos) ou do pool das aplicações (D-079);
+  - `mem_map(h, flags) -> endereço` (16): mapeia o objeto inteiro. Exige `READ` e `MAP`; com `flags = 1` o mapeamento é de escrita e exige também `WRITE`. Outros bits de `flags` dão `E_INVAL`. **Nunca é executável.** O endereço é escolhido pelo kernel, a partir de um ponto aleatório por processo, e há sempre uma página de guarda a seguir. No máximo 128 mapeamentos por processo (o compositor mapeia os buffers de todos os clientes, D-077), e cada objeto só pode estar mapeado uma vez em cada processo (`E_BUSY`);
   - `mem_unmap(addr) -> 0` (17): `addr` tem de ser o início de um mapeamento, senão `E_INVAL`;
   - `mem_size(h) -> bytes` (18): qualquer handle MEMORY.
 - `handle_info` dá o tipo **7** (MEMORY).
@@ -1064,6 +1064,108 @@ Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: C
 - **Vida:** o mapeamento mantém o objeto vivo depois de o handle ser fechado (como num ficheiro mapeado). As páginas voltam ao kernel quando não há handles nem mapeamentos.
 - **Conteúdo não é de confiança:** dois processos podem escrever a mesma página ao mesmo tempo. Quem lê dados de outro processo copia-os primeiro e só depois os valida (nunca valida e depois lê de novo).
 - **Marcador:** `[shm] self-test passed: MEMORY shared between two processes, read-only handle cannot write, every page freed`, em cada arranque.
+
+### Canais de mensagens: objeto CHANNEL (Fase 12b, D-075) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, init, compositor e aplicações).
+- **Syscalls** (tabela em `docs/FASE6.md` §3):
+  - `channel_create() -> h0 | h1 << 32` (19): duas pontas ligadas, cada uma com `READ|WRITE|TRANSFER|DUP`. Tipo **8** no `handle_info`. `E_NOMEM` acima de 256 canais no sistema ou de 64 canais vivos criados pelo grupo do processo, ou do pool das aplicações (quota, D-079);
+  - `channel_send(h, buf, len, handles, n) -> 0` (20): exige `WRITE`. Até **512 bytes** e **8 handles**. `handles` aponta para `n` pares `{u32 handle, u32 direitos}`;
+  - `channel_recv(h, buf, len, handles, max, flags) -> bytes | n << 32` (21): exige `READ`. Escreve os números dos handles recebidos como `u32` em `handles`. Bloqueia até haver uma mensagem, salvo com `flags = 1` (`E_AGAIN` se estiver vazio).
+- **Transferência de handles (D-058):**
+  - cada handle enviado precisa de `TRANSFER` e **sai** da tabela do emissor;
+  - chega com os direitos indicados, que têm de estar contidos nos que o emissor tinha. Nunca há escalada;
+  - é tudo ou nada: se um handle falha, nenhum sai, e a mensagem não é enviada.
+- **Recusas:**
+  - uma ponta do próprio canal não pode viajar nele (`E_INVAL`);
+  - um DISPLAY mapeado pelo emissor não sai (`E_BUSY`, como no `process_spawn`);
+  - handle repetido na lista (`E_INVAL`);
+  - **sem ciclos (`E_BUSY`):**
+    - mensagens com pontas de canal não vão para um lado cuja ponta esteja dentro de outra mensagem ("em voo");
+    - uma ponta com mensagens com pontas na fila não pode ser enviada.
+    Na prática: passa-se primeiro a ponta e só depois se manda o que ela deve receber, ou espera-se que seja entregue.
+  - **Ao dar cópias de uma ponta (`handle_dup`), tira-se o `TRANSFER`:** quem tiver uma cópia com `TRANSFER` pode deixá-la numa fila que nunca é lida e assim bloquear esse lado para receber pontas.
+- **Filas:**
+  - 16 mensagens por sentido. Com a fila cheia, `send` devolve `E_AGAIN` e nunca bloqueia;
+  - se a reserva de memória da fila falhar, `send` devolve `E_NOMEM` antes de retirar os handles do emissor;
+  - as mensagens já enviadas continuam a poder ser lidas depois de o emissor fechar a sua ponta. Só quando a fila está vazia é que `recv` devolve `E_CLOSED`;
+  - se a ponta destinatária já estiver fechada quando a fila é reservada, `send` devolve `E_CLOSED` e o emissor conserva os handles.
+  - se a reserva e a transferência forem concluídas, um fecho concorrente pode descartar a mensagem e os handles. Nesse caso, o envio devolve sucesso, tal como quando o destinatário fecha com mensagens ainda na fila.
+- **Receção:**
+  - se a mensagem não couber em `len`/`max`, devolve `E_TOOBIG` e a mensagem fica na fila;
+  - se não houver lugar ou falhar a reserva de memória da tabela de handles, devolve `E_NOMEM` e a mensagem também fica;
+  - se um ponteiro de user for inválido, a mensagem perde-se (`E_FAULT`), e os handles inseridos são fechados outra vez;
+  - um processo morto enquanto espera em `recv` acaba na mesma.
+- **Marcador:** `[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable`, em cada arranque.
+- **Latência (12c, D-076):** `[ipc] latency: ~N cycles per send + receive in one process, ~M cycles per round trip between two processes`, em cada arranque. É uma medida, não um limite: o teste não falha por valores altos. Com o ecrã de arranque ativo, aparece `[ipc] latency: not measured (boot screen running)`.
+
+### Programas assinados (Fase 16, D-084) — INSTÁVEL
+Fornece: CLAUDE (`kernel/src/proc/signed.rs`, assinador `xtask/src/signing.rs`, assinatura Ed25519 em `kitty-crypto` com a feature `sign`, só no host). Usa: CODEX (empacotamento do initrd, programas de user space).
+- **Formato:** o ficheiro ELF, sem alterações, seguido de um **trailer de 80 bytes**:
+
+  | Offset a contar do fim | Bytes | Campo |
+  |---|---|---|
+  | −80 | 64 | assinatura Ed25519 |
+  | −16 | 8 | magic `KITTYSIG` |
+  | −8 | 4 | versão, u32 LE = 1 |
+  | −4 | 4 | reservado, 0 |
+- **Mensagem assinada:** `"kitty-os signed elf v1\0"` (23 bytes, com o zero) seguido de `SHA-512(ELF)` (64 bytes). O ELF é tudo o que vem antes do trailer.
+- **Chave:** só a que está embutida no kernel. Nunca vem do ficheiro nem do user space.
+- **Recusas:** dão `E_BADSIG` (−11):
+  - sem trailer;
+  - versão ou campo reservado desconhecidos;
+  - assinatura inválida.
+- **Estado: APLICADA.** O `/sbin/init` e o `process_spawn` só correm programas assinados com a chave da build. Os loaders de ELF ignoram bytes depois dos segmentos, por isso o trailer não muda nada no carregamento (e o loader do kernel só recebe a parte ELF).
+- **Como assinar** (xtask):
+  - o `shell-initrd`, o `test-shell` e o `test-display` já assinam o `/sbin/init` que empacotam;
+  - **um programa novo no initrd tem de ser assinado** no empacotamento: `crate::signing::sign_file(&caminho)?` depois de o copiar, ou `cargo xtask sign <elf>...` para um initrd feito à mão;
+  - a chave é local: `build/signing/ed25519.seed` (gerada na primeira vez, fora do git), ou o ficheiro indicado por `KITTY_SIGNING_KEY` (um **caminho** para 32 bytes, a semente Ed25519);
+  - o kernel construído pelo xtask embute a chave pública (`KITTY_SIGNING_PUBKEY`, 64 dígitos hex). Um kernel construído sem ela (`cargo build` direto) não confia em chave nenhuma e recusa todos os programas.
+- **Mensagens:** um `init` sem assinatura válida dá `[init] /sbin/init missing or invalid (/sbin/init is not signed with this build's key)`. Um kernel construído sem chave dá `(... this kernel was built without a signing key (build it with cargo xtask))`.
+
+### Registo de auditoria (Fase 15, D-080) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/audit`). Usa: CODEX (`kitty-syscall`, `init`, a aplicação que mostra o registo).
+- **Handle AUDIT** (tipo **9** no `handle_info`): o `init` recebe um no arranque, com `READ|TRANSFER` (sem `DUP`). Vem depois do DISPLAY, por isso o número muda conforme haja ecrã: procurar pelo tipo 9. Só há um por arranque. Cada handle tem a sua posição de leitura e começa no primeiro registo.
+- **`audit_read(h, buf, max) -> n`** (23): escreve até `max` registos (≤ 16), cada um com 40 bytes, e devolve quantos escreveu (0 = nada novo). Precisa de `READ`. Outro tipo de handle dá `E_INVAL`. Valida o buffer inteiro primeiro; se a cópia falhar, nada é consumido.
+- **Registo** (little-endian):
+
+  | Offset | Tipo | Campo |
+  |---|---|---|
+  | 0 | u64 | `seq` |
+  | 8 | u64 | `time_ns` |
+  | 16 | u32 | `pid` |
+  | 20 | u32 | `uid` |
+  | 24 | u16 | `kind` |
+  | 26 | u16 | reservado (0) |
+  | 28 | u32 | `object` |
+  | 32 | i32 | `result` |
+  | 36 | u32 | `count` |
+- **`kind`:**
+  - 0 LOST: `object` registos perdidos;
+  - 1 CAPACIDADE RECUSADA: `object` = número da syscall que deu `E_PERM`;
+  - 2 QUOTA: `object` = 0 MEMORY, 1 canais, 2 processos;
+  - 3 SPAWN: `object` = pid do filho;
+  - 4 FALHA: `object` = vetor da CPU;
+  - 5 SUPRIMIDOS: `object` recusas do grupo de quota deste processo que passaram o limite de 32 por segundo e não ficaram registadas.
+- **Regras:**
+  - o anel guarda 256 registos e, quando está cheio, escreve por cima do mais antigo. Um leitor atrasado recebe primeiro um LOST;
+  - um evento igual ao último (mesmo processo, tipo, `object` e resultado) só incrementa o `count` desse registo enquanto nenhum leitor o recebeu. Depois disso, uma repetição é um registo novo;
+  - as recusas (`E_PERM`) têm um limite de 32 registos por segundo por grupo de quota. As que passam o limite são contadas e aparecem num SUPRIMIDOS antes da recusa seguinte que fica registada;
+  - nunca há endereços do kernel.
+- **Marcador:** `[audit] self-test passed: …`, em cada arranque.
+
+### Relógio e espera em vários objetos (Fase 13, D-078) — INSTÁVEL (ABI de user)
+Fornece: CLAUDE (`kernel/src/time.rs`, `kernel/src/proc/wait.rs`, `sched::wait::wait_any`). Usa: CODEX (compositor, `kitty-syscall`).
+- **`clock_now() -> ns`** (7): nanossegundos desde que o temporizador do scheduler arrancou, com a resolução de um tick (10 ms a 100 Hz). Sem temporizador dá `E_NOENT`. Não recebe handle, porque não dá autoridade sobre nada. Mais tarde (TSC calibrado) a resolução melhora, sem mudar a ABI.
+- **`object_wait(handles, n, timeout_ms) -> máscara`** (22):
+  - `handles` aponta para `n` (≤ 32) handles `u32`, cada um com `READ`, de um CHANNEL ou do INPUT. Outro tipo dá `E_INVAL`; acima de 32, devolve `E_TOOBIG`;
+  - devolve a máscara dos que estão **prontos**: o bit `i` corresponde ao handle `i`. Um CHANNEL está pronto com uma mensagem na fila **ou** com a outra ponta fechada (o `recv` dá então `E_CLOSED`). O INPUT está pronto com eventos ou com o marcador de perda;
+  - **não consome nada:** só diz quem ler a seguir. Ler continua a ser `channel_recv`/`input_read`;
+  - `timeout_ms = 0` só verifica; `u64::MAX` espera sem limite. Um valor finito precisa de temporizador (senão `E_INVAL`) e, quando acaba, a função devolve 0. O prazo é arredondado para cima até ao tick seguinte, por isso nunca acaba antes do tempo (pode acabar até um tick depois);
+  - `n = 0` com um timeout finito funciona como um `sleep`; `n = 0` sem limite dá `E_INVAL`;
+  - um processo morto enquanto espera acaba na mesma.
+- O compositor pode incluir na mesma espera os 24 canais de clientes,
+  o canal de controlo e o INPUT previstos na D-077.
+- **Marcador:** `[wait] self-test passed: clock_now, object_wait masks and timeout, blocked waiter woken by another process and killable`, em cada arranque.
 
 ### INPUT: `input::push` e `input_read` (Fase 6e) — INSTÁVEL
 Fornece: CLAUDE (`kernel/src/input.rs`, D-065). Usa: CODEX (driver PS/2 e, mais tarde, USB HID e o compositor).
@@ -1529,7 +1631,6 @@ Até lá, um protótipo pode ler em ciclo, sem bloquear, e ceder o CPU com `yiel
 | `process_spawn(imagem: Handle, handles: UserSlice<(Handle, Rights)>) -> Handle` — a única forma de dar autoridade a um processo novo (D-058) | CLAUDE | CODEX (init, shell) | 6 |
 | `open_at(dir: Handle, caminho, rights) -> Handle`, sem caminhos globais; o VFS recusa sair do diretório do handle (D-058) | CLAUDE (syscall) + CODEX (VFS) | ambos | 7 |
 | `struct InputEvent` unificado (teclado + rato: tipo, código, valor, timestamp) e `input::push(InputEvent)` chamada pelos drivers | CODEX (formato) + CLAUDE (entrega) | ambos | 11 |
-| Syscalls de canais: `channel_create() -> (Handle, Handle)`, `channel_send(h, bytes, handles)`, `channel_recv(h, …)` (bloqueante e não bloqueante), tamanho máximo fixo por mensagem | CLAUDE | CODEX | 12 |
 | Objetos `DISPLAY` (`display_map(h, out) -> framebuffer WC + geometria`, exige `MAP`) e `INPUT` (`input_read(h, …)`); os handles são dados pelo kernel ao `init`, sem syscall de "abrir" (D-058) | CLAUDE | CODEX (compositor) | 10–11 |
 
 ## Esboços das Fases 15–17 (só desenho, vão mudar)
@@ -1566,7 +1667,20 @@ pub struct AuditEvent {
 audit_read(h_audit, buf, max) -> n        // devolve eventos inteiros; o primeiro pode ser "perdidos: N"
 ```
 
-### Criptografia (Fase 16) — CLAUDE, `kernel/src/crypto` (educativa, não auditada)
+### Criptografia (Fase 16) — CLAUDE, crate `kitty-crypto` (educativa, não auditada)
+**Disponível hoje** (D-066, D-081), no `kitty-crypto`, usado pelo kernel e testável no host:
+```rust
+kitty_crypto::sha256::sha256(data) -> [u8; 32]   // ou Sha256::new / update / finish
+kitty_crypto::sha512::sha512(data) -> [u8; 64]   // ou Sha512::new / update / finish (para o Ed25519)
+kitty_crypto::ed25519::verify(public: &[u8; 32], msg, sig: &[u8; 64]) -> Result<(), VerifyError> // estrita: S < L, A e R canónicos e sem ordem pequena; a chave pública tem de vir de fonte confiável
+kitty_crypto::chacha20::xor_stream(key, counter, nonce, data) -> Result<(), CounterOverflow>
+kitty_crypto::poly1305::mac(key: &[u8; 32], msg) -> [u8; 16]        // chave de uso único
+kitty_crypto::aead::seal(key: &[u8; 32], nonce: &[u8; 12], aad, data: &mut [u8]) -> Result<[u8; 16], CounterOverflow>
+kitty_crypto::aead::open(key, nonce, aad, data: &mut [u8], tag: &[u8; 16]) -> Result<(), OpenError> // BadTag | TooLong
+```
+O `open` verifica a tag em tempo constante **antes** de decifrar. Com qualquer erro, `data` fica como estava, por isso nunca sai texto não autenticado. Nunca repetir um nonce com a mesma chave.
+
+Planeado (o resto desta secção):
 ```rust
 pub fn sha256(data: &[u8]) -> [u8; 32];
 pub fn chacha20poly1305_seal(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], buf: &mut [u8]) -> [u8; 16];

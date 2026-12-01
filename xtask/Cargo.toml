@@ -7,3 +7,5 @@ publish = false
 [dependencies]
 kitty-shell = { path = "../userland/shell" }
 kitty-vfs = { path = "../fs/vfs" }
+# Signs the initrd programs (D-084); `sign` is never enabled in the kernel.
+kitty-crypto = { path = "../crypto", features = ["sign"] }

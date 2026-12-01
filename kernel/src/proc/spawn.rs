@@ -21,9 +21,11 @@ use alloc::vec::Vec;
 
 use super::elf::{ElfError, Image};
 use super::handles::{HandleError, HandleTable, Object, Rights};
+use super::signed::VerifiedImage;
 use super::{Process, STACK_TOP};
 use crate::mm::uspace::{UserPerm, UserSpace};
 use crate::sched;
+use crate::security::quota::Quota;
 
 /// Grant flag: copy the handle (needs `DUP`).
 pub const SPAWN_COPY: u32 = 1;
@@ -80,6 +82,8 @@ pub enum SpawnFailure {
     Elf(ElfError),
     /// Out of memory, or the parent's table is full.
     NoMemory,
+    /// The parent's quota group has no room for another process (D-079).
+    Quota,
 }
 
 fn handle_failure(e: HandleError) -> SpawnFailure {
@@ -91,13 +95,21 @@ fn handle_failure(e: HandleError) -> SpawnFailure {
 }
 
 /// Builds a process from `image` with `objects` as its handles (index =
-/// position) and a parked main thread. Nothing runs yet.
+/// position) and a parked main thread. Nothing runs yet. The image is a
+/// [`VerifiedImage`]: only signed programs (or the kernel's own test
+/// images) ever reach the ELF loader (D-084).
 fn build(
-    image: &[u8],
+    image: VerifiedImage<'_>,
     objects: Vec<(Object, Rights)>,
     retain_space: bool,
+    quota: Arc<Quota>,
 ) -> Result<(Arc<Process>, sched::ThreadId), SpawnFailure> {
-    let elf = Image::parse(image).map_err(SpawnFailure::Elf)?;
+    // The group's slot before any real work: a group at its limit is
+    // refused precisely and cheaply (D-079, audited by `spawn`).
+    let slot = quota
+        .charge(crate::security::quota::Resource::Processes, 1)
+        .ok_or(SpawnFailure::Quota)?;
+    let elf = Image::parse(image.elf()).map_err(SpawnFailure::Elf)?;
     // Image + stack + a generous allowance for page tables and the thread.
     if !super::can_commit(elf.pages() + STACK_PAGES + 32) {
         return Err(SpawnFailure::NoMemory);
@@ -120,9 +132,9 @@ fn build(
         handles.insert(object, rights).map_err(handle_failure)?;
     }
     let process = if retain_space {
-        Process::new_for_test(space, handles)
+        Process::new_for_test(space, handles, slot)
     } else {
-        Process::new(space, handles)
+        Process::new(space, handles, slot)
     }
     .ok_or(SpawnFailure::NoMemory)?;
     process.record_layout(base, stack_top);
@@ -133,21 +145,23 @@ fn build(
 
 /// Starts a process directly from the kernel (no parent): `/sbin/init`.
 pub fn spawn_from_kernel(
-    image: &[u8],
+    image: VerifiedImage<'_>,
     objects: Vec<(Object, Rights)>,
 ) -> Result<Arc<Process>, SpawnFailure> {
-    let (process, thread) = build(image, objects, false)?;
+    let (process, thread) = build(image, objects, false, Quota::root())?;
     sched::unpark(thread);
     Ok(process)
 }
 
 /// Like [`spawn_from_kernel`] for self-tests: the address space is kept
-/// after the process ends, so the test can inspect what it wrote.
-pub fn spawn_test_from_kernel(
+/// after the process ends, so the test can inspect what it wrote. Only
+/// for images the kernel built itself (`proc` only).
+pub(in crate::proc) fn spawn_test_from_kernel(
     image: &[u8],
     objects: Vec<(Object, Rights)>,
 ) -> Result<Arc<Process>, SpawnFailure> {
-    let (process, thread) = build(image, objects, true)?;
+    let image = VerifiedImage::kernel_built(image);
+    let (process, thread) = build(image, objects, true, Quota::root())?;
     sched::unpark(thread);
     Ok(process)
 }
@@ -156,7 +170,7 @@ pub fn spawn_test_from_kernel(
 /// PROCESS handle (with `READ`) to the child.
 pub fn spawn(
     parent: &Process,
-    image: &[u8],
+    image: VerifiedImage<'_>,
     grants: &[Grant],
 ) -> Result<(u32, Arc<Process>), SpawnFailure> {
     if grants.len() > MAX_GRANTS {
@@ -207,7 +221,18 @@ pub fn spawn(
         .try_reserve(grants.len())
         .map_err(|_| SpawnFailure::NoMemory)?;
     // 2. Build the child, parked (the only step that allocates a lot).
-    let (child, thread) = build(image, objects, false)?;
+    // A child of `init` gets a group of its own; any other joins its
+    // parent's, so spawning never multiplies a quota (D-079).
+    let quota = Quota::for_child(parent.quota());
+    let (child, thread) = build(image, objects, false, quota).inspect_err(|e| {
+        if matches!(e, SpawnFailure::Quota) {
+            parent.audit(
+                crate::audit::Kind::QuotaExceeded,
+                2,
+                crate::syscall::errno::E_NOMEM,
+            );
+        }
+    })?;
     // 3. Commit under the parent's lock: re-check the moved handles, give
     //    the parent its PROCESS handle, take the moved handles.
     let committed = {
