@@ -19,3 +19,10 @@ path = "fuzz_targets/psf2.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "truetype"
+path = "fuzz_targets/truetype.rs"
+test = false
+doc = false
+bench = false

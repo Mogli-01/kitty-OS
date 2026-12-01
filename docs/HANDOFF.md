@@ -3874,3 +3874,13 @@ Formato:
 - **Integração** — correção da issue #164. Mantém o acesso concorrente
   sem lock sobre I/O, a validação integral na abertura e a montagem
   só de leitura. Sem `unsafe` ou dependências adicionais.
+
+### [2026-12-01] — CODEX (Fase 10, leitor TrueType)
+
+- **Feito** — `kitty-gfx` lê as tabelas de fontes TrueType e resolve
+  caracteres Unicode, incluindo fora do BMP. Verifica os offsets dos
+  glifos, devolve as caixas de limites e preserva o contorno original.
+- **Validação** — testes host e Miri, Clippy, alvo freestanding e
+  fuzzing do leitor com AddressSanitizer.
+- **Integração** — faltam a descodificação dos pontos e o desenho no
+  framebuffer. O leitor não executa instruções de hinting.
