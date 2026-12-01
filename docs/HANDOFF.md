@@ -3922,3 +3922,13 @@ Formato:
   o tipo MEMORY e os direitos READ|MAP e fornecer mapeamentos só de
   leitura. A composição e a ligação ao DISPLAY continuam pendentes.
   Qualquer executável novo no initrd segue a assinatura D-084 (#188).
+
+### [2026-12-01] — CODEX (geometria das janelas D-077)
+
+- **Feito** — posiciona o conteúdo e a decoração abaixo da barra de
+  topo, reserva largura para o nome confiável e aplica o limite de
+  16 MiB. A resposta `WINDOW` coincide com o tamanho dos buffers.
+- **Validação** — testes host e Miri cobrem um ecrã reduzido, valores
+  extremos e a ligação entre geometria, resposta e `ATTACH_BUFFER`.
+- **Integração** — assenta no #189. O compositor ainda precisa medir
+  e desenhar o nome confiável e aplicar a geometria no framebuffer.

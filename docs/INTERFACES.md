@@ -1547,6 +1547,13 @@ Assenta em CHANNEL (12b, D-075, #162) e em MEMORY (12a, D-074):
   - **alarga**, se for preciso, até a decoração ter espaço para o nome confiável completo.
   - O tamanho real vem no `WINDOW`, e é ele que conta para os buffers.
 
+`kitty_gfx::window_session::geometry::Workspace` reserva espaço para a
+barra de topo e as decorações. O compositor fornece a posição preferida
+e mede o nome confiável com o padding da decoração. `place_window`
+recusa lados iguais a zero e nomes cuja largura não cabe. A geometria
+ajustada separa decoração e conteúdo. `ClientSession::create_window`
+usa esse mesmo conteúdo para criar os slots e responder com `WINDOW`.
+
 **Buffers:**
 - A aplicação cria o MEMORY (`mem_create`) com `largura * altura * 4` bytes, usando o tamanho **real**; o kernel arredonda a 4 KiB, mapeia-o com escrita, faz `handle_dup(h, READ|MAP|TRANSFER)` e envia essa cópia no `ATTACH_BUFFER` pedindo os direitos `READ|MAP`. A transferência tira a cópia à aplicação, que fica com o seu handle original.
 - O compositor **recusa** (`ERROR 4`, fechando o handle) se:
