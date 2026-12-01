@@ -1620,6 +1620,13 @@ usa esse mesmo conteúdo para criar os slots e responder com `WINDOW`.
 - **Contrapressão:** enquanto um cliente tiver respostas por entregar (`WELCOME`, `WINDOW`, `ERROR`), o compositor não lê mais pedidos dele.
 - Se a fila de 32 encher, o cliente é desligado. É uma consequência aceite: uma aplicação que não lê eventos durante mais de ~1 s, com o utilizador a escrever, perde a ligação. Mais vale isso do que um compositor preso.
 
+`ClientSession::enqueue` guarda respostas e transições de botões.
+`enqueue_pointer_motion` junta apenas movimentos consecutivos para a
+mesma janela e com a mesma máscara de botões. O transporte consulta
+`can_read_requests` depois de enfileirar uma resposta e passa o
+envio não bloqueante a `send_next`. Uma falha de envio mantém a mensagem
+pendente. Uma fila cheia fecha a sessão para o transporte a recolher.
+
 **Pré-requisitos do kernel** (CLAUDE, antes do compositor final):
 - **esperar em vários objetos:** o compositor dorme até haver input **ou** uma mensagem de qualquer cliente;
 - **`clock_now`** para o ritmo das frames e para os 500 ms da proteção de cliques;

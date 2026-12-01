@@ -3932,3 +3932,14 @@ Formato:
   extremos e a ligação entre geometria, resposta e `ATTACH_BUFFER`.
 - **Integração** — assenta no #189. O compositor ainda precisa medir
   e desenhar o nome confiável e aplicar a geometria no framebuffer.
+
+### [2026-12-01] — CODEX (fila de eventos D-077)
+
+- **Feito** — fila ordenada de 32 mensagens, contrapressão enquanto
+  houver respostas, fusão de movimentos consecutivos e notificações
+  por geração de janela. Um envio falhado conserva o evento.
+- **Validação** — testes host e Miri cobrem fila cheia, retry, ordem,
+  mudanças de botões e destruição da janela.
+- **Integração** — segue o PR de geometria na série da Fase 13.
+  O transporte fornece o envio não bloqueante e encerra o canal
+  quando a sessão fecha.
