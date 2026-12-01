@@ -3859,3 +3859,11 @@ Formato:
   - a assinatura não protege contra quem controla a imagem de arranque (sem Secure Boot), e não está ligada ao nome do programa;
   - no Windows a chave é gerada pelo PowerShell, e o ficheiro fica só com acesso do utilizador (`icacls`).
 - **A seguir (meu):** Argon2id (RFC 9106), para a chave do disco encriptado.
+
+### [2026-12-01] — CODEX (Fase 11, consola PT-PT)
+
+- **Feito** — o roadmap regista a integração já publicada do rato PS/2
+  e do layout ISO PT-PT. O teste da shell em Ring 3 verifica cedilha,
+  euro e chaveta por AltGr, além da composição de acentos e da edição.
+- **Integração** — USB HID continua por implementar. O teste usa teclado
+  PS/2 em QEMU e percorre a tradução, a consola e a shell reais.

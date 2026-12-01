@@ -125,6 +125,20 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
                 ],
                 "\n[u] café\r\n",
             ),
+            (
+                &[
+                    "e",
+                    "c",
+                    "h",
+                    "o",
+                    "spc",
+                    "semicolon",
+                    "alt_r-e",
+                    "alt_r-7",
+                    "ret",
+                ],
+                "\n[u] ç€{\r\n",
+            ),
             (&["x", "ctrl-c"], "^C\r\n"),
             (
                 &[
