@@ -1,13 +1,14 @@
-//! QEMU-only transport test on the q35 AHCI controller and synthetic port 1.
+//! QEMU-only AHCI transport test with a synthetic disk.
 
 use crate::arch::x86_64::pci::{
     PciAddress,
     claim::{
-        claim,
+        PciFunction, claim,
         dma::{DmaError, DmaReach, stats},
     },
 };
-use kitty_ahci::{DMA_BYTES, QueueError, ReadQueue, stop_all};
+use crate::mm::vmm::MmioRegion;
+use kitty_ahci::{DMA_BYTES, QueueError, ReadQueue, first_ata_port, stop_all};
 
 const POLLS: u32 = 10_000_000;
 
@@ -59,18 +60,13 @@ pub(super) fn check() {
 }
 
 fn run() -> Result<Report, Error> {
-    let address = PciAddress::new(0, 0x1F, 2).map_err(|_| Error::Claim)?;
-    let mut function = claim(address).map_err(|_| Error::Claim)?;
-    if function.class() != (0x01, 0x06, 0x01) {
-        return Err(Error::Claim);
-    }
-    let abar = function.map_bar(5).map_err(|_| Error::Bar)?;
+    let (mut function, abar, port) = discover_disk()?;
     stop_all(&abar, POLLS)?;
     let live_before = stats().0;
     let memory = function
         .alloc_dma(DMA_BYTES, DmaReach::Below4G)
         .map_err(|_| Error::Dma)?;
-    let mut queue = match ReadQueue::new(memory, 1) {
+    let mut queue = match ReadQueue::new(memory, port) {
         Ok(queue) => queue,
         Err((memory, error)) => {
             function.free_dma(memory).map_err(|_| Error::Free)?;
@@ -144,6 +140,39 @@ fn run() -> Result<Report, Error> {
         return Err(Error::Retirement);
     }
     tested
+}
+
+fn discover_disk() -> Result<(PciFunction, MmioRegion, u8), Error> {
+    let mut result = Err(Error::Queue(QueueError::NoDisk));
+    super::pci::walk(|address, header| {
+        if result.is_ok()
+            || !matches!(header.layout, kitty_pci::Layout::Endpoint(_))
+            || (header.class, header.subclass, header.programming_interface) != (1, 6, 1)
+        {
+            return;
+        }
+        let candidate = probe(address);
+        if !matches!(candidate, Err(Error::Queue(QueueError::NoDisk))) {
+            result = candidate;
+        }
+    })
+    .map_err(|_| Error::Claim)?;
+    result
+}
+
+fn probe(address: kitty_pci::Address) -> Result<(PciFunction, MmioRegion, u8), Error> {
+    let address =
+        PciAddress::new(address.bus, address.device, address.function).map_err(|_| Error::Claim)?;
+    let mut function = claim(address).map_err(|_| Error::Claim)?;
+    let abar = function.map_bar(5).map_err(|_| Error::Bar)?;
+    let port = first_ata_port(&abar)?.ok_or(QueueError::NoDisk)?;
+    crate::console::debug_print(format_args!(
+        "[ahci] selected SATA port {port} at {:02x}:{:02x}.{}\n",
+        address.bus(),
+        address.device(),
+        address.function(),
+    ));
+    Ok((function, abar, port))
 }
 
 #[cfg(feature = "selftest-ahci-storage")]
