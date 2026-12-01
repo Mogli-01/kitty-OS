@@ -859,6 +859,8 @@ pub fn time::sleep_ms(ms: u64) -> bool;            // false de imediato sem time
   orçamento: `sleep_ms(0)` retorna sem ceder, e as interrupções durante
   os guards não podem preemptar o worker. Assim, o progresso do arranque
   não depende de uma interrupção cair no intervalo entre duas frames.
+  O Pantufa só volta a desenhar se mudar o tempo, a fase de arranque ou
+  o estado de prontidão. Uma fase nova pode aparecer no mesmo tick.
   `selftest-pantufa-overrun` força o intervalo entre frames a zero; a
   CI release exige que o arranque e a animação terminem nos dois firmwares.
   Em BIOS, o ensaio de regressão usa o relógio por instruções do QEMU
