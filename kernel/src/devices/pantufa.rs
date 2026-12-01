@@ -54,18 +54,25 @@ fn play(fb: &mut FramebufferLease) -> Option<(u64, u64)> {
     let start = time::monotonic_ms()?;
     let mut frames = 0;
     let mut max_cycles = 0;
+    let mut previous_input = None;
     loop {
         let now = time::monotonic_ms()?;
         let elapsed = u32::try_from(now.saturating_sub(start)).unwrap_or(u32::MAX);
         let (stages, ready) = bootstage::progress();
-        let before = cpu::rdtsc();
-        let frame = SPLASH.lock().draw(&mut canvas, elapsed, stages, ready);
-        fb.with_pixels_mut(|pixels| present_bgra(&canvas, frame.brightness, pixels, target))
-            .ok()?;
-        frames += 1;
-        max_cycles = max_cycles.max(cpu::rdtsc().wrapping_sub(before));
-        if frame.finished {
-            return Some((frames, max_cycles));
+        // A yield can come back before the next timer tick. Progress
+        // changes still take effect immediately, even in the same tick.
+        let input = (elapsed, stages, ready);
+        if previous_input != Some(input) {
+            let before = cpu::rdtsc();
+            let frame = SPLASH.lock().draw(&mut canvas, elapsed, stages, ready);
+            fb.with_pixels_mut(|pixels| present_bgra(&canvas, frame.brightness, pixels, target))
+                .ok()?;
+            frames += 1;
+            max_cycles = max_cycles.max(cpu::rdtsc().wrapping_sub(before));
+            if frame.finished {
+                return Some((frames, max_cycles));
+            }
+            previous_input = Some(input);
         }
         // Drawing holds preemption guards. When a frame overruns its
         // budget, sleep_ms(0) does not yield; a busy renderer could then
