@@ -363,11 +363,17 @@ o endereço da tabela de eventos depois de ativar o bus mastering, pois
 o controlador pode ler a tabela enquanto está parado. O controlador
 precisa de aceitar páginas de 4 KiB e de dispensar scratchpads.
 
-A fila aceita um comando No Op de cada vez e verifica o tipo, o endereço
-e o estado da conclusão. Um evento inesperado ou um tempo limite obriga
-a parar a fila. O autoteste executa 48 comandos em QEMU para reutilizar
-ambas as filas. Só devolve a página depois da paragem, desativação do
-bus mastering, confirmação de ausência de transações e reset.
+A fila aceita um comando de cada vez e verifica o tipo, o endereço e
+o estado da conclusão. Além de No Op, atribui e liberta slots com
+`Enable Slot` e `Disable Slot`. Usa o tipo de slot anunciado pelo
+protocolo e mantém registo dos slots atribuídos. A falta de slots
+é um resultado recuperável. Uma conclusão inesperada ou um tempo
+limite obriga a parar a fila.
+
+O autoteste executa 48 comandos No Op e verifica dois slots ativos e
+a reutilização de um deles. Só devolve a página depois da paragem,
+desativação do bus mastering, confirmação de ausência de transações
+e reset.
 
 ### Estado das portas
 

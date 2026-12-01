@@ -3973,3 +3973,15 @@ Formato:
   ligações em USB 2.
 - **Pendências** — descodificação da velocidade, reset das portas,
   atribuição de slots e enumeração.
+
+### [2026-12-01] — CODEX (Fase 11, slots xHCI)
+
+- **Feito** — comandos Enable Slot e Disable Slot, com tipos anunciados
+  pelo protocolo, validação do identificador devolvido e registo dos
+  slots atribuídos. Um controlador sem slots livres pode continuar a
+  aceitar outros comandos.
+- **Validação** — 28 testes no host e em Miri. Em BIOS e UEFI, o QEMU
+  8.2.2 atribuiu dois slots e reutilizou um depois de o libertar. O
+  ensaio conserva os 48 comandos No Op e a revogação do DMA.
+- **Pendências** — reset de portas, contextos de dispositivo e
+  comando Address Device.
