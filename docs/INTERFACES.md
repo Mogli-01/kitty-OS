@@ -1348,6 +1348,17 @@ e a tabela de quatro janelas de cada cliente. Um slot é retirado de
 circulação quando esgota a geração de 16 bits. O compositor continua
 a gerir o transporte, as superfícies e a libertação de recursos.
 
+`kitty_gfx::window_session::buffers::WindowBuffers` guarda os dois
+slots e o dano de cada janela. `ClientSession::attach_buffer` conta
+os mapeamentos em todas as janelas do cliente e confere o tamanho
+arredondado. O transporte valida o tipo e os direitos do handle recebido,
+fornece o mapeamento só de leitura e garante que a destruição do
+mapeamento também fecha o handle. O compositor usa `frame` para ler a
+submissão e chama `finish_frame` depois de a apresentar, para saber se
+deve enviar `RELEASE`. Se os dois slots forem submetidos antes da
+primeira apresentação, são apresentados pela ordem da primeira
+submissão de cada um.
+
 Assenta em CHANNEL (12b, D-075, #162) e em MEMORY (12a, D-074):
 - o `channel_send` recebe pares `{handle, direitos}` e entrega cada handle **só com os direitos indicados**, que têm de estar contidos nos do emissor;
 - cada mensagem tem no máximo 512 B e 8 handles;

@@ -3628,3 +3628,17 @@ Formato:
 - **Integração** — assenta no #177. A tabela já pode ser usada pelo
   compositor. Faltam o desenho, a gestão de buffers e o encaminhamento
   dos eventos de input.
+
+### [2026-12-01] — CODEX (buffers D-077)
+
+- **Feito** — os slots de janela acumulam dano por buffer, recortam
+  os retângulos ao tamanho real e devolvem o slot anterior para
+  `RELEASE` quando a nova imagem é apresentada. A sessão verifica
+  o tamanho arredondado e permite até quatro mapeamentos por cliente.
+- **Validação** — testes host e Miri cobrem limites, substituição
+  antes do mapeamento, falha a mapear, dois slots pendentes e
+  atualizações do buffer apresentado.
+- **Integração** — assenta no #180. O transporte ainda tem de validar
+  o tipo MEMORY e os direitos READ|MAP e fornecer mapeamentos só de
+  leitura. A composição e a ligação ao DISPLAY continuam pendentes.
+  Qualquer executável novo no initrd segue a assinatura D-084 (#188).

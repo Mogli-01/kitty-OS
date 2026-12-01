@@ -2,6 +2,8 @@
 
 use crate::window_protocol::{Event, Message, Request};
 
+pub mod buffers;
+
 pub const MAX_WINDOWS_PER_CLIENT: usize = 4;
 pub const MAX_BUFFERS_PER_CLIENT: usize = 4;
 
