@@ -166,3 +166,79 @@ fn decodes_repeated_flags_short_deltas_and_ignored_instructions() {
         assert!(simple::decode(&bytes[..len], 1, &mut scratch).is_err());
     }
 }
+
+fn compound(records: &[u8]) -> Vec<u8> {
+    let mut glyph = [0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0].to_vec();
+    glyph.extend_from_slice(records);
+    glyph
+}
+
+#[test]
+fn fills_multiple_components_and_scales_the_component_offset() {
+    use crate::font::truetype::tests::sfnt_with_glyphs;
+    let base = glyph(
+        &[3],
+        &[(0, 0, true), (4, 0, true), (4, 4, true), (0, 4, true)],
+    );
+    let joined = compound(&[
+        0x00, 0x22, 0, 1, 0, 0, // Base square with byte offsets.
+        0x08, 0x0b, 0, 1, 0, 12, 0, 12, 0x20, 0, // Half scale on glyph and offset.
+    ]);
+    let file = sfnt_with_glyphs(&bmp_table(), true, &[&[], &base, &joined]);
+    let font = TrueTypeFont::parse(&file).unwrap();
+    let mut buffer = [0; 10 * 10 * 4];
+    let mut canvas = Canvas::new(&mut buffer, 10, 10, 40).unwrap();
+    let mut renderer = TrueTypeRasterizer::<8, 16>::new();
+    renderer
+        .draw(&mut canvas, font, 2, Point { x: 1, y: 9 }, 2048, RED)
+        .unwrap();
+    let surface = canvas.as_surface();
+    for y in 0..10 {
+        for x in 0..10 {
+            let square = (1..5).contains(&x) && (5..9).contains(&y);
+            let scaled = (7..9).contains(&x) && (1..3).contains(&y);
+            assert_eq!(
+                surface.pixel(Point { x, y }),
+                Some(if square || scaled { RED } else { BACKGROUND })
+            );
+        }
+    }
+}
+
+#[test]
+fn parses_matrix_columns_and_rejects_truncated_instructions() {
+    let bytes = [0, 0x82, 0, 1, 2, 0, 0, 0, 0x40, 0, 0xc0, 0, 0, 0];
+    let mut components = Components::new(&bytes);
+    let component = components.next().unwrap().unwrap();
+    assert_eq!(
+        component.transform.map([2, 3]),
+        [-COORDINATE_SCALE, 2 * COORDINATE_SCALE],
+    );
+    assert!(components.next().unwrap().is_none());
+
+    let bytes = [1, 2, 0, 1, 0, 0, 0, 2, 0x22];
+    assert!(matches!(
+        Components::new(&bytes).next(),
+        Err(RasterError::InvalidOutline)
+    ));
+}
+
+#[test]
+fn refuses_cyclic_and_point_attached_components_without_drawing() {
+    let mut buffer = [0; 4 * 4 * 4];
+    let mut canvas = Canvas::new(&mut buffer, 4, 4, 16).unwrap();
+    let mut renderer = TrueTypeRasterizer::<4, 4>::new();
+    for (record, expected) in [
+        ([0, 2, 0, 1, 0, 0], RasterError::ComponentLimit),
+        ([0, 0, 0, 1, 0, 0], RasterError::PointAttachedComponent),
+        ([0, 2, 0, 9, 0, 0], RasterError::InvalidGlyph),
+    ] {
+        let file = sfnt_with_glyph(&bmp_table(), true, &compound(&record));
+        let font = TrueTypeFont::parse(&file).unwrap();
+        assert_eq!(
+            renderer.draw(&mut canvas, font, 1, Point { x: 0, y: 4 }, 2048, RED),
+            Err(expected)
+        );
+    }
+    assert_eq!(buffer, [0; 4 * 4 * 4]);
+}

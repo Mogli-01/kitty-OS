@@ -3894,3 +3894,15 @@ Formato:
   freestanding. O alvo de fuzzing passou a exercitar o desenho.
 - **Integração** — assenta no #197. Faltam glifos compostos e
   as métricas horizontais para desenhar sequências de texto.
+
+### [2026-12-01] — CODEX (Fase 10, glifos compostos)
+
+- **Feito** — desenho de componentes TrueType com deslocamento e
+  transformação, mais avanço e margem esquerda das métricas horizontais.
+  O rasterizador limita a expansão dos componentes.
+- **Validação** — testes host e Miri, Clippy, alvo freestanding e
+  AddressSanitizer. Open Sans e osifont desenharam texto com cedilha,
+  til, circunflexo, diérese e euro.
+- **Integração** — assenta no #198. O alinhamento de componentes por
+  índices de ponto é recusado. A chamada de desenho está disponível em
+  `kitty-gfx` e a integração com a interface gráfica fica pendente.

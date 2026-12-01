@@ -18,7 +18,12 @@ fuzz_target!(|bytes: &[u8]| {
     }
     let arbitrary = u16::from_be_bytes([bytes[4], bytes[5]]);
     let _ = font.outline(arbitrary);
-    if let Some(index) = font.glyph_index('A') {
+    let character = if bytes.last().is_some_and(|byte| byte & 1 == 0) {
+        'A'
+    } else {
+        'ç'
+    };
+    if let Some(index) = font.glyph_index(character) {
         let mut pixels = [0; 32 * 32 * 4];
         let mut canvas = Canvas::new(&mut pixels, 32, 32, 32 * 4).unwrap();
         let mut raster = TrueTypeRasterizer::<128, 256>::new();
