@@ -6,6 +6,8 @@
 extern crate alloc;
 
 use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 mod layout;
 mod name;
@@ -28,7 +30,11 @@ pub enum Error {
     NotFound,
     NotDirectory,
     NotFile,
+    NoMemory,
 }
+
+// Bound seek work without retaining every cluster in a large file.
+const CHECKPOINT_INTERVAL: u32 = 128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
@@ -69,24 +75,15 @@ impl<R: ReadAt> Fat32<R> {
     /// Finds a regular file by its long name or 8.3 alias, and validates
     /// its entire allocation chain against its declared size.
     pub fn open(&self, path: &str) -> Result<File<'_, R>, Error> {
+        let file = self.lookup_file(path)?;
+        file.validate_chain(file.cluster_count()?, |_, _| {})?;
+        Ok(file)
+    }
+
+    fn lookup_file(&self, path: &str) -> Result<File<'_, R>, Error> {
         let Node::File { cluster, size } = self.lookup(path)? else {
             return Err(Error::NotFile);
         };
-        if size != 0 {
-            let expected = size.div_ceil(self.layout.cluster_bytes);
-            if expected > self.layout.cluster_count {
-                return Err(Error::InvalidChain);
-            }
-            let mut chain = Chain::new(cluster, self.layout);
-            for _ in 1..expected {
-                if !chain.advance(self)? {
-                    return Err(Error::InvalidChain);
-                }
-            }
-            if chain.advance(self)? {
-                return Err(Error::InvalidChain);
-            }
-        }
         Ok(File {
             fs: self,
             start: cluster,
@@ -97,13 +94,25 @@ impl<R: ReadAt> Fat32<R> {
     }
 
     /// Opens a validated file while retaining shared ownership of the mount.
-    /// Each read uses an independent cursor; no lock is held across I/O.
+    /// Records checkpoints during validation so reads can skip known prefixes.
     pub fn open_shared(self: &Arc<Self>, path: &str) -> Result<SharedFile<R>, Error> {
-        let file = self.open(path)?;
+        let file = self.lookup_file(path)?;
+        let clusters = file.cluster_count()?;
+        let mut checkpoints = Vec::new();
+        checkpoints
+            .try_reserve_exact((clusters.saturating_sub(1) / CHECKPOINT_INTERVAL) as usize)
+            .map_err(|_| Error::NoMemory)?;
+        file.validate_chain(clusters, |index, cluster| {
+            if index.is_multiple_of(CHECKPOINT_INTERVAL) {
+                checkpoints.push(cluster);
+            }
+        })?;
         Ok(SharedFile {
             fs: Arc::clone(self),
             start: file.start,
             size: file.size,
+            checkpoints,
+            last_position: AtomicU64::new(u64::from(file.start)),
         })
     }
 
@@ -326,6 +335,9 @@ pub struct SharedFile<R> {
     fs: Arc<Fat32<R>>,
     start: u32,
     size: u32,
+    checkpoints: Vec<u32>,
+    // High 32 bits: index in the file; low 32 bits: on-disk cluster.
+    last_position: AtomicU64,
 }
 
 impl<R: ReadAt> SharedFile<R> {
@@ -337,17 +349,42 @@ impl<R: ReadAt> SharedFile<R> {
         self.size == 0
     }
 
-    /// A separate cursor for every call avoids shared mutable state. A
-    /// source error may partly change the output; only consume it on success.
+    /// Each call works on a local cursor, starting at an indexed checkpoint
+    /// or at a closer hint from a completed read. A source error may partly
+    /// change the output; only consume it on success.
     pub fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<usize, Error> {
-        File {
+        if offset >= u64::from(self.size) || out.is_empty() {
+            return Ok(0);
+        }
+        let wanted = offset as u32 / self.fs.layout.cluster_bytes;
+        let checkpoint = wanted / CHECKPOINT_INTERVAL;
+        let checkpoint_index = checkpoint * CHECKPOINT_INTERVAL;
+        let position = self.last_position.load(Ordering::Relaxed);
+        let cached_index = (position >> 32) as u32;
+        let (index, current) = if (checkpoint_index..=wanted).contains(&cached_index) {
+            (cached_index, position as u32)
+        } else if checkpoint == 0 {
+            (0, self.start)
+        } else {
+            let cluster = self
+                .checkpoints
+                .get((checkpoint - 1) as usize)
+                .ok_or(Error::InvalidChain)?;
+            (checkpoint_index, *cluster)
+        };
+        let mut file = File {
             fs: &self.fs,
             start: self.start,
-            current: self.start,
-            index: 0,
+            current,
+            index,
             size: self.size,
-        }
-        .read_at(offset, out)
+        };
+        let count = file.read_at(offset, out)?;
+        // One atomic pair: concurrent readers may replace the hint, but
+        // neither index nor cluster can come from different reads.
+        let position = (u64::from(file.index) << 32) | u64::from(file.current);
+        self.last_position.store(position, Ordering::Relaxed);
+        Ok(count)
     }
 }
 
@@ -360,6 +397,31 @@ pub struct File<'a, R> {
 }
 
 impl<R: ReadAt> File<'_, R> {
+    fn cluster_count(&self) -> Result<u32, Error> {
+        let count = self.size.div_ceil(self.fs.layout.cluster_bytes);
+        if count > self.fs.layout.cluster_count {
+            return Err(Error::InvalidChain);
+        }
+        Ok(count)
+    }
+
+    fn validate_chain(&self, clusters: u32, mut visit: impl FnMut(u32, u32)) -> Result<(), Error> {
+        if clusters == 0 {
+            return Ok(());
+        }
+        let mut chain = Chain::new(self.start, self.fs.layout);
+        for index in 1..clusters {
+            if !chain.advance(self.fs)? {
+                return Err(Error::InvalidChain);
+            }
+            visit(index, chain.current);
+        }
+        if chain.advance(self.fs)? {
+            return Err(Error::InvalidChain);
+        }
+        Ok(())
+    }
+
     pub fn len(&self) -> u32 {
         self.size
     }
