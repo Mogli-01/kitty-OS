@@ -161,7 +161,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 |---|---|---|
 | Driver de rato PS/2 | CODEX | FEITO (#100). IRQ12 e fila partilhada com o teclado no `main`. A CI verifica movimento, clique e libertação em QEMU. |
 | Layout ISO PT-PT para a consola | CODEX | FEITO (#100). A shell em Ring 3 recebe UTF-8 e controlos. A CI verifica acentos, edição, cedilha e AltGr em QEMU. |
-| Driver USB HID (teclado e rato) | CODEX | Descodificação dos relatórios boot em Rust seguro (D-158). Faltam o transporte USB, a enumeração e a ligação a INPUT. |
+| Driver USB HID (teclado e rato) | CODEX | Descodificação dos relatórios boot e seleção de interfaces e endpoints em Rust seguro (D-158). Faltam o transporte USB, os pedidos de enumeração e a ligação a INPUT. |
 | Sistema de eventos de input unificado (`InputEvent`: teclado + rato) | CODEX | Teclado e rato ligados a `INPUT` no #100, sobre o #114. Entrega em Ring 3 verificada em QEMU. Timestamps dependem do relógio monotónico |
 | Entrega dos eventos ao user space só a quem tem o handle do objeto `INPUT`, dado pelo `init` (sem `input_open` por nome; D-019, D-058); fila de 256 com marcador de perda, esvaziada na troca de dono, `input_read` (6e) | CLAUDE | FEITO (D-065) |
 
