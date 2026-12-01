@@ -1382,6 +1382,14 @@ não instalam um novo mount permanente na raiz VFS.
 
 ### Fila AHCI só de leitura — INSTÁVEL
 
+`kitty_ahci::first_ata_port` lê o mapa das portas implementadas, o estado
+da ligação e a assinatura para localizar a primeira porta SATA ATA ativa.
+Ignora portas sem disco, inativas e ATAPI. O autoteste encontra o
+controlador pela classe PCI, mapeia o BAR5 e escolhe a porta antes de
+parar os motores e preparar DMA. A CI também liga o disco sintético à
+porta 3 de um segundo controlador. A seleção de um disco de produção e
+a montagem pelo VFS ficam para a integração (#201).
+
 `kitty_ahci::ReadQueue<M: DmaMemory>` conserva uma concessão de 8192
 bytes, contígua e abaixo de 4 GiB. Valida todos os endereços e devolve a
 concessão se a construção falhar. Usa uma lista alinhada a 1024 bytes,

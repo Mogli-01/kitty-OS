@@ -3874,3 +3874,14 @@ Formato:
 - **Integração** — correção da issue #164. Mantém o acesso concorrente
   sem lock sobre I/O, a validação integral na abertura e a montagem
   só de leitura. Sem `unsafe` ou dependências adicionais.
+
+### [2026-12-01] — CODEX (Fase 9, descoberta AHCI)
+
+- **Feito** — o autoteste descobre o controlador AHCI por classe PCI
+  e lê as portas implementadas para localizar uma ligação SATA ATA.
+  A descoberta de portas não escreve nos registos e salta ATAPI.
+- **Validação** — testes host e Miri, Clippy, leitura GPT/FAT32 de
+  um disco sintético na porta 3 de um segundo controlador e ensaio
+  da ausência de disco.
+- **Integração** — a posse permanente, a seleção do disco de produção
+  e a entrega ao VFS continuam em aberto (#201).
