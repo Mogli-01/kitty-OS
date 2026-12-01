@@ -74,6 +74,26 @@ pub fn stop_all(io: &impl RegisterBlock, polls: u32) -> Result<(), QueueError> {
     set(io, 8, u32::MAX)
 }
 
+/// Finds the lowest implemented port with an active SATA ATA link.
+/// This scan only reads registers. Packet devices and empty ports are skipped.
+pub fn first_ata_port(io: &impl RegisterBlock) -> Result<Option<u8>, QueueError> {
+    let ports = reg(io, PI)?;
+    for port in 0..32 {
+        if ports & (1 << port) != 0 && ata_link(io, port_base(port))? {
+            return Ok(Some(port));
+        }
+    }
+    Ok(None)
+}
+
+fn port_base(port: u8) -> u64 {
+    0x100 + u64::from(port) * 0x80
+}
+
+fn ata_link(io: &impl RegisterBlock, base: u64) -> Result<bool, QueueError> {
+    Ok(reg(io, base + 0x28)? & 0xF0F == 0x103 && reg(io, base + 0x24)? == 0x101)
+}
+
 pub struct ReadQueue<M> {
     memory: M,
     base: u64,
@@ -114,7 +134,7 @@ impl<M: DmaMemory> ReadQueue<M> {
         }
         Ok(Self {
             memory,
-            base: 0x100 + u64::from(port) * 0x80,
+            base: port_base(port),
             configured: false,
             started: false,
             poisoned: false,
@@ -128,10 +148,7 @@ impl<M: DmaMemory> ReadQueue<M> {
             return Err(QueueError::State);
         }
         let port = (self.base - 0x100) / 0x80;
-        if reg(io, PI)? & (1 << port) == 0
-            || reg(io, self.base + 0x28)? & 0xF0F != 0x103
-            || reg(io, self.base + 0x24)? != 0x101
-        {
+        if reg(io, PI)? & (1 << port) == 0 || !ata_link(io, self.base)? {
             return Err(QueueError::NoDisk);
         }
         if reg(io, GHC)? & (AE | IE) != AE
