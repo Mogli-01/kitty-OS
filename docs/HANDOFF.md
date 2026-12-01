@@ -3554,6 +3554,17 @@ Formato:
   main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
   por processo continuam nas etapas seguintes. Hardware real não testado.
 
+### [2026-11-30] — CODEX (frames repetidas do Pantufa)
+
+- **Feito** — o renderer reutiliza a apresentação enquanto o relógio,
+  o progresso e a prontidão forem iguais à última frame. Continua a
+  ceder CPU mesmo quando a frame é repetida.
+- **Validação local** — QEMU UEFI release passou o ensaio de intervalo
+  zero, com o arranque concluído antes da animação. Passou também a
+  entrega à shell em Ring 3 com quatro CPUs.
+- **Integração** — complemento à issue #90. Sem dependências, memória
+  de imagem adicional ou código `unsafe`. A ligação ao login gráfico
+  acompanha a implementação dessa interface.
 ### [2026-11-30] — CODEX (prazo do autoteste SMP)
 
 - **Feito** — antes de declarar timeout, o autoteste volta a ler a
@@ -3874,6 +3885,17 @@ Formato:
 - **Integração** — correção da issue #164. Mantém o acesso concorrente
   sem lock sobre I/O, a validação integral na abertura e a montagem
   só de leitura. Sem `unsafe` ou dependências adicionais.
+
+### [2026-12-01] — CODEX (Fase 9, descoberta AHCI)
+
+- **Feito** — o autoteste descobre o controlador AHCI por classe PCI
+  e lê as portas implementadas para localizar uma ligação SATA ATA.
+  A descoberta de portas não escreve nos registos e salta ATAPI.
+- **Validação** — testes host e Miri, Clippy, leitura GPT/FAT32 de
+  um disco sintético na porta 3 de um segundo controlador e ensaio
+  da ausência de disco.
+- **Integração** — a posse permanente, a seleção do disco de produção
+  e a entrega ao VFS continuam em aberto (#201).
 
 ### [2026-11-30] — CODEX (API de memória partilhada em user space)
 
