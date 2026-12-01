@@ -258,3 +258,50 @@ fn rejects_invalid_duplicate_and_mismatched_slot_completions() {
         assert_eq!(controller.doorbells.get(), 2);
     }
 }
+
+fn port_change(queue: &mut CommandQueue<'_, Controller, Memory>, port: u8) {
+    let event = EVENT_RING + queue.event_index * TRB_BYTES;
+    assert_eq!(queue.memory.write64(event, u64::from(port) << 24), Some(()));
+    assert_eq!(queue.memory.write32(event + 8, 1 << 24), Some(()));
+    assert_eq!(
+        queue
+            .memory
+            .write32(event + 12, (34 << 10) | queue.event_cycle),
+        Some(())
+    );
+}
+
+#[test]
+fn preserves_port_changes_that_arrive_before_command_completion() {
+    let controller = Controller::default();
+    let mut queue = prepare(&controller);
+    assert_eq!(queue.start(1), Ok(()));
+    port_change(&mut queue, 5);
+    queue.event_index = 1;
+    completion(&mut queue, 1, 0);
+    queue.event_index = 0;
+    assert_eq!(queue.no_op(2), Ok(()));
+    assert!(queue.take_port_change(5));
+    assert!(!queue.take_port_change(5));
+    assert_eq!(queue.event_index, 2);
+}
+
+#[test]
+fn validates_reset_targets_and_port_change_events() {
+    let controller = Controller::default();
+    let mut queue = prepare(&controller);
+    assert_eq!(queue.start(1), Ok(()));
+    assert_eq!(
+        queue.reset_usb2_port(0, 1),
+        Err(PortError::InvalidNumber.into())
+    );
+    assert_eq!(
+        queue.reset_usb2_port(2, 1),
+        Err(PortError::UnsupportedProtocol.into())
+    );
+    assert_eq!(controller.doorbells.get(), 0);
+    port_change(&mut queue, 6);
+    assert_eq!(queue.no_op(1), Err(QueueError::BadCompletion));
+    assert!(!queue.take_port_change(6));
+    assert_eq!(queue.event_index, 0);
+}

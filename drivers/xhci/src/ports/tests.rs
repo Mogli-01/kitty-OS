@@ -103,3 +103,97 @@ fn stops_on_unavailable_controller_or_port() {
     );
     assert_eq!(controller.visited.get(), 2);
 }
+
+const PORTSC: u64 = 0x440;
+
+struct ResetPort {
+    bits: Cell<u32>,
+    writes: Cell<[Option<u32>; 3]>,
+}
+
+impl RegisterBlock for ResetPort {
+    fn read32(&self, offset: u64) -> Option<u32> {
+        assert_eq!(offset, PORTSC);
+        Some(self.bits.get())
+    }
+
+    fn write32(&self, offset: u64, value: u32) -> Option<()> {
+        assert_eq!(offset, PORTSC);
+        let mut writes = self.writes.get();
+        let index = writes.iter().position(Option::is_none).unwrap();
+        writes[index] = Some(value);
+        self.writes.set(writes);
+        let bits = self.bits.get() & !(value & ALL_CHANGES);
+        self.bits.set(bits | (value & RESET));
+        Some(())
+    }
+
+    fn read64(&self, _: u64) -> Option<u64> {
+        panic!("unexpected 64-bit MMIO read");
+    }
+
+    fn write64(&self, _: u64, _: u64) -> Option<()> {
+        panic!("unexpected 64-bit MMIO write");
+    }
+}
+
+#[test]
+fn resets_only_after_clearing_old_notifications_and_waits_for_a_new_event() {
+    const SETTINGS: u32 = POWERED | (1 << 14) | (1 << 27);
+    let port = ResetPort {
+        bits: Cell::new(SETTINGS | CONNECTED | ENABLED | CONNECT_CHANGE | RESET_CHANGE),
+        writes: Cell::new([None; 3]),
+    };
+    assert_eq!(begin_reset(&port, PORTSC), Ok(()));
+    assert_eq!(
+        port.writes.get(),
+        [
+            Some(SETTINGS | CONNECT_CHANGE | RESET_CHANGE),
+            Some(SETTINGS | RESET),
+            None
+        ]
+    );
+    assert_eq!(check_reset(&port, PORTSC, 1, true), Ok(None));
+
+    port.bits
+        .set(SETTINGS | CONNECTED | ENABLED | RESET_CHANGE | (1 << SPEED_SHIFT));
+    assert_eq!(check_reset(&port, PORTSC, 1, false), Ok(None));
+    assert_eq!(port.writes.get()[2], None);
+    assert_eq!(
+        check_reset(&port, PORTSC, 1, true),
+        Ok(Some(PortStatus {
+            number: 1,
+            connected: true,
+            enabled: true,
+            speed_id: Some(1),
+        }))
+    );
+    assert_eq!(port.writes.get()[2], Some(SETTINGS | RESET_CHANGE));
+}
+
+#[test]
+fn refuses_unavailable_busy_or_changed_ports_without_writes() {
+    let port = ResetPort {
+        bits: Cell::new(0),
+        writes: Cell::new([None; 3]),
+    };
+    for (bits, expected) in [
+        (POWERED, PortError::Unavailable),
+        (CONNECTED, PortError::Unavailable),
+        (CONNECTED | POWERED | OVER_CURRENT, PortError::Unavailable),
+        (CONNECTED | POWERED | WARM_RESET, PortError::Changed),
+        (CONNECTED | POWERED | (1 << 20), PortError::Changed),
+    ] {
+        port.bits.set(bits);
+        assert_eq!(begin_reset(&port, PORTSC), Err(expected));
+    }
+    port.bits
+        .set(CONNECTED | POWERED | CONNECT_CHANGE | RESET_CHANGE);
+    assert_eq!(check_reset(&port, PORTSC, 1, true), Err(PortError::Changed));
+    port.bits.set(CONNECTED | POWERED | RESET_CHANGE);
+    assert_eq!(
+        check_reset(&port, PORTSC, 1, true),
+        Err(PortError::ResetFailed)
+    );
+    assert_eq!(port.writes.get(), [None; 3]);
+}

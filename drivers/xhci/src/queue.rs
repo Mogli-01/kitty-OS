@@ -3,7 +3,9 @@
 use crate::reset::{
     CONTROLLER_FAULTS, HALTED, INTERRUPT_ENABLES, NOT_READY, RUN, halt, poll, read, write,
 };
-use crate::{Capabilities, Error, ResetError};
+use crate::{
+    Capabilities, Error, PortError, PortProtocols, PortStatus, ProtocolError, ResetError, ports,
+};
 use core::sync::atomic::{Ordering, fence};
 use kitty_hal::{DmaMemory, RegisterBlock};
 
@@ -31,6 +33,7 @@ const CYCLE: u32 = 1;
 const TOGGLE_CYCLE: u32 = 2;
 const LINK: u32 = 6 << 10;
 const COMMAND_COMPLETION: u32 = 33;
+const PORT_STATUS_CHANGE: u32 = 34;
 const COMPLETION_SUCCESS: u32 = 1;
 const COMPLETION_NO_SLOTS: u32 = 9;
 const EVENT_HANDLER_BUSY: u64 = 1 << 3;
@@ -46,6 +49,9 @@ pub enum QueueError {
     InvalidSlotType,
     InvalidSlot,
     NoSlots,
+    Port(PortError),
+    Protocol(ProtocolError),
+    PortResetTimeout,
     StartTimeout,
     CompletionTimeout,
     BadCompletion,
@@ -54,6 +60,12 @@ pub enum QueueError {
 impl From<ResetError> for QueueError {
     fn from(error: ResetError) -> Self {
         Self::Registers(error)
+    }
+}
+
+impl From<PortError> for QueueError {
+    fn from(error: PortError) -> Self {
+        Self::Port(error)
     }
 }
 
@@ -81,6 +93,11 @@ impl Command {
     }
 }
 
+enum Event {
+    Completion { pointer: u64, code: u32, slot: u8 },
+    PortChange(u8),
+}
+
 /// One command may be outstanding. An invalid completion or timeout
 /// requires teardown before the ring can be used again.
 pub struct CommandQueue<'a, R, M> {
@@ -94,6 +111,9 @@ pub struct CommandQueue<'a, R, M> {
     command_cycle: u32,
     event_index: u64,
     event_cycle: u32,
+    window_bytes: u64,
+    port_count: u8,
+    port_changes: [bool; 256],
     slot_limit: u8,
     active_slots: [bool; 256],
     state: State,
@@ -166,6 +186,9 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             command_cycle: CYCLE,
             event_index: 0,
             event_cycle: CYCLE,
+            window_bytes,
+            port_count: caps.max_ports,
+            port_changes: [false; 256],
             slot_limit: caps.max_slots,
             active_slots: [false; 256],
             state: State::Prepared,
@@ -219,6 +242,69 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
         self.submit(Command::DisableSlot(slot), polls).map(|_| ())
     }
 
+    /// Reset a USB 2 root port whose connection has completed debounce.
+    /// The caller serializes enumeration and has no active device on this
+    /// port. A successful reset still requires USB reset recovery time
+    /// before the caller can address the device.
+    pub fn reset_usb2_port(&mut self, port: u8, polls: u32) -> Result<PortStatus, QueueError> {
+        if self.state != State::Running {
+            return Err(QueueError::State);
+        }
+        if !(1..=self.port_count).contains(&port) {
+            return Err(PortError::InvalidNumber.into());
+        }
+        let protocols =
+            PortProtocols::read(self.io, self.window_bytes).map_err(QueueError::Protocol)?;
+        if !protocols
+            .for_port(port)
+            .is_some_and(|protocol| protocol.name == *b"USB " && protocol.major == 2)
+        {
+            return Err(PortError::UnsupportedProtocol.into());
+        }
+        if polls == 0 {
+            return Err(QueueError::PortResetTimeout);
+        }
+        self.state = State::Unavailable;
+        self.check_running()?;
+        // Consume queued notifications from before this reset request.
+        for _ in 0..RING_ENTRIES {
+            match self.peek_event()? {
+                Some(Event::PortChange(changed)) => self.save_port_change(changed)?,
+                Some(Event::Completion { .. }) => return Err(QueueError::BadCompletion),
+                None => break,
+            }
+        }
+        let offset = ports::offset(self.operational, port);
+        ports::begin_reset(self.io, offset)?;
+        self.port_changes[usize::from(port)] = false;
+
+        let mut event_seen = false;
+        for _ in 0..polls {
+            self.check_running()?;
+            match self.peek_event()? {
+                Some(Event::PortChange(changed)) => {
+                    self.save_port_change(changed)?;
+                    event_seen |= changed == port;
+                }
+                Some(Event::Completion { .. }) => return Err(QueueError::BadCompletion),
+                None => {}
+            }
+            if let Some(status) = ports::check_reset(self.io, offset, port, event_seen)? {
+                self.port_changes[usize::from(port)] = false;
+                self.state = State::Running;
+                return Ok(status);
+            }
+            core::hint::spin_loop();
+        }
+        Err(QueueError::PortResetTimeout)
+    }
+
+    /// Take a coalesced port notification observed while polling. The
+    /// caller reads PORTSC to determine which changes are pending.
+    pub fn take_port_change(&mut self, port: u8) -> bool {
+        core::mem::take(&mut self.port_changes[usize::from(port)])
+    }
+
     fn submit(&mut self, request: Command, polls: u32) -> Result<u8, QueueError> {
         if self.state != State::Running {
             return Err(QueueError::State);
@@ -266,39 +352,81 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
     }
 
     fn wait_for_completion(&mut self, command: u64, polls: u32) -> Result<(u32, u8), QueueError> {
-        let event = EVENT_RING + self.event_index * TRB_BYTES;
         for _ in 0..polls {
-            let control = dma(self.memory.read32(event + 12))?;
-            if control & CYCLE == self.event_cycle {
-                fence(Ordering::Acquire);
-                if (control >> 10) & 0x3f != COMMAND_COMPLETION
-                    || dma(self.memory.read64(event))? != command
-                {
+            match self.peek_event()? {
+                Some(Event::Completion {
+                    pointer,
+                    code,
+                    slot,
+                }) => {
+                    if pointer == command {
+                        self.consume_event()?;
+                        return Ok((code, slot));
+                    }
                     return Err(QueueError::BadCompletion);
                 }
-                let code = dma(self.memory.read32(event + 8))? >> 24;
-                let slot = (control >> 24) as u8;
-                self.event_index += 1;
-                if self.event_index == RING_ENTRIES {
-                    self.event_index = 0;
-                    self.event_cycle ^= CYCLE;
-                }
-                let next_event = self.device_base + EVENT_RING + self.event_index * TRB_BYTES;
-                write_pointer(
-                    self.io,
-                    self.interrupter + ERDP,
-                    next_event | EVENT_HANDLER_BUSY,
-                )?;
-                return Ok((code, slot));
+                Some(Event::PortChange(port)) => self.save_port_change(port)?,
+                None => core::hint::spin_loop(),
             }
-            if read(self.io, self.operational + USBSTS)? & (HALTED | NOT_READY | CONTROLLER_FAULTS)
-                != 0
-            {
-                return Err(QueueError::State);
-            }
-            core::hint::spin_loop();
+            self.check_running()?;
         }
         Err(QueueError::CompletionTimeout)
+    }
+
+    fn peek_event(&self) -> Result<Option<Event>, QueueError> {
+        let event = EVENT_RING + self.event_index * TRB_BYTES;
+        let control = dma(self.memory.read32(event + 12))?;
+        if control & CYCLE != self.event_cycle {
+            return Ok(None);
+        }
+        fence(Ordering::Acquire);
+        let code = dma(self.memory.read32(event + 8))? >> 24;
+        let parameter = dma(self.memory.read64(event))?;
+        match (control >> 10) & 0x3f {
+            COMMAND_COMPLETION => Ok(Some(Event::Completion {
+                pointer: parameter,
+                code,
+                slot: (control >> 24) as u8,
+            })),
+            PORT_STATUS_CHANGE if code == COMPLETION_SUCCESS => {
+                let port = (parameter >> 24) as u8;
+                if (1..=self.port_count).contains(&port) {
+                    Ok(Some(Event::PortChange(port)))
+                } else {
+                    Err(QueueError::BadCompletion)
+                }
+            }
+            _ => Err(QueueError::BadCompletion),
+        }
+    }
+
+    fn consume_event(&mut self) -> Result<(), QueueError> {
+        self.event_index += 1;
+        if self.event_index == RING_ENTRIES {
+            self.event_index = 0;
+            self.event_cycle ^= CYCLE;
+        }
+        let next_event = self.device_base + EVENT_RING + self.event_index * TRB_BYTES;
+        write_pointer(
+            self.io,
+            self.interrupter + ERDP,
+            next_event | EVENT_HANDLER_BUSY,
+        )
+    }
+
+    fn save_port_change(&mut self, port: u8) -> Result<(), QueueError> {
+        self.consume_event()?;
+        self.port_changes[usize::from(port)] = true;
+        Ok(())
+    }
+
+    fn check_running(&self) -> Result<(), QueueError> {
+        if read(self.io, self.operational + USBSTS)? & (HALTED | NOT_READY | CONTROLLER_FAULTS) != 0
+        {
+            Err(QueueError::State)
+        } else {
+            Ok(())
+        }
     }
 
     /// Stop the controller before disabling bus mastering and reclaiming DMA.
