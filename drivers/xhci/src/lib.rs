@@ -1,4 +1,4 @@
-//! Read-only discovery of the xHCI register banks.
+//! Discovery and reset of an xHCI controller.
 //!
 //! The caller supplies the length of the granted MMIO window. Discovery
 //! reads only the fixed capability header and checks the advertised
@@ -9,6 +9,9 @@
 
 use core::ops::Range;
 use kitty_hal::RegisterBlock;
+
+mod reset;
+pub use reset::{ResetError, halt_and_reset};
 
 const CAPABILITY_BYTES: u64 = 0x20;
 const PORT_BANK: u64 = 0x400;

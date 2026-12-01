@@ -3918,3 +3918,13 @@ Formato:
   bus mastering está desativado.
 - **Pendências** — inicialização e filas de transferência. O acesso
   ao BAR partilhado com a tabela MSI-X depende da interface em #194.
+
+### [2026-12-01] — CODEX (Fase 11, paragem e reset do xHCI)
+
+- **Feito** — paragem e reset com leitura limitada em cada etapa.
+  Só o estado parado e pronto permite avançar para a configuração.
+- **Validação** — 9 testes no host e em Miri. Em QEMU 8.2.2, BIOS e UEFI,
+  o reset limpou a configuração de slots do controlador NEC emulado.
+  O ensaio mantém a recusa do BAR partilhado com MSI-X e verifica o
+  bus mastering desativado em ambos os casos.
+- **Pendências** — transferência de controlo pelo firmware e filas DMA.
