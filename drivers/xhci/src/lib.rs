@@ -1,4 +1,4 @@
-//! Discovery and reset of an xHCI controller.
+//! Discovery, reset and command processing for an xHCI controller.
 //!
 //! The caller supplies the length of the granted MMIO window. Discovery
 //! reads only the fixed capability header and checks the advertised
@@ -11,8 +11,10 @@ use core::ops::Range;
 use kitty_hal::RegisterBlock;
 
 mod legacy;
+mod queue;
 mod reset;
 pub use legacy::{Handoff, HandoffError, take_ownership};
+pub use queue::{CommandQueue, DMA_BYTES, QueueError};
 pub use reset::{ResetError, halt_and_reset};
 
 const CAPABILITY_BYTES: u64 = 0x20;

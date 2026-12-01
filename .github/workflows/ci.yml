@@ -311,7 +311,8 @@ jobs:
               run_case xhci-capabilities --features selftest-xhci-pci \
               --expect '[xhci] PCI capabilities verified: 5 ports, 64 slots, 16 interrupters, 32-byte contexts; bus mastering disabled' \
               --expect '[xhci] extended capabilities verified: firmware handoff not required' \
-              --expect '[xhci] controller reset verified: halted, ready, slot configuration cleared'
+              --expect '[xhci] controller reset verified: halted, ready, slot configuration cleared' \
+              --expect '[xhci] 48 No Op commands completed: command and event rings reused, DMA freed after reset'
             KITTY_QEMU="$xhci_qemu" KITTY_XHCI_MSIX=on \
               run_case xhci-protected-bar --features selftest-xhci-pci \
               --expect '[xhci] BAR0 refused because it contains MSI-X; bus mastering disabled'

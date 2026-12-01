@@ -1,14 +1,20 @@
-//! QEMU-only verification of xHCI capability discovery and reset.
+//! QEMU-only verification of xHCI discovery, reset and command processing.
 
 use crate::arch::x86_64::pci::{
     PciAddress,
-    claim::{BarError, claim},
+    claim::{
+        BarError, PciFunction, claim,
+        dma::{DmaError, DmaReach, stats},
+    },
 };
 use crate::mm::vmm::MmioRegion;
 use kitty_hal::RegisterBlock;
-use kitty_xhci::{Capabilities, Handoff, halt_and_reset, take_ownership};
+use kitty_xhci::{
+    Capabilities, CommandQueue, DMA_BYTES, Handoff, QueueError, halt_and_reset, take_ownership,
+};
 
 const POLLS: u32 = 1_000_000;
+const NO_OPS: u32 = 48;
 
 pub(super) fn check() {
     let mut controller = None;
@@ -37,14 +43,19 @@ pub(super) fn check() {
         "xHCI PCI claim left bus mastering enabled"
     );
     let report = match function.map_bar(0) {
-        Ok(registers) => Some(reset_check(&registers)),
+        Ok(registers) => {
+            let caps = reset_check(&registers);
+            assert_eq!(function.bus_master_enabled(), Ok(false));
+            check_command_queue(&registers, &mut function);
+            Some(caps)
+        }
         Err(BarError::Interrupts) => None,
         Err(error) => panic!("xHCI BAR0 mapping failed: {error:?}"),
     };
     assert_eq!(
         function.bus_master_enabled(),
         Ok(false),
-        "xHCI bus mastering enabled during discovery or reset"
+        "xHCI bus mastering still enabled after the self-test"
     );
     if let Some(capabilities) = report {
         crate::console::debug_print(format_args!(
@@ -62,6 +73,53 @@ pub(super) fn check() {
             "[xhci] BAR0 refused because it contains MSI-X; bus mastering disabled\n"
         ));
     }
+}
+
+fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction) {
+    let dma_before = stats();
+    let Ok(buffer) = function.alloc_dma(DMA_BYTES, DmaReach::Below4G) else {
+        panic!("xHCI self-test could not allocate a DMA page");
+    };
+    let mut queue = match CommandQueue::prepare(registers, registers.len(), buffer) {
+        Ok(queue) => queue,
+        Err((buffer, error)) => {
+            if halt_and_reset(registers, registers.len(), POLLS).is_ok() {
+                assert!(function.free_dma(buffer).is_ok());
+            }
+            panic!("xHCI self-test queue setup failed: {error:?}");
+        }
+    };
+
+    let enabled = function.enable_bus_master();
+    let commands = enabled.is_ok().then(|| -> Result<(), QueueError> {
+        queue.start(POLLS)?;
+        for _ in 0..NO_OPS {
+            queue.no_op(POLLS)?;
+        }
+        Ok(())
+    });
+
+    // Both operations are attempted even if a command or the halt failed.
+    // A failed teardown leaves the DMA grant quarantined by its owner.
+    let stopped = queue.stop(POLLS);
+    let disabled = function.disable_bus_master();
+    assert_eq!(stopped, Ok(()), "xHCI queue did not halt");
+    assert_eq!(disabled, Ok(()), "xHCI DMA did not quiesce");
+    if let Err(error) = halt_and_reset(registers, registers.len(), POLLS) {
+        panic!("xHCI reset after queue teardown failed: {error:?}");
+    }
+    assert!(
+        function.free_dma(queue.into_dma()).is_ok(),
+        "xHCI DMA release failed"
+    );
+    assert_eq!(stats(), dma_before);
+    assert_eq!(function.enable_bus_master(), Err(DmaError::Retired));
+
+    assert_eq!(enabled, Ok(()), "xHCI could not enable DMA");
+    assert_eq!(commands, Some(Ok(())), "xHCI command self-test failed");
+    crate::console::debug_print(format_args!(
+        "[xhci] {NO_OPS} No Op commands completed: command and event rings reused, DMA freed after reset\n"
+    ));
 }
 
 fn reset_check(registers: &MmioRegion) -> Capabilities {

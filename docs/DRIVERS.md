@@ -352,3 +352,19 @@ ativar um slot. Ambos os ensaios verificam que o bus mastering está
 desativado. O NEC emulado permite verificar a lista de capacidades
 estendidas sem suporte legado. Os testes no host simulam o firmware
 a ceder a posse, a exceder o tempo limite e a manter os SMIs ativos.
+
+### Filas de comandos e eventos
+
+`CommandQueue` usa uma página DMA contígua abaixo de 4 GiB para as
+filas, a tabela de segmentos e o array de apontadores para contextos
+de dispositivo.
+Prepara os endereços após reset com o bus mastering desligado. Publica
+o endereço da tabela de eventos depois de ativar o bus mastering, pois
+o controlador pode ler a tabela enquanto está parado. O controlador
+precisa de aceitar páginas de 4 KiB e de dispensar scratchpads.
+
+A fila aceita um comando No Op de cada vez e verifica o tipo, o endereço
+e o estado da conclusão. Um evento inesperado ou um tempo limite obriga
+a parar a fila. O autoteste executa 48 comandos em QEMU para reutilizar
+ambas as filas. Só devolve a página depois da paragem, desativação do
+bus mastering, confirmação de ausência de transações e reset.
