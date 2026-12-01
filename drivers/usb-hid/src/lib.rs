@@ -4,6 +4,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod config;
+
+pub use config::{BootInterface, BootProtocol, Configuration, ConfigurationError, InterruptIn};
+
 const KEYBOARD_BYTES: usize = 8;
 const FIRST_MODIFIER: u8 = 0xe0;
 
