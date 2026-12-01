@@ -6,8 +6,11 @@
 //! carry a few extra bits between operations (always < 2⁵⁴ at the inputs
 //! of [`Fe::mul`]); [`Fe::to_bytes`] gives the unique canonical value.
 //!
-//! Only used to **verify** Ed25519 signatures, where every input is
-//! public: [`Fe::pow`] and the comparisons may take data-dependent time.
+//! Verification only handles public data, so [`Fe::pow`] and the
+//! comparisons may take data-dependent time. Signing (feature `sign`,
+//! host only) handles secrets: it uses only `add`, `sub`, `mul`, the
+//! carries (fixed loop counts), `invert` (its exponent p − 2 is public)
+//! and [`Fe::select`] instead of a branch.
 
 const MASK51: u64 = (1 << 51) - 1;
 
@@ -188,6 +191,17 @@ impl Fe {
 
     pub fn equals(&self, b: &Fe) -> bool {
         self.to_bytes() == b.to_bytes()
+    }
+
+    /// `b` if `mask` is all ones, `a` if it is 0, with no branch: the
+    /// choice may be secret (one bit of a signing scalar).
+    #[cfg(feature = "sign")]
+    pub fn select(a: &Fe, b: &Fe, mask: u64) -> Fe {
+        let mut out = [0u64; 5];
+        for ((o, x), y) in out.iter_mut().zip(a.0).zip(b.0) {
+            *o = x ^ (mask & (x ^ y));
+        }
+        Fe(out)
     }
 }
 

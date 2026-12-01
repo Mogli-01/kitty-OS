@@ -1,10 +1,15 @@
-//! Ed25519 signature **verification** (RFC 8032 §5.1.7) — educational,
-//! not audited.
+//! Ed25519 signature **verification** (RFC 8032 §5.1.7) and, with the
+//! host-only feature `sign`, **signing** (§5.1.6) — educational, not
+//! audited.
 //!
-//! Only verification: the kernel checks signed binaries (Phase 16); the
-//! private key and signing live in a host tool, never in the kernel.
-//! Every input here (public key, message, signature) is public, so the
-//! arithmetic may take data-dependent time.
+//! The kernel only verifies (Phase 16); the private key and signing live
+//! in the host build tool (xtask), never in the kernel, which is built
+//! without the `sign` feature. Every input of verification (public key,
+//! message, signature) is public, so it may take data-dependent time.
+//! Signing handles the secret scalar and the nonce: there, every scalar
+//! multiplication adds on every bit and keeps the sum with a mask
+//! ([`Point::mul_ct`]), and the scalar arithmetic mod L has no branch on
+//! the value ([`reduce512`], [`mul_add_mod_l`]).
 //!
 //! Strict checks (each one blocks a known class of forgery or
 //! malleability):
@@ -141,6 +146,35 @@ impl Point {
         r
     }
 
+    /// `b` if `mask` is all ones, `a` if it is 0, with no branch.
+    #[cfg(feature = "sign")]
+    fn select(a: &Point, b: &Point, mask: u64) -> Point {
+        Point {
+            x: Fe::select(&a.x, &b.x, mask),
+            y: Fe::select(&a.y, &b.y, mask),
+            z: Fe::select(&a.z, &b.z, mask),
+            t: Fe::select(&a.t, &b.t, mask),
+        }
+    }
+
+    /// `[k]P` for a **secret** `k`: the same work for every bit (double,
+    /// add, then keep the sum or not with a mask), so the time does not
+    /// depend on `k`. The unified addition is complete on this curve, so
+    /// adding the identity needs no special case.
+    #[cfg(feature = "sign")]
+    fn mul_ct(&self, k: &[u8; 32], c: &Curve) -> Point {
+        let mut r = Point::IDENTITY;
+        for byte in k.iter().rev() {
+            for bit in (0..8).rev() {
+                r = r.add(&r, c);
+                let sum = r.add(self, c);
+                let mask = core::hint::black_box(0u64.wrapping_sub(u64::from((byte >> bit) & 1)));
+                r = Point::select(&r, &sum, mask);
+            }
+        }
+        r
+    }
+
     /// Whether `[8]P` is the identity (P is one of the 8 points of small
     /// order): X = 0 and Y = Z.
     fn has_small_order(&self, c: &Curve) -> bool {
@@ -216,17 +250,17 @@ fn less(a: &[u64; 4], b: &[u64; 4]) -> bool {
     false
 }
 
-/// `a − b` (requires `a ≥ b`).
-fn sub(a: &[u64; 4], b: &[u64; 4]) -> [u64; 4] {
+/// `a − b` and the borrow out (1 when `a < b`), with no branch.
+fn sub_borrow(a: &[u64; 4], b: &[u64; 4]) -> ([u64; 4], u64) {
     let mut out = [0u64; 4];
     let mut borrow = 0u64;
     for i in 0..4 {
         let (d1, b1) = a[i].overflowing_sub(b[i]);
         let (d2, b2) = d1.overflowing_sub(borrow);
         out[i] = d2;
-        borrow = u64::from(b1 || b2);
+        borrow = u64::from(b1) | u64::from(b2);
     }
-    out
+    (out, borrow)
 }
 
 fn limbs(bytes: &[u8]) -> [u64; 4] {
@@ -240,7 +274,9 @@ fn limbs(bytes: &[u8]) -> [u64; 4] {
 }
 
 /// A 512-bit little-endian number mod L (binary long division: one shift
-/// and at most one subtraction per bit; the remainder stays < 2L < 2²⁵⁴).
+/// and one conditional subtraction per bit; the remainder stays
+/// < 2L < 2²⁵⁴). Constant time: the subtraction is always computed and
+/// kept with a mask, because signing reduces secret values here.
 fn reduce512(h: &[u8; 64]) -> [u8; 32] {
     let mut r = [0u64; 4];
     for byte in h.iter().rev() {
@@ -251,8 +287,11 @@ fn reduce512(h: &[u8; 64]) -> [u8; 32] {
                 *limb = (*limb << 1) | carry;
                 carry = next;
             }
-            if !less(&r, &L) {
-                r = sub(&r, &L);
+            let (d, borrow) = sub_borrow(&r, &L);
+            // No borrow (r ≥ L): keep the difference.
+            let keep = core::hint::black_box(borrow.wrapping_sub(1));
+            for (x, y) in r.iter_mut().zip(d) {
+                *x = (y & keep) | (*x & !keep);
             }
         }
     }
@@ -260,6 +299,8 @@ fn reduce512(h: &[u8; 64]) -> [u8; 32] {
     for (o, limb) in out.as_chunks_mut::<8>().0.iter_mut().zip(r) {
         *o = limb.to_le_bytes();
     }
+    // When signing, the remainder is a secret (the nonce, or s).
+    crate::wipe_words(&mut r);
     out
 }
 
@@ -298,6 +339,105 @@ pub fn verify(
     } else {
         Err(VerifyError::Mismatch)
     }
+}
+
+/// `(r + k·a) mod L` with no branch on the values (`a` is the secret
+/// scalar, `r` the secret nonce): the 512-bit product and sum, then
+/// [`reduce512`]. Every input is < 2²⁵⁶, so the sum is < 2⁵¹².
+#[cfg(feature = "sign")]
+fn mul_add_mod_l(k: &[u8; 32], a: &[u8; 32], r: &[u8; 32]) -> [u8; 32] {
+    let (k, mut a, mut r) = (limbs(k), limbs(a), limbs(r));
+    let mut wide = [0u64; 8];
+    for i in 0..4 {
+        let mut carry: u128 = 0;
+        for j in 0..4 {
+            let t = u128::from(wide[i + j]) + u128::from(k[i]) * u128::from(a[j]) + carry;
+            wide[i + j] = t as u64;
+            carry = t >> 64;
+        }
+        wide[i + 4] = carry as u64;
+    }
+    let mut carry: u128 = 0;
+    for (i, w) in wide.iter_mut().enumerate() {
+        let t = u128::from(*w) + u128::from(r.get(i).copied().unwrap_or(0)) + carry;
+        *w = t as u64;
+        carry = t >> 64;
+    }
+    let mut bytes = [0u8; 64];
+    for (o, w) in bytes.as_chunks_mut::<8>().0.iter_mut().zip(wide) {
+        *o = w.to_le_bytes();
+    }
+    let s = reduce512(&bytes);
+    crate::wipe(&mut bytes);
+    for secret in [&mut a[..], &mut r[..], &mut wide[..]] {
+        crate::wipe_words(secret);
+    }
+    s
+}
+
+/// The secret scalar `a` (clamped) and the whole SHA-512 of the seed,
+/// whose upper half is the nonce prefix (RFC 8032 §5.1.5).
+#[cfg(feature = "sign")]
+fn expand(seed: &[u8; 32]) -> ([u8; 32], [u8; 64]) {
+    let mut h = Sha512::new();
+    h.update(seed);
+    let expanded = h.finish();
+    let mut a = [0u8; 32];
+    a.copy_from_slice(&expanded[..32]);
+    a[0] &= 248;
+    a[31] &= 127;
+    a[31] |= 64;
+    (a, expanded)
+}
+
+/// The base point. It always decodes (y = 4/5 is on the curve); if it
+/// ever did not, the identity makes every key and signature wrong, and
+/// the callers check their signatures with [`verify`].
+#[cfg(feature = "sign")]
+fn base_or_identity(c: &Curve) -> Point {
+    base_point(c).unwrap_or(Point::IDENTITY)
+}
+
+/// The public key of a 32-byte secret `seed` (RFC 8032 §5.1.5).
+#[cfg(feature = "sign")]
+pub fn public_key(seed: &[u8; 32]) -> [u8; PUBLIC_KEY_LEN] {
+    let c = Curve::new();
+    let (mut a, mut expanded) = expand(seed);
+    let public = base_or_identity(&c).mul_ct(&a, &c).encode();
+    crate::wipe(&mut a);
+    crate::wipe(&mut expanded);
+    public
+}
+
+/// Signs `message` with the secret `seed` (RFC 8032 §5.1.6:
+/// deterministic, so no random number is needed at signing time).
+#[cfg(feature = "sign")]
+pub fn sign(seed: &[u8; 32], message: &[u8]) -> [u8; SIGNATURE_LEN] {
+    let c = Curve::new();
+    let b = base_or_identity(&c);
+    let (mut a, mut expanded) = expand(seed);
+    let public = b.mul_ct(&a, &c).encode();
+    // r = SHA-512(prefix ‖ M) mod L: secret, never reused for another
+    // message (it depends on the message).
+    let mut h = Sha512::new();
+    h.update(&expanded[32..]);
+    h.update(message);
+    let mut wide = h.finish();
+    let mut r = reduce512(&wide);
+    let big_r = b.mul_ct(&r, &c).encode();
+    let mut h = Sha512::new();
+    h.update(&big_r);
+    h.update(&public);
+    h.update(message);
+    let k = reduce512(&h.finish());
+    let s = mul_add_mod_l(&k, &a, &r);
+    for secret in [&mut a[..], &mut expanded[..], &mut wide[..], &mut r[..]] {
+        crate::wipe(secret);
+    }
+    let mut signature = [0u8; SIGNATURE_LEN];
+    signature[..32].copy_from_slice(&big_r);
+    signature[32..].copy_from_slice(&s);
+    signature
 }
 
 /// Known answers from RFC 8032 §7.1 (TEST 1, empty message; TEST 2, one
@@ -835,5 +975,97 @@ mod tests {
                 "000f9c44e31106a447938568a71b0ed065bef517d273ecce3d9a307c1b419903"
             )
         );
+    }
+
+    /// RFC 8032 §7.1 TEST 1–3: (seed, public key, message, signature).
+    #[cfg(feature = "sign")]
+    const RFC_SIGN: [(&str, &str, &[u8], &str); 3] = [
+        (
+            "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+            JSON_PUBLIC,
+            b"",
+            JSON_SIGNATURE,
+        ),
+        (
+            "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+            "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+            &[0x72],
+            "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+        ),
+        (
+            "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7",
+            "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+            &[0xaf, 0x82],
+            "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a",
+        ),
+    ];
+
+    #[cfg(feature = "sign")]
+    #[test]
+    fn signs_rfc8032_vectors() {
+        for (seed, public, message, signature) in RFC_SIGN {
+            let seed = crate::sha256::hex32(seed);
+            assert_eq!(public_key(&seed), crate::sha256::hex32(public));
+            assert_eq!(sign(&seed, message), hex_sig(signature));
+        }
+    }
+
+    /// The throwaway key of the kernel's signed-image self-test, made
+    /// with the big-integer Python reference: same public key here.
+    #[cfg(feature = "sign")]
+    #[test]
+    fn matches_the_python_reference() {
+        let digest = crate::sha512::sha512(b"kitty-os throwaway signed-image test key");
+        let mut seed = [0u8; 32];
+        seed.copy_from_slice(&digest[..32]);
+        assert_eq!(
+            public_key(&seed),
+            crate::sha256::hex32(
+                "5b33f761a63c106b5f9548bc0fa3e01bae136e5a1fd81d298bd32c0667279cd8"
+            )
+        );
+    }
+
+    #[cfg(feature = "sign")]
+    #[test]
+    fn signatures_verify_and_bind_the_message() {
+        let mut seed = [0u8; 32];
+        for round in 0u8..16 {
+            for (i, b) in seed.iter_mut().enumerate() {
+                *b = (i as u8)
+                    .wrapping_mul(31)
+                    .wrapping_add(round.wrapping_mul(97));
+            }
+            let buffer = [round ^ 0x5a; 256];
+            let message = &buffer[..usize::from(round) * 17];
+            let public = public_key(&seed);
+            let sig = sign(&seed, message);
+            assert_eq!(verify(&public, message, &sig), Ok(()), "round {round}");
+            assert!(verify(&public, &buffer[..message.len() + 1], &sig).is_err());
+            // S is always reduced (< L), so strict verification accepts it.
+            assert!(less(&limbs(&sig[32..]), &L));
+        }
+    }
+
+    #[cfg(feature = "sign")]
+    #[test]
+    fn mul_add_is_exact_mod_l() {
+        // (0 + 1·L) mod L = 0; (5 + 2·3) mod L = 11; (L−1)·(L−1) + 0 = 1.
+        let mut l = [0u8; 32];
+        for (o, limb) in l.as_chunks_mut::<8>().0.iter_mut().zip(L) {
+            *o = limb.to_le_bytes();
+        }
+        let small = |v: u8| {
+            let mut x = [0u8; 32];
+            x[0] = v;
+            x
+        };
+        let mut one = [0u8; 32];
+        one[0] = 1;
+        assert_eq!(mul_add_mod_l(&one, &l, &small(0)), [0u8; 32]);
+        assert_eq!(mul_add_mod_l(&small(2), &small(3), &small(5)), small(11));
+        let mut l_minus_1 = l;
+        l_minus_1[0] -= 1;
+        assert_eq!(mul_add_mod_l(&l_minus_1, &l_minus_1, &small(0)), one);
     }
 }

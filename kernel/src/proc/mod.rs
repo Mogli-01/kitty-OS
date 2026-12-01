@@ -404,10 +404,14 @@ pub fn start_init() -> Result<Arc<Process>, &'static str> {
         Ok(fs::Opened::Dir(_)) => return Err("/sbin/init is a directory"),
         Err(_) => return Err("/sbin/init not found"),
     };
-    let image = read_file(file).map_err(|error| match error {
-        ReadFileError::TooBig => "/sbin/init too big",
-        ReadFileError::NoMemory => "/sbin/init out of memory",
-        ReadFileError::Io => "/sbin/init storage read failed",
+    let image = read_executable(&file).map_err(|error| match error {
+        ExecError::TooBig => "/sbin/init too big",
+        ExecError::NoMemory => "/sbin/init out of memory",
+        ExecError::Io => "/sbin/init storage read failed",
+        ExecError::Signature(signed::SignatureError::NoTrustedKey) => {
+            "this kernel was built without a signing key (build it with cargo xtask)"
+        }
+        ExecError::Signature(_) => "/sbin/init is not signed with this build's key",
     })?;
     // Keep the mandatory handles in their original slots on headless boots.
     let input = crate::input::grant().ok_or("the INPUT grant is already taken")?;
@@ -424,7 +428,7 @@ pub fn start_init() -> Result<Arc<Process>, &'static str> {
     if let Some(reader) = crate::audit::grant() {
         objects.push((Object::Audit(reader), crate::audit::RIGHTS));
     }
-    spawn::spawn_from_kernel(&image, objects).map_err(|e| match e {
+    spawn::spawn_from_kernel(image.image(), objects).map_err(|e| match e {
         spawn::SpawnFailure::Elf(_) => "invalid ELF image",
         _ => "could not create the process",
     })
@@ -443,30 +447,53 @@ pub fn can_commit(pages: u64) -> bool {
     crate::mm::pmm::stats().free_frames >= pages.saturating_add(RESERVE_FRAMES)
 }
 
+/// Why an executable could not be read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ReadFileError {
+pub enum ExecError {
     TooBig,
     NoMemory,
     Io,
+    /// Not signed with this build's key (`E_BADSIG`, D-084).
+    Signature(signed::SignatureError),
 }
 
-/// Reads a whole immutable file into a fresh buffer. Failed or short
-/// storage reads are never passed to the executable loader.
-pub fn read_file(file: fs::File) -> Result<alloc::vec::Vec<u8>, ReadFileError> {
-    if file.len() > MAX_EXEC_FILE {
-        return Err(ReadFileError::TooBig);
+/// Reads a signed executable into a fresh kernel buffer and verifies it
+/// there (D-084). The trailer is read first, so an unsigned file is
+/// refused before anything is allocated; then the whole file is read and
+/// verified **in the same buffer the loader will use**, so a file that
+/// changes between the two reads can never run unverified bytes. Failed
+/// or short storage reads never reach the loader.
+pub fn read_executable(file: &fs::File) -> Result<signed::Verified, ExecError> {
+    read_executable_from(file.len(), |offset, out| file.read_at(offset, out).ok())
+}
+
+/// [`read_executable`] over any reader (the self-test uses a slice).
+fn read_executable_from(
+    len: usize,
+    read: impl Fn(u64, &mut [u8]) -> Option<usize>,
+) -> Result<signed::Verified, ExecError> {
+    if len > MAX_EXEC_FILE {
+        return Err(ExecError::TooBig);
     }
-    if !can_commit((file.len() as u64).div_ceil(4096)) {
-        return Err(ReadFileError::NoMemory);
+    let start = len
+        .checked_sub(signed::TRAILER_LEN)
+        .ok_or(ExecError::Signature(signed::SignatureError::Unsigned))?;
+    let mut trailer = [0u8; signed::TRAILER_LEN];
+    if read(start as u64, &mut trailer) != Some(trailer.len()) {
+        return Err(ExecError::Io);
+    }
+    signed::check_trailer(&trailer).map_err(ExecError::Signature)?;
+    if !can_commit((len as u64).div_ceil(4096)) {
+        return Err(ExecError::NoMemory);
     }
     let mut buf = alloc::vec::Vec::new();
-    buf.try_reserve_exact(file.len())
-        .map_err(|_| ReadFileError::NoMemory)?;
-    buf.resize(file.len(), 0);
-    if file.read_at(0, &mut buf) != Ok(file.len()) {
-        return Err(ReadFileError::Io);
+    buf.try_reserve_exact(len)
+        .map_err(|_| ExecError::NoMemory)?;
+    buf.resize(len, 0);
+    if read(0, &mut buf) != Some(len) {
+        return Err(ExecError::Io);
     }
-    Ok(buf)
+    signed::verify_trusted(buf).map_err(ExecError::Signature)
 }
 
 impl Drop for Process {

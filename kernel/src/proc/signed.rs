@@ -18,6 +18,14 @@
 //! Verification is strict (`kitty_crypto::ed25519`, D-083) and the key is
 //! the one built into the kernel: whoever chooses the key chooses what
 //! runs, so it never comes from the image or from user space.
+//!
+//! **Enforced by type:** the loader (`spawn`, `spawn_from_kernel`) only
+//! takes a [`VerifiedImage`], and outside this module the only ways to
+//! get one are [`Verified::image`] (after [`verify_trusted`]) and
+//! [`VerifiedImage::kernel_built`], visible only inside `proc` for the
+//! self-tests that build ELFs in the kernel itself.
+
+use alloc::vec::Vec;
 
 use kitty_crypto::ed25519;
 use kitty_crypto::sha512::Sha512;
@@ -29,6 +37,53 @@ const VERSION: u32 = 1;
 /// What the signature binds the hash to.
 const DOMAIN: &[u8] = b"kitty-os signed elf v1\0";
 
+/// The public key of this build (D-084): `KITTY_SIGNING_PUBKEY`, 64 hex
+/// digits, set by `cargo xtask` from the machine's signing key. A kernel
+/// built without it (plain `cargo build`, clippy, an IDE) trusts **no**
+/// key and refuses every program: there is never a fallback key. A
+/// malformed value fails the build.
+pub const TRUSTED_KEY: Option<[u8; 32]> = match option_env!("KITTY_SIGNING_PUBKEY") {
+    Some(hex) => Some(parse_key(hex)),
+    None => None,
+};
+
+// The self-test's throwaway key must never be the trusted one.
+const _: () = assert!(
+    !matches!(TRUSTED_KEY, Some(key) if same_key(&key, &TEST_KEY)),
+    "KITTY_SIGNING_PUBKEY is the self-test key"
+);
+
+const fn parse_key(hex: &str) -> [u8; 32] {
+    const fn nibble(c: u8) -> u8 {
+        match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'f' => c - b'a' + 10,
+            b'A'..=b'F' => c - b'A' + 10,
+            _ => panic!("KITTY_SIGNING_PUBKEY must be 64 hex digits"),
+        }
+    }
+    let b = hex.as_bytes();
+    assert!(b.len() == 64, "KITTY_SIGNING_PUBKEY must be 64 hex digits");
+    let mut out = [0u8; 32];
+    let mut i = 0;
+    while i < 32 {
+        out[i] = (nibble(b[2 * i]) << 4) | nibble(b[2 * i + 1]);
+        i += 1;
+    }
+    out
+}
+
+const fn same_key(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut i = 0;
+    while i < 32 {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Why an image was refused (all map to `E_BADSIG`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignatureError {
@@ -38,17 +93,62 @@ pub enum SignatureError {
     UnknownFormat,
     /// The signature does not verify under the trusted key.
     Invalid,
+    /// This kernel was built without a trusted key.
+    NoTrustedKey,
 }
 
-/// Checks `image` against `key` and returns the ELF part (everything
-/// before the trailer).
-pub fn verify<'a>(image: &'a [u8], key: &[u8; 32]) -> Result<&'a [u8], SignatureError> {
-    let split = image
-        .len()
-        .checked_sub(TRAILER_LEN)
-        .ok_or(SignatureError::Unsigned)?;
-    let (elf, trailer) = image.split_at(split);
-    let (signature, tail) = trailer.split_at(64);
+/// An ELF image the loader may run: its signature was checked against
+/// the build's key, or it was built by the kernel itself for a self-test.
+/// It holds only the ELF part, never the trailer, so no segment can ever
+/// come from unsigned bytes.
+#[derive(Clone, Copy)]
+pub struct VerifiedImage<'a> {
+    elf: &'a [u8],
+}
+
+impl<'a> VerifiedImage<'a> {
+    /// The ELF bytes.
+    pub fn elf(&self) -> &'a [u8] {
+        self.elf
+    }
+
+    /// An image built **inside the kernel** by a self-test (never read
+    /// from a file): there is nothing to verify, and only `proc` can name
+    /// this constructor.
+    pub(in crate::proc) fn kernel_built(elf: &'a [u8]) -> Self {
+        VerifiedImage { elf }
+    }
+}
+
+/// A whole signed file in a kernel buffer whose signature verified under
+/// [`TRUSTED_KEY`]. Only [`verify_trusted`] makes one.
+pub struct Verified {
+    bytes: Vec<u8>,
+    elf_len: usize,
+}
+
+impl Verified {
+    /// The verified ELF part, for the loader.
+    pub fn image(&self) -> VerifiedImage<'_> {
+        VerifiedImage {
+            elf: self.bytes.get(..self.elf_len).unwrap_or(&[]),
+        }
+    }
+}
+
+/// Checks `bytes` (a whole file, already in a kernel buffer: verified
+/// and loaded from the same copy) against the build's key.
+pub fn verify_trusted(bytes: Vec<u8>) -> Result<Verified, SignatureError> {
+    let key = TRUSTED_KEY.ok_or(SignatureError::NoTrustedKey)?;
+    let elf_len = verify(&bytes, &key)?.len();
+    Ok(Verified { bytes, elf_len })
+}
+
+/// The cheap part of the check, on the last [`TRAILER_LEN`] bytes alone:
+/// magic, version and reserved field. Lets a caller refuse an unsigned
+/// file before reading (and allocating for) the whole of it.
+pub fn check_trailer(trailer: &[u8; TRAILER_LEN]) -> Result<(), SignatureError> {
+    let (_, tail) = trailer.split_at(64);
     let (magic, fields) = tail.split_at(8);
     if magic != MAGIC {
         return Err(SignatureError::Unsigned);
@@ -60,8 +160,22 @@ pub fn verify<'a>(image: &'a [u8], key: &[u8; 32]) -> Result<&'a [u8], Signature
     if u32::from_le_bytes(version) != VERSION || u32::from_le_bytes(reserved) != 0 {
         return Err(SignatureError::UnknownFormat);
     }
+    Ok(())
+}
+
+/// Checks `image` against `key` and returns the ELF part (everything
+/// before the trailer).
+pub fn verify<'a>(image: &'a [u8], key: &[u8; 32]) -> Result<&'a [u8], SignatureError> {
+    let split = image
+        .len()
+        .checked_sub(TRAILER_LEN)
+        .ok_or(SignatureError::Unsigned)?;
+    let (elf, trailer) = image.split_at(split);
+    let mut fixed = [0u8; TRAILER_LEN];
+    fixed.copy_from_slice(trailer);
+    check_trailer(&fixed)?;
     let mut sig = [0u8; 64];
-    sig.copy_from_slice(signature);
+    sig.copy_from_slice(&fixed[..64]);
     let mut h = Sha512::new();
     h.update(elf);
     let digest = h.finish();
@@ -127,6 +241,11 @@ pub fn selftest() -> Result<(), &'static str> {
         return Err("a non-zero reserved field was accepted");
     }
     Ok(())
+}
+
+/// The self-test image (signed with the throwaway key no kernel trusts).
+pub(in crate::proc) fn test_image() -> &'static [u8] {
+    &TEST_IMAGE
 }
 
 /// A valid public key other than the test key (RFC 8032 §7.1 TEST 1).

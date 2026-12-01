@@ -439,12 +439,9 @@ fn process_spawn(process: &Process, image: u64, grants: u64, count: u64) -> Resu
     if file.len() > proc::MAX_EXEC_FILE {
         return Err(E_TOOBIG);
     }
-    let image = proc::read_file(file).map_err(|error| match error {
-        proc::ReadFileError::TooBig => E_TOOBIG,
-        proc::ReadFileError::NoMemory => E_NOMEM,
-        proc::ReadFileError::Io => E_IO,
-    })?;
-    match proc::spawn::spawn(process, &image, &list) {
+    // Signed with this build's key, or E_BADSIG (D-084).
+    let image = proc::read_executable(&file).map_err(exec_errno)?;
+    match proc::spawn::spawn(process, image.image(), &list) {
         Ok((handle, child)) => {
             process.audit(crate::audit::Kind::ProcessSpawn, child.pid(), 0);
             Ok(i64::from(handle))
@@ -455,6 +452,16 @@ fn process_spawn(process: &Process, image: u64, grants: u64, count: u64) -> Resu
         Err(SpawnFailure::Busy) => Err(E_BUSY),
         Err(SpawnFailure::Elf(_)) => Err(E_BADIMAGE),
         Err(SpawnFailure::NoMemory | SpawnFailure::Quota) => Err(E_NOMEM),
+    }
+}
+
+/// The `process_spawn` error for an executable that could not be read.
+pub(crate) fn exec_errno(error: proc::ExecError) -> i64 {
+    match error {
+        proc::ExecError::TooBig => E_TOOBIG,
+        proc::ExecError::NoMemory => E_NOMEM,
+        proc::ExecError::Io => E_IO,
+        proc::ExecError::Signature(_) => E_BADSIG,
     }
 }
 
