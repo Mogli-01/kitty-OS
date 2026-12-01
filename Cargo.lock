@@ -119,6 +119,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kitty-usb-hid"
+version = "0.1.0"
+
+[[package]]
 name = "kitty-vfs"
 version = "0.1.0"
 dependencies = [
