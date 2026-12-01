@@ -26,7 +26,7 @@ pub struct Dir {
 
 #[cfg(feature = "disk-fs")]
 type DiskReader = kitty_storage::gpt::OwnedPartitionView<
-    kitty_storage::SectorReader<crate::devices::virtio_block::Disk>,
+    kitty_storage::SectorReader<crate::devices::storage::Disk>,
 >;
 #[cfg(feature = "disk-fs")]
 type DiskFs = kitty_fat32::Fat32<DiskReader>;
@@ -200,7 +200,7 @@ pub fn mount_disk() -> Result<(), &'static str> {
     if root.lookup("/disk") != Err(kitty_vfs::Error::NotFound) {
         return Err("initrd already owns /disk");
     }
-    let device = crate::devices::virtio_block::disk().ok_or("no block device")?;
+    let device = crate::devices::storage::disk().ok_or("no block device")?;
     let reader = kitty_storage::SectorReader::new(device).map_err(|_| "invalid disk geometry")?;
     let gpt = kitty_storage::gpt::Gpt::read(reader, 512).map_err(|_| "invalid GPT")?;
     let copy = gpt.header_copy();

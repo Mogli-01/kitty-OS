@@ -215,7 +215,10 @@ pub fn run() -> Result<(), &'static str> {
 
     // A revoked device is an I/O error, not EOF, and must not copy the
     // partly filled kernel buffer into user memory.
-    crate::devices::virtio_block::shutdown().map_err(|_| "cannot stop disk after handle tests")?;
+    crate::devices::storage::disk()
+        .ok_or("cannot find disk after handle tests")?
+        .shutdown()
+        .map_err(|_| "cannot stop disk after handle tests")?;
     let mut code = Program::new();
     code.call(nr::FILE_READ, [1, BUFFER, 16, 0], 0);
     code.call(nr::PROCESS_SPAWN, [1, 0, 0, 0], 1);

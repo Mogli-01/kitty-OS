@@ -322,7 +322,14 @@ jobs:
             if [[ "$1" == -cdrom ]]; then boot_args=(-boot order=d); fi
             # Keep the UEFI boot volume off SATA so the scan only sees data disks.
             if [[ "$1" == -drive && "${2:-}" == format=raw,file=fat:* ]]; then
-              qemu_args+=(-drive "if=virtio,$2")
+              if [[ "${KITTY_ATA_TEST_VFS:-0}" == 1 ]]; then
+                # The VFS prefers discovered virtio-blk disks. Boot from
+                # an emulated NVMe volume outside the supported backends.
+                qemu_args+=(-drive "if=none,id=uefi-boot,$2"
+                  -device nvme,drive=uefi-boot,serial=kitty-uefi,bootindex=1)
+              else
+                qemu_args+=(-drive "if=virtio,$2")
+              fi
               shift 2
               continue
             fi
@@ -369,6 +376,15 @@ jobs:
               --expect '[ahci] selected SATA port 3' \
               --expect '[ahci] GPT/FAT32 read verified (Primary GPT), DMA freed after stop' \
               --expect '[vfs] shared FAT32 file retained its mount: contents and EOF verified'
+            ahci_initrd="$RUNNER_TEMP/kitty-ahci-initrd.tar"
+            python3 tests/storage/make_fixture.py "$ahci_initrd"
+            KITTY_QEMU="$ahci_qemu" KITTY_ATA_ALT_TOPOLOGY=1 KITTY_ATA_TEST_VFS=1 \
+              run_case ahci-disk-handles --cpus 4 --features selftest-ahci-disk-fs --initrd "$ahci_initrd" \
+              --expect '[ahci] selected SATA port 3' \
+              --expect '[storage] AHCI read-only controller ready' \
+              --expect '[vfs] disk mounted read-only at /disk (Primary GPT)' \
+              --expect '[vfs] disk handles verified in ring 3: two processes, bounds, EOF, rights and paths' \
+              --expect '[vfs] revoked disk handle returned E_IO without copying data, DMA freed after reset'
             python3 tests/storage/make_fixture.py --raw "$KITTY_ATA_TEST_DISK" --backup-only
             KITTY_QEMU="$ahci_qemu" run_case ahci-storage-backup --features selftest-ahci-storage --cpus 4 \
               --expect '[ahci] GPT/FAT32 read verified (Backup GPT), DMA freed after stop'

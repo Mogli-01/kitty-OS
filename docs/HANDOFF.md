@@ -3896,3 +3896,15 @@ Formato:
   da ausência de disco.
 - **Integração** — a posse permanente, a seleção do disco de produção
   e a entrega ao VFS continuam em aberto (#201).
+
+### [2026-12-01] — CODEX (Fase 9, VFS sobre AHCI)
+
+- **Feito** — o VFS monta a partir de uma capacidade de disco
+  independente do transporte. Virtio conserva prioridade e o ensaio
+  AHCI publica um controlador retido até à paragem.
+- **Validação** — BIOS e UEFI release com quatro CPUs montaram GPT/FAT32
+  em SATA, leram por handles em Ring 3 e verificaram revogação e
+  libertação DMA. O ensaio virtio existente também passou em UEFI.
+- **Integração** — o controlador AHCI é ativado pelo ensaio
+  `selftest-ahci-disk-fs`. A seleção em hardware real e o controlador
+  NVMe continuam pendentes.
