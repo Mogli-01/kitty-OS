@@ -892,6 +892,329 @@ kitty_ut_chanr_start:
 .global kitty_ut_chanr_end
 kitty_ut_chanr_end:
 
+// Phase 12c, ping: handle 1 is an endpoint whose peer runs the pong
+// program. [0] TSC cycles of 1000 send + non-blocking recv on a channel of
+// its own; [1] TSC cycles of 1000 round trips with the pong (blocking
+// recv); [2] the first error, if any. exit(20), or exit(21) on an error.
+.global kitty_ut_ping_start
+kitty_ut_ping_start:
+    mov r12, 0x401000
+    mov eax, 19
+    syscall
+    test rax, rax
+    js 9f
+    mov r13d, eax
+    shr rax, 32
+    mov rbx, rax
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    mov r14, rax
+    mov r15d, 1000
+2:
+    mov eax, 20
+    mov rdi, r13
+    lea rsi, [r12 + 0x200]
+    mov edx, 8
+    xor r10d, r10d
+    xor r8d, r8d
+    syscall
+    test rax, rax
+    js 9f
+    mov eax, 21
+    mov rdi, rbx
+    lea rsi, [r12 + 0x400]
+    mov edx, 64
+    lea r10, [r12 + 0x500]
+    xor r8d, r8d
+    mov r9d, 1
+    syscall
+    test rax, rax
+    js 9f
+    dec r15d
+    jnz 2b
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, r14
+    mov [r12 + 0], rax
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    mov r14, rax
+    mov r15d, 1000
+3:
+    mov eax, 20
+    mov edi, 1
+    lea rsi, [r12 + 0x200]
+    mov edx, 8
+    xor r10d, r10d
+    xor r8d, r8d
+    syscall
+    test rax, rax
+    js 9f
+    mov eax, 21
+    mov edi, 1
+    lea rsi, [r12 + 0x400]
+    mov edx, 64
+    lea r10, [r12 + 0x500]
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+    test rax, rax
+    js 9f
+    dec r15d
+    jnz 3b
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, r14
+    mov [r12 + 8], rax
+    mov eax, 0
+    mov edi, 20
+    syscall
+    ud2
+9:
+    mov [r12 + 16], rax
+    mov eax, 0
+    mov edi, 21
+    syscall
+    ud2
+.global kitty_ut_ping_end
+kitty_ut_ping_end:
+
+// Phase 12c, pong: answers every message on handle 1 until the ping
+// closes its end (E_CLOSED), then exit(22); any other error is exit(23).
+.global kitty_ut_pong_start
+kitty_ut_pong_start:
+    mov r12, 0x401000
+2:
+    mov eax, 21
+    mov edi, 1
+    lea rsi, [r12 + 0x400]
+    mov edx, 64
+    lea r10, [r12 + 0x500]
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+    cmp rax, -14
+    je 3f
+    test rax, rax
+    js 4f
+    mov eax, 20
+    mov edi, 1
+    lea rsi, [r12 + 0x400]
+    mov edx, 8
+    xor r10d, r10d
+    xor r8d, r8d
+    syscall
+    test rax, rax
+    jns 2b
+    cmp rax, -14
+    je 3f
+4:
+    mov [r12 + 0], rax
+    mov eax, 0
+    mov edi, 23
+    syscall
+    ud2
+3:
+    mov eax, 0
+    mov edi, 22
+    syscall
+    ud2
+.global kitty_ut_pong_end
+kitty_ut_pong_end:
+
+// Phase 13 kernel: clock_now and object_wait in one process (see
+// `proc::selftest::object_waits`). Results at DATA + 8*i, then exit(14).
+.global kitty_ut_wait_start
+kitty_ut_wait_start:
+    mov r12, 0x401000
+    mov eax, 7
+    syscall
+    mov [r12 + 0], rax
+    mov eax, 19
+    syscall
+    mov [r12 + 1536], eax
+    shr rax, 32
+    mov [r12 + 1544], eax
+    mov eax, [r12 + 1544]
+    mov [r12 + 1792], eax
+    mov eax, 22
+    lea rdi, [r12 + 1792]
+    mov esi, 1
+    xor edx, edx
+    syscall
+    mov [r12 + 8], rax
+    mov eax, 20
+    mov edi, [r12 + 0x600]
+    lea rsi, [r12 + 0x200]
+    mov edx, 1
+    xor r10d, r10d
+    xor r8d, r8d
+    syscall
+    mov eax, 22
+    lea rdi, [r12 + 1792]
+    mov esi, 1
+    xor edx, edx
+    syscall
+    mov [r12 + 16], rax
+    mov eax, [r12 + 1536]
+    mov [r12 + 1808], eax
+    mov eax, [r12 + 1544]
+    mov [r12 + 1812], eax
+    mov eax, 22
+    lea rdi, [r12 + 1808]
+    mov esi, 2
+    xor edx, edx
+    syscall
+    mov [r12 + 24], rax
+    mov eax, 19
+    syscall
+    mov [r12 + 1552], eax
+    shr rax, 32
+    mov [r12 + 1560], eax
+    mov eax, [r12 + 1560]
+    mov [r12 + 1824], eax
+    mov eax, 7
+    syscall
+    mov r14, rax
+    mov eax, 22
+    lea rdi, [r12 + 1824]
+    mov esi, 1
+    mov rdx, 50
+    syscall
+    mov [r12 + 32], rax
+    mov eax, 7
+    syscall
+    sub rax, r14
+    mov [r12 + 40], rax
+    mov dword ptr [r12 + 0x730], 0
+    mov eax, 22
+    lea rdi, [r12 + 1840]
+    mov esi, 1
+    xor edx, edx
+    syscall
+    mov [r12 + 48], rax
+    mov eax, 22
+    lea rdi, [r12 + 1792]
+    mov esi, 33
+    xor edx, edx
+    syscall
+    mov [r12 + 56], rax
+    mov dword ptr [r12 + 0x740], 0x7fff
+    mov eax, 22
+    lea rdi, [r12 + 1856]
+    mov esi, 1
+    xor edx, edx
+    syscall
+    mov [r12 + 64], rax
+    mov eax, 2
+    mov edi, [r12 + 0x610]
+    syscall
+    mov eax, 22
+    lea rdi, [r12 + 1824]
+    mov esi, 1
+    xor edx, edx
+    syscall
+    mov [r12 + 72], rax
+    // The highest supported bit must survive the syscall return. Fill
+    // the first 31 entries with the unready endpoint, then the ready one.
+    cld
+    lea rdi, [r12 + 0x800]
+    mov eax, [r12 + 1536]
+    mov ecx, 31
+    rep stosd
+    mov eax, [r12 + 1544]
+    stosd
+    mov eax, 22
+    lea rdi, [r12 + 0x800]
+    mov esi, 32
+    xor edx, edx
+    syscall
+    mov [r12 + 80], rax
+    mov eax, 0
+    mov edi, 14
+    syscall
+    ud2
+.global kitty_ut_wait_end
+kitty_ut_wait_end:
+
+// Phase 13 kernel: blocks in object_wait on handles 1 and 2 forever, then
+// exit(30 + mask), or exit(29) on an error.
+.global kitty_ut_waiter_start
+kitty_ut_waiter_start:
+    mov r12, 0x401000
+    mov dword ptr [r12 + 0x700], 1
+    mov dword ptr [r12 + 0x704], 2
+    mov eax, 22
+    lea rdi, [r12 + 0x700]
+    mov esi, 2
+    mov rdx, -1
+    syscall
+    mov [r12 + 0], rax
+    test rax, rax
+    js 2f
+    lea edi, [eax + 30]
+    mov eax, 0
+    syscall
+    ud2
+2:
+    mov eax, 0
+    mov edi, 29
+    syscall
+    ud2
+.global kitty_ut_waiter_end
+kitty_ut_waiter_end:
+
+// Phase 15: audit_read (see `proc::selftest::audit_log`). Handle 0 is
+// CONSOLE, 1 an AUDIT reader. Results at DATA + 8*i, records at DATA +
+// 0x200, then exit(15).
+.global kitty_ut_audit_start
+kitty_ut_audit_start:
+    mov r12, 0x401000
+    // A read-only copy of CONSOLE, then a write through it: E_PERM.
+    mov eax, 3
+    xor edi, edi
+    mov esi, 1
+    syscall
+    mov [r12 + 16], rax
+    mov eax, 5
+    mov rdi, [r12 + 16]
+    lea rsi, [r12 + 0x100]
+    mov edx, 1
+    syscall
+    mov [r12 + 8], rax
+    // A buffer in the user half but not mapped: the copy faults after
+    // the records were taken (E_FAULT), so nothing may be consumed.
+    mov eax, 23
+    mov edi, 1
+    mov rsi, 0x70000000
+    mov edx, 16
+    syscall
+    mov [r12 + 32], rax
+    // The log through AUDIT: our refused write must still be there.
+    mov eax, 23
+    mov edi, 1
+    lea rsi, [r12 + 0x200]
+    mov edx, 16
+    syscall
+    mov [r12 + 0], rax
+    // audit_read on CONSOLE: E_INVAL.
+    mov eax, 23
+    xor edi, edi
+    lea rsi, [r12 + 0x600]
+    mov edx, 1
+    syscall
+    mov [r12 + 24], rax
+    mov eax, 0
+    mov edi, 15
+    syscall
+    ud2
+.global kitty_ut_audit_end
+kitty_ut_audit_end:
+
 .global kitty_ut_random_start
 kitty_ut_random_start:
     mov r12, 0x401000
@@ -998,6 +1321,16 @@ unsafe extern "C" {
     static kitty_ut_chans_end: u8;
     static kitty_ut_chanr_start: u8;
     static kitty_ut_chanr_end: u8;
+    static kitty_ut_ping_start: u8;
+    static kitty_ut_ping_end: u8;
+    static kitty_ut_pong_start: u8;
+    static kitty_ut_pong_end: u8;
+    static kitty_ut_audit_start: u8;
+    static kitty_ut_audit_end: u8;
+    static kitty_ut_wait_start: u8;
+    static kitty_ut_wait_end: u8;
+    static kitty_ut_waiter_start: u8;
+    static kitty_ut_waiter_end: u8;
     static kitty_ut_pie_start: u8;
     static kitty_ut_pie_target: u8;
     static kitty_ut_pie_end: u8;
@@ -1045,6 +1378,16 @@ pub enum TestProgram {
     ChannelSender,
     /// Channel receiver (12b): blocks in `channel_recv`, `exit(12)`.
     ChannelReceiver,
+    /// IPC latency (12c): 1000 round trips alone and with the pong.
+    Ping,
+    /// IPC latency (12c): answers every message until the ping closes.
+    Pong,
+    /// `clock_now` and `object_wait` rules in one process, `exit(14)`.
+    Wait,
+    /// `audit_read` sees the process's own refused call, `exit(15)`.
+    Audit,
+    /// Blocks in `object_wait` on handles 1 and 2, `exit(30 + mask)`.
+    Waiter,
 }
 
 /// Offset of `kitty_ut_pie_target` inside the PIE test program.
@@ -1098,6 +1441,17 @@ pub fn test_program(program: TestProgram) -> &'static [u8] {
         TestProgram::ChannelReceiver => (
             &raw const kitty_ut_chanr_start,
             &raw const kitty_ut_chanr_end,
+        ),
+        TestProgram::Ping => (&raw const kitty_ut_ping_start, &raw const kitty_ut_ping_end),
+        TestProgram::Pong => (&raw const kitty_ut_pong_start, &raw const kitty_ut_pong_end),
+        TestProgram::Wait => (&raw const kitty_ut_wait_start, &raw const kitty_ut_wait_end),
+        TestProgram::Audit => (
+            &raw const kitty_ut_audit_start,
+            &raw const kitty_ut_audit_end,
+        ),
+        TestProgram::Waiter => (
+            &raw const kitty_ut_waiter_start,
+            &raw const kitty_ut_waiter_end,
         ),
         TestProgram::Secret => (
             &raw const kitty_ut_secret_start,

@@ -30,6 +30,48 @@ use super::ThreadId;
 use crate::arch::x86_64::cpu;
 use crate::sync::{IrqSpinLock, preempt};
 
+/// Blocks the current thread until `ready()`, woken by **any** of
+/// `queues` (Phase 13, `object_wait`). Same rules and the same
+/// register-then-check order as [`WaitQueue::wait_until`], on every queue:
+/// a wake-up from any of them is never lost. On return the thread is on
+/// none of them; a `wake_one` it absorbed without needing it is passed on.
+pub fn wait_any(queues: &[&WaitQueue], mut ready: impl FnMut() -> bool) {
+    assert!(
+        cpu::interrupts_enabled() && preempt::enabled(),
+        "wait_any: needs interrupts enabled and no lock held"
+    );
+    let leave = |me| {
+        for queue in queues {
+            if !queue.remove(me) {
+                queue.wake_one();
+            }
+        }
+    };
+    loop {
+        cpu::disable_interrupts();
+        let me = super::current();
+        for queue in queues {
+            let mut waiters = queue.waiters.lock();
+            if !waiters.contains(&me) {
+                waiters.push_back(me);
+            }
+        }
+        if ready() {
+            leave(me);
+            cpu::enable_interrupts();
+            return;
+        }
+        if super::block_current() {
+            cpu::enable_interrupts();
+        } else {
+            for queue in queues {
+                queue.remove(me);
+            }
+            cpu::enable_interrupts_and_halt();
+        }
+    }
+}
+
 /// A queue of threads waiting for something.
 pub struct WaitQueue {
     waiters: IrqSpinLock<VecDeque<ThreadId>>,
@@ -116,6 +158,26 @@ impl WaitQueue {
                 return true;
             }
         }
+    }
+
+    /// Wakes the threads that were waiting **when the call started**, at
+    /// most. Threads that register meanwhile (woken ones re-arming on
+    /// another CPU) wait for the next call, so the work is bounded: used
+    /// from the timer interrupt (D-078).
+    pub fn wake_snapshot(&self) -> usize {
+        let mut left = self.waiters.lock().len();
+        let mut woken = 0;
+        while left > 0 {
+            left -= 1;
+            let next = self.waiters.lock().pop_front();
+            let Some(id) = next else {
+                break;
+            };
+            if super::wake(id) {
+                woken += 1;
+            }
+        }
+        woken
     }
 
     /// Wakes every waiting thread. Returns how many were woken. Usable from

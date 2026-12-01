@@ -41,6 +41,7 @@ use super::Process;
 use super::handles::{HandleTable, Object, Rights};
 use crate::mm::user::{UserSlice, copy_from_user, copy_to_user};
 use crate::sched::wait::WaitQueue;
+use crate::security::quota::{Charge, Resource};
 use crate::sync::{IrqSpinLock, SpinLockGuard};
 use crate::syscall::errno::{
     E_AGAIN, E_BADHANDLE, E_BUSY, E_CLOSED, E_FAULT, E_INVAL, E_NOMEM, E_PERM, E_TOOBIG,
@@ -119,6 +120,8 @@ pub struct Channel {
     state: IrqSpinLock<State>,
     /// Receivers blocked on side `s`.
     waiters: [WaitQueue; 2],
+    /// The creator's quota group (D-079), given back with the channel.
+    _quota: Option<Charge>,
 }
 
 impl Channel {
@@ -145,6 +148,18 @@ pub struct Endpoint {
 impl Endpoint {
     fn peer(&self) -> usize {
         1 - self.side
+    }
+
+    /// Whether a receive would not block: a message waits, or the other
+    /// end is closed (`object_wait`).
+    pub(super) fn readable(&self) -> bool {
+        let state = self.channel.state.lock();
+        !state.queues[self.side].is_empty() || !state.open[self.peer()]
+    }
+
+    /// The queue receivers of this side wait on.
+    pub(super) fn wait_queue(&self) -> &WaitQueue {
+        &self.channel.waiters[self.side]
     }
 
     /// Whether `other` is an end of the same channel.
@@ -212,12 +227,13 @@ pub fn live() -> usize {
 
 /// Two connected endpoints for the boot self-test (kernel side).
 pub fn selftest_pair() -> Option<(Arc<Endpoint>, Arc<Endpoint>)> {
-    let (a, b) = create().ok()?;
+    let (a, b) = create(None).ok()?;
     Some((Arc::new(a), Arc::new(b)))
 }
 
-/// Two connected endpoints.
-fn create() -> Result<(Endpoint, Endpoint), i64> {
+/// Two connected endpoints, holding `charge` (the creator's quota group,
+/// D-079) until both are gone.
+fn create(charge: Option<Charge>) -> Result<(Endpoint, Endpoint), i64> {
     LIVE.try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
         (n < MAX_CHANNELS).then_some(n + 1)
     })
@@ -231,6 +247,7 @@ fn create() -> Result<(Endpoint, Endpoint), i64> {
             carrying: [0, 0],
         }),
         waiters: [WaitQueue::new(), WaitQueue::new()],
+        _quota: charge,
     });
     Ok((
         Endpoint {
@@ -260,7 +277,11 @@ impl Process {
         if self.handles.lock().room() < 2 {
             return Err(E_NOMEM);
         }
-        let (a, b) = create()?;
+        let charge = self.quota.charge(Resource::Channels, 1).ok_or_else(|| {
+            self.audit(crate::audit::Kind::QuotaExceeded, 1, E_NOMEM);
+            E_NOMEM
+        })?;
+        let (a, b) = create(Some(charge))?;
         // Anything refused is dropped after the table lock (security review
         // of 12b: never drop an endpoint under it).
         let mut refused = [None, None];

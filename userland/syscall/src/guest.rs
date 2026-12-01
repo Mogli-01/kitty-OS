@@ -2,7 +2,7 @@ use core::arch::asm;
 
 use super::{
     ChannelGrant, ChannelMessage, DisplayInfo, Error, Grant, Handle, HandleInfo, InputEvent,
-    MAX_CHANNEL_BYTES, MAX_CHANNEL_HANDLES, ProcessStatus, ReceiveMode, Rights,
+    MAX_CHANNEL_BYTES, MAX_CHANNEL_HANDLES, MemoryAccess, ProcessStatus, ReceiveMode, Rights,
 };
 
 const EXIT: u64 = 0;
@@ -20,6 +20,10 @@ const PROCESS_SPAWN: u64 = 11;
 const PROCESS_STATUS: u64 = 12;
 const INPUT_READ: u64 = 13;
 const DISPLAY_MAP: u64 = 14;
+const MEM_CREATE: u64 = 15;
+const MEM_MAP: u64 = 16;
+const MEM_UNMAP: u64 = 17;
+const MEM_SIZE: u64 = 18;
 const CHANNEL_CREATE: u64 = 19;
 const CHANNEL_SEND: u64 = 20;
 const CHANNEL_RECV: u64 = 21;
@@ -220,6 +224,31 @@ pub fn display_map(handle: Handle) -> Result<DisplayInfo, Error> {
         [u64::from(handle.0), (&raw mut info).addr() as u64, 0, 0],
     )?;
     Ok(info)
+}
+
+/// Allocates zero-filled shared memory. The kernel rounds up to a page.
+pub fn mem_create(length: usize) -> Result<Handle, Error> {
+    returned_handle(syscall(MEM_CREATE, [length as u64, 0, 0, 0])?)
+}
+
+/// Maps the whole object and returns its virtual base address.
+///
+/// The mapping keeps the object alive independently of its handle. Other
+/// processes may modify these bytes, so the address carries no Rust reference
+/// or guarantee of exclusive access.
+pub fn mem_map(handle: Handle, access: MemoryAccess) -> Result<u64, Error> {
+    syscall(MEM_MAP, [u64::from(handle.0), access as u64, 0, 0])
+}
+
+/// Unmaps the object at the exact base address returned by `mem_map`.
+pub fn mem_unmap(base: u64) -> Result<(), Error> {
+    syscall(MEM_UNMAP, [base, 0, 0, 0]).map(|_| ())
+}
+
+/// Returns the page-rounded size in bytes of a shared memory object.
+pub fn mem_size(handle: Handle) -> Result<usize, Error> {
+    let size = syscall(MEM_SIZE, [u64::from(handle.0), 0, 0, 0])?;
+    usize::try_from(size).map_err(|_| Error::INVALID)
 }
 
 /// Creates two connected endpoints with `READ | WRITE | TRANSFER | DUP`.

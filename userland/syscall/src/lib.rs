@@ -148,8 +148,18 @@ pub struct DisplayInfo {
 
 /// `handle_info` kind for the exclusive framebuffer capability.
 pub const DISPLAY_KIND: u32 = 6;
+/// `handle_info` kind for a shared memory capability.
+pub const MEMORY_KIND: u32 = 7;
 /// The optional DISPLAY handle supplied to `/sbin/init`.
 pub const INIT_DISPLAY: Handle = Handle::from_raw(3);
+
+/// Access requested when mapping a shared memory object.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u64)]
+pub enum MemoryAccess {
+    ReadOnly = 0,
+    ReadWrite = 1,
+}
 
 /// `handle_info` kind for a channel endpoint.
 pub const CHANNEL_KIND: u32 = 8;
