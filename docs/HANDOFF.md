@@ -3554,6 +3554,74 @@ Formato:
   main; biblioteca de syscalls, fuzzing dos novos argumentos e quotas
   por processo continuam nas etapas seguintes. Hardware real não testado.
 
+### [2026-11-30] — CODEX (frames repetidas do Pantufa)
+
+- **Feito** — o renderer reutiliza a apresentação enquanto o relógio,
+  o progresso e a prontidão forem iguais à última frame. Continua a
+  ceder CPU mesmo quando a frame é repetida.
+- **Validação local** — QEMU UEFI release passou o ensaio de intervalo
+  zero, com o arranque concluído antes da animação. Passou também a
+  entrega à shell em Ring 3 com quatro CPUs.
+- **Integração** — complemento à issue #90. Sem dependências, memória
+  de imagem adicional ou código `unsafe`. A ligação ao login gráfico
+  acompanha a implementação dessa interface.
+### [2026-11-30] — CODEX (prazo do autoteste SMP)
+
+- **Feito** — antes de declarar timeout, o autoteste volta a ler a
+  condição. Uma thread pode concluir entre a leitura da condição e
+  a verificação do prazo.
+- **Diagnóstico** — em BIOS debug, a CI encontrou o timeout após os
+  dois participantes concluírem os hand-offs no #170. O caso de leitura
+  AHCI do #174 mostrou o mesmo padrão para as oito threads ocupadas.
+  Uma segunda falha no #174 mostrou poucos ticks entregues pelo QEMU
+  apesar de o TSC já ter ultrapassado o prazo. Com temporizador, a
+  espera acompanha o relógio do sistema e permite que a IRQ acorde
+  a thread de teste. Há um limite separado em ciclos TSC.
+- **Validação local** — QEMU BIOS debug passou com quatro CPUs, com
+  um AP recusado, sem temporizador e no cenário AHCI com quatro CPUs.
+  Fmt e Clippy do kernel com todas as features passaram.
+- **Integração** — correção independente para main. Mantém as asserções
+  de SMP e o scheduler usado em produção.
+
+### [2026-11-30] — CLAUDE (Fase 13: especificação do protocolo de janelas)
+- **Feito:**
+  - o protocolo compositor ↔ aplicações em `docs/INTERFACES.md` ("Protocolo de janelas"), com o porquê das escolhas na D-077. Cobre:
+    - a ligação só através do `init`, com o nome confiável da aplicação (`NEW_CLIENT`);
+    - o formato das mensagens: cabeçalho `op/len/serial`, tamanho exato, número de handles fixo, e qualquer violação desliga o cliente;
+    - os pedidos (`HELLO`, `CREATE_WINDOW`, `ATTACH_BUFFER`, `COMMIT`, `SET_TITLE`, `DESTROY_WINDOW`) e os eventos (`WELCOME`, `WINDOW`, `RELEASE`, `FRAME_DONE`, `FOCUS`, `KEY`, `POINTER`, `POINTER_LEAVE`, `CLOSE_REQUEST`, `ERROR`);
+    - os buffers MEMORY: o compositor recebe-os sem `WRITE` e sem `TRANSFER`, e o tamanho vem do `mem_size`;
+    - os limites;
+    - as regras de foco, rato, Ctrl+Alt+Del e barra confiável;
+    - o compositor que nunca bloqueia num cliente;
+  - SECURITY.md (isolamento entre janelas → DESENHO) e ROADMAP.
+- **Revisão de segurança do desenho:** 3 problemas altos, 6 médios e 6 baixos, todos incorporados (D-077):
+  - limites que não cabiam nos mapeamentos do compositor;
+  - `NEW_CLIENT` falso vindo de uma aplicação;
+  - identificadores de janela sem dono;
+  - roubo de foco e cliques à traição;
+  - caracteres Unicode de formatação nos títulos;
+  - política da fila de eventos.
+- **PRs abertos:** este (`claude/fase13-protocolo`; cita a 12b, por isso fundir depois do #162), mais #162, #163 e #165.
+- **Proteções de segurança alteradas:** nenhuma ainda (só especificação).
+- **Para o Codex:**
+  - implementar o protocolo, de preferência num crate partilhado de codificação e descodificação (`kitty-wm-proto`, por exemplo) usado pelo compositor e pela biblioteca do cliente, com fuzzing do descodificador;
+  - ligar a pilha de janelas, o damage e o cursor (D-125, D-127, D-139) às regras de foco e de input da especificação;
+  - até haver espera em vários objetos, o protótipo pode ler sem bloquear e ceder com `yield`.
+- **Próximo passo meu:** no kernel, esperar em vários objetos (input + canais) e `clock_now`; depois a revisão de segurança do compositor.
+
+### [2026-11-30] — CLAUDE (Red team, ronda 2: ataque à área do Codex)
+- **Feito:**
+  - ataque às Fases 10–12 do Codex, com dois modelos de atacante: um processo sem privilégios com acesso a `/disk`, e um disco hostil;
+  - analisados FAT32, GPT, leitor de sectores, `proc/fs.rs` (disco) e a fila virtio-blk;
+  - **1 falha baixa**, #164: leitura O(N²) dos ficheiros de `/disk`. A PoC é um teste no host em `tests/security/redteam/2-fat32-leitura-quadratica/`: 2 098 176 leituras para 2048 clusters;
+  - `docs/REDTEAM.md`: a secção da ronda 2 e o placar.
+- **PRs abertos:** este (`claude/redteam-ronda2`), mais #162 (12b) e #163 (12c).
+- **Proteções de segurança alteradas:** nenhuma (só PoC e documentação).
+- **Para o Codex:**
+  - corrigir a #164 e registar a PoC no runner e no manifesto (`run.py`, `manifest.json`): primeiro `aberta`, depois `corrigida`;
+  - a vossa ronda 2 contra a minha área: DISPLAY, INPUT, MEMORY (12a), CHANNEL (12b) e MSI/MSI-X (9d-3).
+- **Avisos:** a PoC é um crate próprio (com `[workspace]`), fora do workspace principal. Corre com `cargo test --release --manifest-path …`.
+
 ### [2026-11-30] — CLAUDE (Fase 12b: canais de mensagens)
 - **Feito:**
   - objeto CHANNEL (`proc/channel.rs`) e syscalls 19–21: `channel_create`, `channel_send`, `channel_recv`. Tipo 8 no `handle_info`; erro novo `-14 E_CLOSED`;
@@ -3647,6 +3715,187 @@ Formato:
 - **Integração** — assenta na correção do autoteste do #170.
   Mantém as verificações de tipos e direitos e a espera continua
   com um limite fixo. Sem código `unsafe` adicional.
+
+### [2026-11-30] — CODEX (mudança de leitor INPUT por canal)
+
+- **Feito** — uma transferência de INPUT limpa a fila do leitor anterior
+  antes de publicar a mensagem no canal, como no caminho de `process_spawn`.
+  A limpeza ocorre após a validação e a remoção dos handles, fora dos locks
+  da tabela e do espaço de endereços.
+- **Validação local** — autotestes de INPUT e IPC em QEMU 10.0.13, UEFI
+  debug e BIOS release com quatro CPUs. Fmt e Clippy do kernel com
+  todas as features passaram.
+- **Integração** — complemento ao #162. Sem alterações à ABI,
+  às permissões de transferência ou a código `unsafe`.
+
+### [2026-11-30] — CODEX (reservas nas filas IPC)
+
+- **Feito** — `channel_send` reserva espaço na fila antes de mover
+  handles. `channel_recv` reserva os slots na tabela antes de retirar
+  a mensagem e usa buffers fixos para instalar ou fechar handles.
+  Uma falha de reserva deixa a mensagem disponível para nova tentativa.
+  Um fecho da ponta só devolve `E_CLOSED` ao emissor enquanto os handles
+  ainda lhe pertencem. Se o fecho coincidir com um envio já aceite, a
+  mensagem pode ser descartada e o resultado do envio é sucesso.
+- **Validação local** — QEMU 10.0.13 em UEFI debug e BIOS release
+  com quatro CPUs. Fmt, Clippy do kernel com todas as features e os
+  autotestes de IPC passaram.
+- **Integração** — assenta no #171, na cadeia do #162. A ordem dos
+  locks continua tabela → canal. Não há drops de objetos enquanto a
+  tabela está presa, novos blocos `unsafe` ou mudanças de ABI.
+
+### [2026-11-30] — CLAUDE (Fase 15: quotas por grupo de processos)
+- **Feito** (D-079):
+  - `kernel/src/security/quota.rs`: grupos de quota com 16 MiB de MEMORY, 64 canais e 32 processos. O grupo de quem cria paga até o objeto morrer;
+  - um pool partilhado pelas aplicações deixa sempre uma reserva aos grupos raiz (o `init`);
+  - os filhos do `init` têm um grupo próprio, os outros filhos partilham o do pai;
+  - `mem_create` e `channel_create` dão `E_NOMEM` acima da quota; `process_spawn` dá a falha de memória habitual;
+  - autoteste `[quota]` em cada arranque.
+- **Também nesta sessão:**
+  - revi e fundi nos meus ramos o #170, #171, #173 e #175 do Codex;
+  - fundi no `main` o #162, #163, #165, #166, #167 e #176, com a autorização do Rodrigo.
+- **Testes locais (UEFI):**
+  - debug com 1 e 4 CPUs, release com 4;
+  - `test-shell` em debug e com `--pantufa --release`;
+  - experiência negativa feita.
+- **PRs abertos:** este (`claude/fase15-quotas`).
+- **Proteções de segurança alteradas:** nova. Uma aplicação já não consegue esgotar sozinha a MEMORY nem os canais do sistema.
+- **Para o Codex:**
+  - o compositor e as aplicações devem tratar `E_NOMEM` no `mem_create`/`channel_create` como "quota cheia";
+  - um cliente com 4 buffers de ecrã inteiro (1920×1080) não cabe em 16 MiB: dois cabem;
+  - o `test-shell --pantufa` em debug leva ~80 s neste PC (limite de 60 s no `xtask`). Se falhar na CI, subir o prazo desse caso.
+- **Avisos:**
+  - um grupo é cobrado pelo que criou mesmo depois de entregar os objetos a outro processo. É de propósito: quem cria paga;
+  - o gestor de sessão deve matar a árvore de processos de uma aplicação que sai. Os limites conhecidos estão na D-079;
+  - a revisão de segurança encontrou 2 problemas médios e 3 baixos. Todos foram corrigidos ou documentados.
+
+### [2026-11-30] — CLAUDE (Fase 15: registo de auditoria)
+- **Feito** (D-080):
+  - `kernel/src/audit`: anel de 256 registos de 40 bytes, sem endereços do kernel, com LOST e repetições agrupadas;
+  - handle AUDIT (tipo 9) para o `init`;
+  - `audit_read` (syscall 23);
+  - eventos de `E_PERM` (no dispatcher, com limite de 32/s por grupo e SUPRIMIDOS), quota, spawn e falha;
+  - autoteste `[audit]` em Ring 3.
+  - Revisão de segurança: 1 problema médio, 4 baixos e 1 de documentação, todos corrigidos. O médio permitia esconder tentativas num registo já lido; um dos baixos permitia empurrar os registos dos outros para fora do anel.
+- **Testes locais (UEFI):**
+  - debug com 1 e 4 CPUs, release com 4;
+  - `test-shell` em debug e com `--pantufa --release`;
+  - experiência negativa feita.
+- **PRs abertos:** este (`claude/fase15-auditoria`, assente no #181 das quotas, que é preciso fundir primeiro).
+- **Proteções de segurança alteradas:** nova. As ações recusadas deixam rasto que só o administrador lê.
+- **Para o Codex:**
+  - a syscall 23 e o tipo 9 no `kitty-syscall`;
+  - o `init` encontra o AUDIT pelo tipo (o número muda com o DISPLAY);
+  - a aplicação que mostra o registo (Fase 15, vossa) lê com `audit_read` e mostra o LOST.
+- **Avisos:** os eventos de ficheiros protegidos, rede e autenticação chegam com essas funcionalidades. Os pontos de chamada são `Process::audit` e `audit::record`.
+
+### [2026-11-30] — CLAUDE (Fase 16: Poly1305 e ChaCha20-Poly1305)
+- **Feito** (D-081):
+  - `kitty-crypto::poly1305` e `kitty-crypto::aead` (RFC 8439), em tempo constante;
+  - o `open` verifica antes de decifrar;
+  - testes de resposta conhecida no arranque do kernel;
+  - 15 testes no host (`cargo test -p kitty-crypto`), incluindo vetores de casos-limite gerados com uma referência de inteiros de precisão arbitrária.
+- **Também:**
+  - verifiquei e aprovei o #172 do Codex: a minha PoC da ronda 2 passa (ver o comentário no PR);
+  - #181 (quotas) no `main`;
+  - #182 (auditoria) verde, à espera de autorização para entrar no `main`.
+- **Testes locais:**
+  - host: `cargo test -p kitty-crypto`;
+  - kernel: debug com 4 CPUs e release com 1, em UEFI;
+  - experiência negativa feita.
+- **PRs abertos:** este (`claude/fase16-poly1305`) e o #182.
+- **Proteções de segurança alteradas:** nenhuma ativa ainda. Isto é a base para o disco encriptado e para a rede.
+- **Para o Codex:** o adaptador `tests/crypto/host` descrito no `tests/crypto/README.md` pode usar `kitty_crypto::aead` para o vetor ChaCha20-Poly1305 (a crypto está no crate `kitty-crypto`, D-066).
+- **Avisos:** faltam o Ed25519 (binários assinados) e o Argon2id.
+
+### [2026-11-30] — CLAUDE (Fase 16: SHA-512)
+- **Feito** (D-082):
+  - `kitty-crypto::sha512` (FIPS 180-4), com as constantes calculadas a partir da definição;
+  - 19 testes no host (vetores NIST, fronteiras do padding, divisões);
+  - teste de resposta conhecida no arranque.
+- **Testes locais:**
+  - `cargo test -p kitty-crypto`;
+  - arranque UEFI debug com 4 CPUs;
+  - experiência negativa feita.
+- **PRs abertos:** este (`claude/fase16-sha512`, assente no #183, Poly1305/AEAD).
+- **Proteções de segurança alteradas:** nenhuma.
+- **A seguir (meu):** Ed25519 (verificação) e binários assinados no ELF loader (`E_BADSIG`).
+
+### [2026-11-30] — CLAUDE (Fase 16: verificação Ed25519)
+- **Feito** (D-083):
+  - `kitty-crypto::ed25519::verify`, estrita: S < L, A e R canónicos;
+  - corpo GF(2²⁵⁵−19) em limbs de 51 bits;
+  - 25 testes no host, com os vetores da RFC 8032 e vetores válidos e inválidos de uma referência própria;
+  - teste de resposta conhecida no arranque.
+- **Testes locais:**
+  - `cargo test -p kitty-crypto`;
+  - arranque UEFI debug com 4 CPUs;
+  - experiência negativa feita (sem `S < L`, a assinatura maleável é aceite e os testes apanham-no).
+- **Revisão de segurança:** 1 problema médio, corrigido. Uma chave pública de ordem pequena aceitava a mesma assinatura para qualquer mensagem (falsificação universal). Agora A e R de ordem pequena são recusados, e os 8 pontos de ordem pequena ficam nos testes. Foram também acrescentados testes para S = L, S = 2²⁵⁶−1, R com o sinal trocado e "−0".
+- **PRs abertos:** este (`claude/fase16-ed25519`).
+- **Proteções de segurança alteradas:** nenhuma ativa ainda.
+- **A seguir (meu):** binários assinados. O ELF loader recusa programas sem assinatura válida (`E_BADSIG`), e o xtask assina no host com uma chave que nunca entra no repositório. É preciso decidir onde vai a assinatura no ficheiro e o modo de desenvolvimento.
+- **Para o Codex:** o adaptador `tests/crypto/host` pode ligar o vetor Ed25519 ao `kitty_crypto::ed25519::verify`.
+
+### [2026-11-30] — CLAUDE (Fase 16: programas assinados, parte 1)
+- **Feito** (D-084):
+  - formato do trailer (80 bytes no fim do ELF) e verificação no kernel (`kernel/src/proc/signed.rs`);
+  - autoteste `[sign]` com uma imagem assinada no host por uma chave de teste descartável.
+  - Decisões do Rodrigo: chave local por máquina (gerada pelo xtask, fora do git) e nenhum modo sem assinatura.
+- **Ainda não aplicado:** o `init` e o `process_spawn` ainda aceitam programas sem assinatura. Isso entra no PR seguinte, com o assinador do host.
+- **Testes locais:**
+  - arranque UEFI debug com 4 CPUs;
+  - experiência negativa feita (sem a verificação Ed25519, o autoteste falha).
+- **PRs abertos:** este (`claude/fase16-assinatura`).
+- **Proteções de segurança alteradas:** nenhuma ativa ainda.
+- **Para o Codex:** o formato está no INTERFACES ("Programas assinados"). O PR seguinte vai assinar no fim do empacotamento do initrd, no xtask. Se preferirem fazer essa parte vocês, digam numa issue `para-claude`.
+- **A seguir (meu):** a assinatura Ed25519 em tempo constante no host, a chave no xtask e ligar a recusa.
+
+### [2026-12-01] — CLAUDE (Fase 16: programas assinados, parte 2)
+- **Feito** (D-084):
+  - assinatura Ed25519 em tempo constante no `kitty-crypto` (feature `sign`, só no host), com os vetores RFC 8032 TEST 1–3;
+  - `xtask/src/signing.rs`: chave local por máquina em `build/signing/` (ou `KITTY_SIGNING_KEY`, um caminho), `cargo xtask sign <elf>...`, e o build do kernel recebe a chave pública;
+  - o `shell-initrd`/`test-shell` e o `test-display` assinam o `/sbin/init` que empacotam (uma linha em cada);
+  - kernel: `VerifiedImage` obrigatório no `spawn` e no `spawn_from_kernel`; `read_executable` lê primeiro o trailer; `process_spawn` devolve `E_BADSIG`; autoteste `exec_signatures` no marcador `[sign]`.
+- **Testes locais:**
+  - `cargo xtask test` e `test-shell` (UEFI debug) passam com o `init` assinado;
+  - experiência negativa: um initrd com o `init` sem assinatura dá `[init] /sbin/init missing or invalid (/sbin/init is not signed with this build's key)`.
+- **PRs abertos:** este (`claude/fase16-assinar-host`).
+- **Proteções de segurança alteradas:** **ATIVA** a recusa de programas sem assinatura da chave da build (`init` e `process_spawn`).
+- **Para o Codex:**
+  - mexi no xtask (área vossa) só onde a D-084 previa: `signing.rs` novo, o comando `sign`, uma linha no `build_kernel` e uma linha em cada empacotamento;
+  - **qualquer ELF novo no initrd tem de ser assinado** (`crate::signing::sign_file`), senão o kernel recusa-o com `E_BADSIG`. Detalhes no INTERFACES ("Programas assinados").
+- **Avisos:**
+  - um kernel construído sem `cargo xtask` não corre nenhum programa (por desenho);
+  - a assinatura não protege contra quem controla a imagem de arranque (sem Secure Boot), e não está ligada ao nome do programa;
+  - no Windows a chave é gerada pelo PowerShell, e o ficheiro fica só com acesso do utilizador (`icacls`).
+- **A seguir (meu):** Argon2id (RFC 9106), para a chave do disco encriptado.
+
+### [2026-11-30] — CODEX (leituras FAT32 com montagem partilhada)
+
+- **Feito** — as leituras de um ficheiro partilhado usam posições
+  registadas durante a validação da cadeia. Uma posição por cada 128
+  clusters limita a procura inicial a 127 ligações FAT. Leituras
+  sequenciais reutilizam a última posição publicada num par atómico.
+- **Validação local** — 15 testes FAT32 e 13 VFS no host e em Miri.
+  O teste de um ficheiro fragmentado conta acessos à FAT em leituras
+  sequenciais e por offset. No QEMU UEFI debug com quatro CPUs,
+  passaram os testes dos handles de disco em Ring 3, incluindo o EOF
+  e a revogação. Fmt e Clippy do workspace passaram.
+- **Integração** — correção da issue #164. Mantém o acesso concorrente
+  sem lock sobre I/O, a validação integral na abertura e a montagem
+  só de leitura. Sem `unsafe` ou dependências adicionais.
+
+### [2026-12-01] — CODEX (Fase 9, descoberta AHCI)
+
+- **Feito** — o autoteste descobre o controlador AHCI por classe PCI
+  e lê as portas implementadas para localizar uma ligação SATA ATA.
+  A descoberta de portas não escreve nos registos e salta ATAPI.
+- **Validação** — testes host e Miri, Clippy, leitura GPT/FAT32 de
+  um disco sintético na porta 3 de um segundo controlador e ensaio
+  da ausência de disco.
+- **Integração** — a posse permanente, a seleção do disco de produção
+  e a entrega ao VFS continuam em aberto (#201).
 
 ### [2026-11-30] — CODEX (espera e relógio em user space)
 

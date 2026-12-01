@@ -137,7 +137,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Descoberta x2APIC na MADT | CODEX | Parser integrado (#130) para registos tipo 9 com IDs e UIDs de 32 bits. Interrupções e arranque em modo x2APIC pendentes. |
 | Posse de funções PCI, BAR, DMA e bus mastering para drivers (D-072) | CLAUDE | FEITO (9d-1 posse e BAR; 9d-2 buffers de DMA e bus mastering, verificado com um IDENTIFY AHCI por DMA no QEMU; 9d-3a MSI de um vetor, verificado com a interrupção de fim do IDENTIFY; 9d-3b MSI-X com a tabela só do núcleo, verificado com uma leitura virtio-blk). Depois: INTx se for preciso |
 | Controlador virtio-blk | CODEX | Descoberta PCI, validação de registos e cálculo da fila dividida integrados (#113). A CI distingue os modos moderno e legado. A posse, os BAR e a DMA estão disponíveis (#137 e #138). Acesso MMIO (#144) e negociação de VERSION_1 e RO (#145) integrados. Fila DMA e leituras de sectores de 512 bytes integradas (#146), com polling e teardown após reset. Ligação ao leitor GPT/FAT32 integrada (#112). Fila com posse DMA integrada (#148). Controlador persistente integrado (#150), incluindo dois leitores e shutdown; mount só de leitura no VFS integrado (#153). |
-| Mais drivers (AHCI/NVMe, rede) | CODEX | AHCI: geometria ATA/FIS (#155) e fila DMA (#156) integradas, com leituras de sectores, limites, timeout/estado de falha, teardown e percurso GPT/FAT32, incluindo GPT de reserva. Controlador AHCI permanente, NVMe e rede pendentes |
+| Mais drivers (AHCI/NVMe, rede) | CODEX | AHCI: geometria ATA/FIS (#155) e fila DMA (#156) integradas, com leituras de sectores, limites, timeout/estado de falha, teardown e percurso GPT/FAT32, incluindo GPT de reserva. Descoberta de controlador PCI e porta SATA verificada no autoteste com um segundo controlador no QEMU. Controlador AHCI permanente, NVMe e rede pendentes |
 | Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | #131 incorporado no ramo do #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |
 | Cobertura do scheduler SMP em QEMU | CODEX | O #134, sobre o #132, verifica preempção e Ring 3, incluindo arranque sem timer periódico, recusa de um AP e limite de CPUs. O #132 corrigiu a falha em BIOS debug. O #134 conserva o diagnóstico de expiração e os testes adicionais. |
 
@@ -176,8 +176,8 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 ## Fase 13 — Compositor / gestor de janelas (user space)
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Protocolo compositor ↔ aplicações (mensagens, buffers, eventos) em `docs/INTERFACES.md` | CLAUDE | TODO |
-| Foco, encaminhamento do input e "secure attention key" (combinação de teclas que só o compositor vê) | CLAUDE | TODO |
+| Protocolo compositor ↔ aplicações (mensagens, buffers, eventos) em `docs/INTERFACES.md` | CLAUDE | FEITO (especificação, D-077): ligações pelo `init` com nome confiável, mensagens de tamanho exato, buffers MEMORY sem `WRITE` para o compositor, double buffering com `RELEASE`/`FRAME_DONE`, compositor que nunca bloqueia. Implementação: Codex |
+| Foco, encaminhamento do input e "secure attention key" (combinação de teclas que só o compositor vê) | CLAUDE | Regras especificadas (D-077): foco só por ação do utilizador, rato pelo retângulo com captura durante o clique, Ctrl+Alt+Del nunca entregue, barra de topo confiável. A implementar no compositor (Codex); revisão minha na "Revisão de segurança do compositor" |
 | Composição das janelas, cursor, cliques | CODEX | Composição com alfa, cursor por software e seleção por ordem das janelas em revisão. Encaminhamento de cliques pendente |
 | Redesenhar só as zonas alteradas (dirty rectangles) | CODEX | Registo e apresentação parcial em revisão no ramo `codex/zonas-alteradas` |
 | Kernel para o compositor: esperar em vários objetos, `clock_now` e 128 mapeamentos de MEMORY por processo | CLAUDE | FEITO (D-078): `object_wait` (CHANNEL e INPUT, máscara, timeout, kill) e `clock_now`, verificados em Ring 3 em cada arranque. Quotas por processo na Fase 15 |
@@ -203,16 +203,17 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 |---|---|---|
 | Multiutilizador no kernel: UIDs/GIDs, permissões em ficheiros e processos (decidem que handles uma sessão recebe; D-055) | CLAUDE | TODO |
 | Modelo de capacidades completo: cada processo só tem os handles que lhe foram dados (ficheiros, rede, ecrã, áudio); por defeito não tem nenhum | CLAUDE | TODO |
-| Registo de auditoria no kernel: abrir ficheiros protegidos, pedir rede, mudar permissões, falhas de autenticação; buffer protegido, lido só por quem tem o handle `AUDIT` (a conta de administrador) | CLAUDE | TODO |
+| Registo de auditoria no kernel: abrir ficheiros protegidos, pedir rede, mudar permissões, falhas de autenticação; buffer protegido, lido só por quem tem o handle `AUDIT` (a conta de administrador) | CLAUDE | BASE FEITA (D-080): anel de 256 registos, handle AUDIT para o `init`, `audit_read` (syscall 23); eventos de capacidade recusada, quota, spawn e falha. Faltam os eventos de ficheiros protegidos, rede, permissões e autenticação, que chegam com essas funcionalidades |
+| Quotas por grupo de processos: MEMORY (16 MiB), canais (64) e processos (32), cobradas a quem cria até o objeto morrer; cada aplicação lançada pelo `init` tem o seu grupo, os filhos partilham o do pai; todas as aplicações juntas deixam uma reserva ao `init` | CLAUDE | FEITO (D-079): `security/quota.rs`, autoteste `[quota]` em cada arranque. Por utilizador quando houver UIDs |
 | Ecrã de login gráfico, gestão de contas, aplicação para ver o registo de auditoria | CODEX | TODO |
 | O compositor e o VFS respeitam as capacidades (uma app sem a capacidade "ecrã" não abre janelas) | CODEX | TODO |
 
 ## Fase 16 — Criptografia, arranque verificado e disco encriptado
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Biblioteca de criptografia própria (crate `kitty-crypto`, educativa e não auditada, D-056/D-066): SHA-256 e ChaCha20 FEITOS (vetores FIPS 180-4 / RFC 8439); faltam Poly1305, Ed25519 e Argon2id. Vetores e CI em `tests/crypto/` (#80) | CLAUDE | EM CURSO |
+| Biblioteca de criptografia própria (crate `kitty-crypto`, educativa e não auditada, D-056/D-066): SHA-256, SHA-512, ChaCha20, Poly1305, o AEAD ChaCha20-Poly1305 e a verificação Ed25519 FEITOS (vetores FIPS 180-4 / RFC 8439 / RFC 8032, D-081 a D-083); falta o Argon2id. Vetores e CI em `tests/crypto/` (#80) | CLAUDE | EM CURSO |
 | CSPRNG sobre RDRAND/RDSEED + entropia (feito na Fase 8a) | CLAUDE | FEITO |
-| Binários assinados: o ELF loader recusa programas sem uma assinatura Ed25519 válida (`E_BADSIG`), com um modo de desenvolvimento explícito para testes | CLAUDE | TODO |
+| Binários assinados: o ELF loader recusa programas sem uma assinatura Ed25519 válida (`E_BADSIG`), com um modo de desenvolvimento explícito para testes | CLAUDE | FEITO (D-084): trailer de 80 bytes, verificação no kernel, assinatura Ed25519 em tempo constante no host, chave local por máquina no xtask, recusa com `E_BADSIG` no `init` e no `process_spawn`. Sem modo sem assinatura (decisão do Rodrigo) |
 | Ferramenta no xtask para gerar chaves e assinar o kernel e os programas (a chave privada nunca entra no repositório) | CODEX | TODO |
 | Camada de disco encriptado no sistema de ficheiros: password pedida no arranque, chave derivada com Argon2id | CODEX | Implementação pendente. Fuzzing do formato listado em `tests/fuzz-targets.md` |
 

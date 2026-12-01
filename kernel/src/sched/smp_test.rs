@@ -28,8 +28,11 @@ pub struct SmpSchedReport {
 }
 
 const HANDOFFS: u64 = 2000;
-/// A few seconds at any realistic TSC rate.
-const TIMEOUT: u64 = 20_000_000_000;
+/// Limits for runs with a scheduler timer, plus a TSC fallback when the
+/// timer is absent or guest time stops progressing.
+const TIMEOUT_MS: u64 = 5_000;
+const TIMED_WATCHDOG_CYCLES: u64 = 40_000_000_000;
+const UNTIMED_WATCHDOG_CYCLES: u64 = 20_000_000_000;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicU32 = AtomicU32::new(0);
@@ -85,16 +88,36 @@ fn odd() {
 }
 
 /// Waits (yielding) until `done` or the timeout. Thread context only.
-fn wait_for(mut done: impl FnMut() -> bool) -> bool {
+fn wait_for(timer: bool, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = if timer {
+        crate::time::monotonic_ms().map(|now| now.saturating_add(TIMEOUT_MS))
+    } else {
+        None
+    };
+    let watchdog = if deadline.is_some() {
+        TIMED_WATCHDOG_CYCLES
+    } else {
+        UNTIMED_WATCHDOG_CYCLES
+    };
     let start = cpu::rdtsc();
     while !done() {
-        if cpu::rdtsc().wrapping_sub(start) > TIMEOUT {
+        if cpu::rdtsc().wrapping_sub(start) >= watchdog
+            || deadline.is_some_and(|deadline| {
+                crate::time::monotonic_ms().is_some_and(|now| now >= deadline)
+            })
+        {
             // A worker can finish after the condition check, including
             // while this CPU is descheduled. Confirm its state at the
             // deadline before reporting that progress stopped.
             return done();
         }
         yield_now();
+        if deadline.is_some() && !done() {
+            // Let the virtual timer and other CPUs run even when the host
+            // cannot give all vCPUs time at once. The periodic interrupt
+            // wakes this thread to check the condition again.
+            cpu::enable_interrupts_and_halt();
+        }
     }
     true
 }
@@ -154,10 +177,11 @@ pub fn run(cpus: u32, timer: bool) -> Result<SmpSchedReport, &'static str> {
         spawn("smp-busy", busy).map_err(|_| "could not spawn a busy thread")?;
     }
     let t0 = cpu::rdtsc();
-    let all_started = wait_for(|| STARTED.load(Ordering::Acquire) >= busy_threads);
+    let all_started = wait_for(timer, || STARTED.load(Ordering::Acquire) >= busy_threads);
     let t1 = cpu::rdtsc();
     STOP.store(true, Ordering::Release);
-    let all_exited = all_started && wait_for(|| EXITED.load(Ordering::Acquire) >= busy_threads);
+    let all_exited =
+        all_started && wait_for(timer, || EXITED.load(Ordering::Acquire) >= busy_threads);
     let t2 = cpu::rdtsc();
     // Measurement (serial only): how far each phase is from the timeout.
     let (shootdowns, waited, longest) = tlb::wait_stats();
@@ -181,7 +205,7 @@ pub fn run(cpus: u32, timer: bool) -> Result<SmpSchedReport, &'static str> {
 
     spawn("smp-even", even).map_err(|_| "could not spawn a player")?;
     spawn("smp-odd", odd).map_err(|_| "could not spawn a player")?;
-    if !wait_for(|| PLAYERS_DONE.load(Ordering::Acquire) >= 2) {
+    if !wait_for(timer, || PLAYERS_DONE.load(Ordering::Acquire) >= 2) {
         return Err(timeout(
             "the cross-CPU hand-off stopped (lost wake-up)",
             busy_threads,

@@ -80,6 +80,8 @@ pub enum Object {
     Memory(Arc<crate::mm::shared::SharedMemory>),
     /// One end of a message channel (Phase 12b, D-075).
     Channel(Arc<super::channel::Endpoint>),
+    /// A reader of the kernel audit log (Phase 15, D-080).
+    Audit(Arc<crate::audit::Reader>),
 }
 
 impl Object {
@@ -95,13 +97,14 @@ impl Object {
             (Object::Display(a), Object::Display(b)) => Arc::ptr_eq(a, b),
             (Object::Memory(a), Object::Memory(b)) => Arc::ptr_eq(a, b),
             (Object::Channel(a), Object::Channel(b)) => Arc::ptr_eq(a, b),
+            (Object::Audit(a), Object::Audit(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
 
     /// Type code reported by `handle_info` (stable ABI, D-058):
     /// 1 CONSOLE, 2 FILE, 3 DIR, 4 PROCESS, 5 INPUT, 6 DISPLAY, 7 MEMORY,
-    /// 8 CHANNEL.
+    /// 8 CHANNEL, 9 AUDIT.
     pub fn kind(&self) -> u32 {
         match self {
             Object::Console => 1,
@@ -112,6 +115,7 @@ impl Object {
             Object::Display(_) => 6,
             Object::Memory(_) => 7,
             Object::Channel(_) => 8,
+            Object::Audit(_) => 9,
         }
     }
 }
@@ -238,8 +242,26 @@ impl HandleTable {
 
     /// How many more handles fit.
     pub fn room(&self) -> usize {
-        let free = self.slots.iter().filter(|s| s.entry.is_none()).count();
-        free + MAX_HANDLES.saturating_sub(self.slots.len())
+        self.vacant_slots() + MAX_HANDLES.saturating_sub(self.slots.len())
+    }
+
+    fn vacant_slots(&self) -> usize {
+        self.slots
+            .iter()
+            .filter(|slot| slot.entry.is_none())
+            .count()
+    }
+
+    /// Reserves enough space to insert `count` objects while this table
+    /// stays locked, including slots already available for reuse.
+    pub(super) fn reserve_entries(&mut self, count: usize) -> Result<(), HandleError> {
+        let new_slots = count.saturating_sub(self.vacant_slots());
+        if new_slots > MAX_HANDLES - self.slots.len() {
+            return Err(HandleError::Full);
+        }
+        self.slots
+            .try_reserve(new_slots)
+            .map_err(|_| HandleError::Full)
     }
 
     /// Whether one more handle fits.

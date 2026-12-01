@@ -22,6 +22,7 @@ use super::Process;
 use super::handles::{Object, Rights};
 use crate::mm::addr::PAGE_SIZE;
 use crate::mm::shared::{self, SharedError, SharedMemory};
+use crate::security::quota::Resource;
 use crate::syscall::errno::{E_BADHANDLE, E_BUSY, E_INVAL, E_NOMEM, E_PERM, E_TOOBIG};
 
 /// Rights of a new MEMORY handle (the creator holds every one).
@@ -47,11 +48,21 @@ impl Process {
         if !self.handles.lock().has_room() || !super::can_commit(pages) {
             return Err(E_NOMEM);
         }
-        let memory = SharedMemory::new(pages, super::RESERVE_FRAMES).map_err(|e| match e {
-            SharedError::Empty => E_INVAL,
-            SharedError::TooBig => E_TOOBIG,
-            SharedError::NoMemory => E_NOMEM,
-        })?;
+        // The creator's group pays while the object lives (D-079).
+        let charge = self
+            .quota
+            .charge(Resource::MemoryPages, pages)
+            .ok_or_else(|| {
+                self.audit(crate::audit::Kind::QuotaExceeded, 0, E_NOMEM);
+                E_NOMEM
+            })?;
+        let memory = SharedMemory::new(pages, super::RESERVE_FRAMES)
+            .map_err(|e| match e {
+                SharedError::Empty => E_INVAL,
+                SharedError::TooBig => E_TOOBIG,
+                SharedError::NoMemory => E_NOMEM,
+            })?
+            .charged_to(charge);
         // On failure the object (and its frames) is dropped here.
         self.handles
             .lock()
