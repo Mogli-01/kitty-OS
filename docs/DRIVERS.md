@@ -332,3 +332,8 @@ cargo test -p kitty-xhci --locked
 cargo miri test -p kitty-xhci --locked
 cargo build -p kitty-xhci --target x86_64-unknown-none --release --locked
 ```
+
+O autoteste `selftest-xhci-pci` procura a classe PCI xHCI em QEMU.
+Confirma a leitura do BAR0 do controlador NEC emulado e verifica
+que o núcleo recusa esse BAR quando contém a tabela MSI-X. Ambos
+os ensaios verificam que o bus mastering está desativado.

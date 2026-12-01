@@ -3907,3 +3907,14 @@ Formato:
   controlador xHCI emulado pelo QEMU 10.0.13.
 - **Próximo passo** — ligar a descoberta à posse PCI e inicializar
   as filas do controlador antes de enumerar dispositivos USB.
+
+### [2026-12-01] — CODEX (Fase 11, ensaio PCI do xHCI)
+
+- **Feito** — o autoteste descobre o controlador pela classe PCI,
+  obtém a posse da função e lê as capacidades através do BAR0.
+- **Validação** — em QEMU 8.2.2, BIOS e UEFI, o controlador NEC
+  emulado expôs a geometria esperada com MSI-X desligado. Com MSI-X
+  ligado, o núcleo recusou o BAR0. Ambos os casos verificam que o
+  bus mastering está desativado.
+- **Pendências** — inicialização e filas de transferência. O acesso
+  ao BAR partilhado com a tabela MSI-X depende da interface em #194.
