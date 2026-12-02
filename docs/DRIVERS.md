@@ -313,3 +313,22 @@ Encodings reservados ou antigos e pares de 64 bits incompletos
 produzem um erro com a posição. O resultado descreve o endereço lido
 e o atributo de prefetch quando presente. O tamanho e o acesso ao
 recurso dependem de descoberta e validação próprias.
+
+## Geometria dos namespaces NVMe
+
+`kitty-nvme` interpreta a resposta Identify Namespace do conjunto de
+comandos NVM. Valida os 4096 bytes, a capacidade e o índice do formato
+LBA ativo, incluindo os formatos adicionais. O tamanho anunciado
+em NSZE dá o limite dos endereços, também quando o aprovisionamento
+é fino, e tem de caber no comprimento em bytes do leitor de setores.
+São aceites setores de 512, 1024, 2048 e 4096 bytes sem
+metadados nem informação de proteção. [Especificação NVM Command Set, figuras 114 e 176](https://nvmexpress.org/wp-content/uploads/NVM-Express-NVM-Command-Set-Specification-Revision-1.2-2025.08.01-Ratified.pdf)
+
+Os testes usam respostas sintéticas. A comunicação com o controlador
+depende do acesso aos seus registos através da posse PCI (#194).
+
+```sh
+cargo test -p kitty-nvme --locked
+cargo miri test -p kitty-nvme --locked
+cargo build -p kitty-nvme --target x86_64-unknown-none --release --locked
+```

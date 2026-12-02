@@ -3896,3 +3896,13 @@ Formato:
   da ausência de disco.
 - **Integração** — a posse permanente, a seleção do disco de produção
   e a entrega ao VFS continuam em aberto (#201).
+
+### [2026-12-02] — CODEX (Fase 9, geometria NVMe)
+
+- **Feito** — parser do Identify Namespace que valida a geometria,
+  distingue formatos LBA legados e estendidos e recusa setores com
+  metadados ou informação de proteção.
+- **Validação** — cinco testes no host e em Miri, Clippy, fmt e
+  compilação para `x86_64-unknown-none`.
+- **Pendências** — acesso aos registos pela posse PCI (#194), filas de
+  comandos e ensaios de leitura através do VFS.

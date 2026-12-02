@@ -71,6 +71,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kitty-nvme"
+version = "0.1.0"
+
+[[package]]
 name = "kitty-pantufa"
 version = "0.1.0"
 
