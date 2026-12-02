@@ -51,6 +51,7 @@ fn decodes_banks_and_context_formats() {
             operational: 0x40..0x4c0,
             runtime: 0x1000..0x1220,
             doorbells: 0x2000..0x2104,
+            first_extended: 0x20,
         })
     );
     registers.0[4] = 4;

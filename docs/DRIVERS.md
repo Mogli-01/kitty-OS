@@ -324,8 +324,16 @@ ultrapassem a janela concedida. Expõe ainda o tamanho dos contextos e o
 suporte de endereços de 64 bits.
 
 A leitura usa apenas o cabeçalho e pode correr antes de habilitar o
-controlador. Depois da transferência de controlo do firmware, o driver
-pode parar e reiniciar o controlador com o bus mastering desativado.
+controlador. `take_ownership` segue a lista de capacidades estendidas,
+com limites para o número de entradas e para o espaço MMIO. Se encontrar
+a capacidade USB Legacy Support, pede a posse pelo byte do sistema
+operativo e espera pela cedência. Só então desativa os SMIs e confirma
+o estado por releitura.
+Uma falha na transferência interrompe a inicialização.
+[Especificação xHCI, secção 7.1](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf#page=519)
+
+Após a transferência, o driver pode parar e reiniciar o controlador
+com o bus mastering desativado.
 `halt_and_reset` espera pelo fim da paragem e do reset, com um limite
 de leituras em cada etapa. Em caso de erro a inicialização termina com
 DMA desativado.
@@ -341,4 +349,6 @@ Confirma a leitura do BAR0 do controlador NEC emulado e verifica
 que o núcleo recusa esse BAR quando contém a tabela MSI-X. No ensaio
 com acesso ao BAR, o reset limpa a configuração de slots após o teste
 ativar um slot. Ambos os ensaios verificam que o bus mastering está
-desativado.
+desativado. O NEC emulado permite verificar a lista de capacidades
+estendidas sem suporte legado. Os testes no host simulam o firmware
+a ceder a posse, a exceder o tempo limite e a manter os SMIs ativos.

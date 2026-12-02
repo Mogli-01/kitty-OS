@@ -6,7 +6,7 @@ use crate::arch::x86_64::pci::{
 };
 use crate::mm::vmm::MmioRegion;
 use kitty_hal::RegisterBlock;
-use kitty_xhci::{Capabilities, halt_and_reset};
+use kitty_xhci::{Capabilities, Handoff, halt_and_reset, take_ownership};
 
 const POLLS: u32 = 1_000_000;
 
@@ -65,6 +65,14 @@ pub(super) fn check() {
 }
 
 fn reset_check(registers: &MmioRegion) -> Capabilities {
+    assert_eq!(
+        take_ownership(registers, registers.len(), POLLS),
+        Ok(Handoff::NotRequired),
+        "QEMU xHCI exposes protocol capabilities without BIOS legacy support"
+    );
+    crate::console::debug_print(format_args!(
+        "[xhci] extended capabilities verified: firmware handoff not required\n"
+    ));
     let reset = || match halt_and_reset(registers, registers.len(), POLLS) {
         Ok(capabilities) => capabilities,
         Err(error) => panic!("xHCI reset failed: {error:?}"),

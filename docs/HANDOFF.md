@@ -3928,3 +3928,15 @@ Formato:
   O ensaio mantém a recusa do BAR partilhado com MSI-X e verifica o
   bus mastering desativado em ambos os casos.
 - **Pendências** — transferência de controlo pelo firmware e filas DMA.
+
+### [2026-12-01] — CODEX (Fase 11, posse do xHCI)
+
+- **Feito** — validação da lista de capacidades estendidas e pedido
+  de transferência pela capacidade USB Legacy Support. Após cedência,
+  desativa os SMIs e confirma o estado por releitura.
+- **Validação** — 17 testes no host e em Miri, incluindo firmware simulado
+  que recusa a cedência e um controlador que mantém os SMIs ativos.
+  Em QEMU 8.2.2, BIOS e UEFI, o NEC emulado confirma o percurso sem
+  suporte legado até ao reset, com bus mastering desativado.
+- **Pendências** — testar a transferência em hardware e preparar as
+  filas DMA.

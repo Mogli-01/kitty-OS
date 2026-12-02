@@ -10,7 +10,9 @@
 use core::ops::Range;
 use kitty_hal::RegisterBlock;
 
+mod legacy;
 mod reset;
+pub use legacy::{Handoff, HandoffError, take_ownership};
 pub use reset::{ResetError, halt_and_reset};
 
 const CAPABILITY_BYTES: u64 = 0x20;
@@ -44,6 +46,7 @@ pub struct Capabilities {
     pub runtime: Range<u64>,
     /// Host doorbell followed by one doorbell per advertised slot.
     pub doorbells: Range<u64>,
+    first_extended: u64,
 }
 
 impl Capabilities {
@@ -108,6 +111,7 @@ impl Capabilities {
             operational,
             runtime,
             doorbells,
+            first_extended: u64::from(parameters >> 16) * 4,
         })
     }
 }
