@@ -1458,6 +1458,29 @@ A CI liga uma cópia descartável da imagem ATA, com escritas recusadas, para
 os dois firmwares/perfis. Esta etapa ainda não executa leituras AHCI de
 sectores nem publica um segundo mount de disco.
 
+### Leitura de fontes TrueType (Fase 10) — INSTÁVEL
+
+`kitty_gfx::font::TrueTypeFont` abre um sfnt TrueType isolado com
+`head`, `maxp`, `loca`, `glyf` e `cmap` Unicode de formato 4 ou 12.
+A versão 12 tem precedência. Os offsets dos glifos são validados
+contra a tabela de contornos. O índice zero é reservado ao glifo de
+substituição. `outline` devolve a geometria do cabeçalho e os bytes
+originais do contorno, quando presentes.
+
+`TrueTypeRasterizer::draw` desenha um glifo num `Canvas` BGRA na linha de
+base e no tamanho em píxeis por em pedidos. Suporta curvas quadráticas,
+pontos implícitos e componentes posicionados por coordenadas com
+deslocamento ou transformação linear. O processamento de componentes tem
+profundidade e quantidade limitadas. O chamador dimensiona os buffers
+de trabalho. Um erro de formato ou capacidade deixa o `Canvas` intacto.
+A rasterização ignora hinting. Componentes alinhados por índices de ponto
+são recusados com `RasterError::PointAttachedComponent`.
+`TrueTypeFont::horizontal_metrics` fornece o avanço e a margem esquerda
+das tabelas `hhea` e `hmtx`, nas unidades da fonte.
+
+[Contornos OpenType](https://learn.microsoft.com/en-us/typography/opentype/spec/glyf) ·
+[Métricas horizontais](https://learn.microsoft.com/en-us/typography/opentype/spec/hmtx)
+
 ### Protocolo de janelas: compositor ↔ aplicações (Fase 13, D-077) — DESENHO
 Fornece: CLAUDE (especificação). Implementa: CODEX: o compositor, a biblioteca do cliente e um crate partilhado de codificação (por exemplo `kitty-wm-proto`, com fuzzing), com **tipos separados** para o canal de controlo e para os canais de cliente, para não se poderem confundir.
 

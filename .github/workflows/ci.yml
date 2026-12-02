@@ -165,6 +165,10 @@ jobs:
         env:
           CARGO_NET_OFFLINE: 'true'
         run: cargo fuzz run --fuzz-dir fuzz/graphics psf2 -- -max_total_time=15 -timeout=5 -max_len=65536
+      - name: Fuzz TrueType tables under AddressSanitizer
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: cargo fuzz run --fuzz-dir fuzz/graphics truetype -- -max_total_time=15 -timeout=5 -max_len=262144
       - run: git diff --exit-code -- fuzz/graphics/Cargo.lock
 
   boot:
