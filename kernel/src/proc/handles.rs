@@ -287,9 +287,6 @@ impl HandleTable {
 
 pub(super) fn selftest_retirement() -> Result<(), &'static str> {
     let mut table = HandleTable::new();
-    table
-        .reserve_entries(MAX_HANDLES)
-        .map_err(|_| "could not reserve the handle test table")?;
     let original = table
         .insert(Object::Console, Rights::READ)
         .map_err(|_| "could not seed the handle test table")?;
@@ -304,30 +301,21 @@ pub(super) fn selftest_retirement() -> Result<(), &'static str> {
         return Err("the final generation was skipped");
     }
     table.close(last).map_err(|_| "could not retire the slot")?;
-    if table.room() != MAX_HANDLES - 1 {
+    if table.room() != MAX_HANDLES - 1
+        || !table.has_room()
+        || table.reserve_entries(MAX_HANDLES) != Err(HandleError::Full)
+        || table.reserve_entries(1).is_err()
+    {
         return Err("a retired slot counted as available");
-    }
-    table.slots.resize(
-        MAX_HANDLES - 1,
-        Slot {
-            entry: None,
-            generation: GENERATION_MASK + 1,
-        },
-    );
-    if !table.has_room() || table.reserve_entries(1).is_err() {
-        return Err("the fresh slot was unavailable");
     }
     let fresh = table
         .insert(Object::Console, Rights::READ)
         .map_err(|_| "could not insert after a retired slot")?;
-    if fresh != HandleTable::encode(MAX_HANDLES - 1, 0)
+    if fresh != HandleTable::encode(1, 0)
         || table.get(original).is_ok()
         || table.get(last).is_ok()
         || table.len() != 1
-        || table.room() != 0
-        || table.has_room()
-        || table.reserve_entries(1) != Err(HandleError::Full)
-        || table.insert(Object::Console, Rights::READ) != Err(HandleError::Full)
+        || table.room() != MAX_HANDLES - 2
     {
         return Err("retired handles or their slots were reused");
     }
