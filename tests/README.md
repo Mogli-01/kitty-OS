@@ -18,6 +18,11 @@ as páginas de código e da IDT recusam escritas, o bit NX impede executar
 dados e a página de guarda após uma alocação grande apanha a escrita fora
 do buffer. Os logs ficam em `build/memory-tests/<firmware>-<perfil>/`.
 
+Os empacotadores de teste usam `initrd::stage_executable` para assinar os
+ELF antes de os publicar na árvore do initrd. Para um initrd manual,
+executa `cargo xtask sign <elf>...` antes de criar o arquivo, usando a
+mesma chave que a build do kernel. Ver [D-084](../docs/DECISIONS.md).
+
 Ver também as [regressões de segurança](security/redteam/README.md),
 os [vetores oficiais de criptografia](crypto/README.md) e os
 [alvos de fuzzing planeados](fuzz-targets.md).

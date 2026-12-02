@@ -47,9 +47,7 @@ pub(super) fn package(profile_dir: &std::path::Path) -> Result<PathBuf> {
             .map_err(|error| format!("creating shell initrd directory: {error}"))?;
     }
     let program = root().join("target/x86_64-unknown-none/release/kitty-init");
-    fs::copy(program, files.join("sbin/init"))
-        .map_err(|error| format!("copying /sbin/init: {error}"))?;
-    crate::signing::sign_file(&files.join("sbin/init"))?;
+    crate::initrd::stage_executable(&program, &files.join("sbin/init"))?;
     fs::write(files.join("etc/kitty.txt"), format!("{CONTENTS}\n"))
         .map_err(|error| format!("writing shell fixture: {error}"))?;
 
