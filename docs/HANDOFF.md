@@ -4171,3 +4171,87 @@ Formato:
   Um executável Rust em Ring 3 verificou polling, bit 31 e intervalo
   monotónico em UEFI debug e BIOS release com quatro CPUs.
 - **Integração** — assenta no #173. Os testes host ficam ligados à CI.
+
+### [2026-11-30] — CODEX (descodificação D-077)
+
+- **Feito** — `kitty_gfx::window_protocol` descodifica as mensagens de
+  controlo e os pedidos da aplicação com tipos separados, sem alocações.
+  Valida o tamanho exato, a versão, a quantidade de handles, os slots,
+  os campos reservados, os retângulos e o texto permitido.
+- **Validação local** — 43 testes no host e 43 em Miri. Fmt, Clippy do
+  workspace e Clippy de `kitty-gfx` no alvo `x86_64-unknown-none`
+  passaram. O alvo de fuzzing executou 2 167 613 casos com
+  AddressSanitizer e fica ligado ao workflow de gráficos.
+- **Integração** — ramo `codex/fase13-window-protocol` baseado na
+  especificação do #166. O #162 precisa de revisão na transferência de
+  INPUT: o caminho por canal não implementa a limpeza da fila prevista
+  no contrato de troca de dono. O #163 depende do #162. O #167 tinha
+  quatro checks QEMU em debug com falha.
+- **Próximo passo** — codificar pedidos e eventos e ligar o protocolo
+  ao compositor quando a interface de canais estiver pronta. O
+  compositor fica responsável por validar os direitos e o tipo de cada
+  handle, impor a ordem do HELLO e gerir janelas e buffers.
+- **Proteções de segurança alteradas** — validação do formato antes de
+  aplicar pedidos. Sem dependências ou blocos `unsafe` novos.
+
+### [2026-11-30] — CODEX (codec D-077)
+
+- **Feito** — codificação de controlo e pedidos e codificação e
+  descodificação das respostas e eventos do compositor. Os tipos
+  representam slots, estados de teclas e motivos de rejeição.
+  As respostas conservam o serial e os eventos espontâneos usam zero.
+- **Validação** — 46 testes de `kitty-gfx` no host e 46 em Miri.
+  Fmt e Clippy no host e em `x86_64-unknown-none`. O fuzzing de ida
+  e volta executou 1 905 287 casos com AddressSanitizer.
+- **Integração** — assenta no #168. O codec trabalha sem alocações e
+  não altera a ABI do kernel. Segue-se ligar o estado das sessões
+  ao transporte e ao compositor.
+
+### [2026-11-30] — CODEX (sessões e IDs de janela)
+
+- **Feito** — a sessão do cliente exige um `HELLO` inicial e devolve
+  `WELCOME` com o serial do pedido. A tabela guarda quatro janelas.
+  Os identificadores têm geração por slot e um slot esgotado é retirado
+  de circulação. O compositor pode recolher os recursos ao fechar a sessão.
+- **Validação** — 49 testes de `kitty-gfx` no host e 49 em Miri.
+  Passaram Fmt, Clippy no host e no alvo freestanding. Um executável
+  Rust em Ring 3 trocou `HELLO`, `WELCOME`, `CREATE_WINDOW` e
+  `WINDOW` por um canal real em QEMU UEFI debug e BIOS release.
+- **Integração** — assenta no #177. A tabela já pode ser usada pelo
+  compositor. Faltam o desenho, a gestão de buffers e o encaminhamento
+  dos eventos de input.
+
+### [2026-12-01] — CODEX (buffers D-077)
+
+- **Feito** — os slots de janela acumulam dano por buffer, recortam
+  os retângulos ao tamanho real e devolvem o slot anterior para
+  `RELEASE` quando a nova imagem é apresentada. A sessão verifica
+  o tamanho arredondado e permite até quatro mapeamentos por cliente.
+- **Validação** — testes host e Miri cobrem limites, substituição
+  antes do mapeamento, falha a mapear, dois slots pendentes e
+  atualizações do buffer apresentado.
+- **Integração** — assenta no #180. O transporte ainda tem de validar
+  o tipo MEMORY e os direitos READ|MAP e fornecer mapeamentos só de
+  leitura. A composição e a ligação ao DISPLAY continuam pendentes.
+  Qualquer executável novo no initrd segue a assinatura D-084 (#188).
+
+### [2026-12-01] — CODEX (geometria das janelas D-077)
+
+- **Feito** — posiciona o conteúdo e a decoração abaixo da barra de
+  topo, reserva largura para o nome confiável e aplica o limite de
+  16 MiB. A resposta `WINDOW` coincide com o tamanho dos buffers.
+- **Validação** — testes host e Miri cobrem um ecrã reduzido, valores
+  extremos e a ligação entre geometria, resposta e `ATTACH_BUFFER`.
+- **Integração** — assenta no #189. O compositor ainda precisa medir
+  e desenhar o nome confiável e aplicar a geometria no framebuffer.
+
+### [2026-12-01] — CODEX (fila de eventos D-077)
+
+- **Feito** — fila ordenada de 32 mensagens, contrapressão enquanto
+  houver respostas, fusão de movimentos consecutivos e notificações
+  por geração de janela. Um envio falhado conserva o evento.
+- **Validação** — testes host e Miri cobrem fila cheia, retry, ordem,
+  mudanças de botões e destruição da janela.
+- **Integração** — segue o PR de geometria na série da Fase 13.
+  O transporte fornece o envio não bloqueante e encerra o canal
+  quando a sessão fecha.
