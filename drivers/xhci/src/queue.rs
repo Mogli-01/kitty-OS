@@ -30,9 +30,9 @@ const ERDP: u64 = 0x18;
 const CYCLE: u32 = 1;
 const TOGGLE_CYCLE: u32 = 2;
 const LINK: u32 = 6 << 10;
-const NO_OP: u32 = 23 << 10;
 const COMMAND_COMPLETION: u32 = 33;
 const COMPLETION_SUCCESS: u32 = 1;
+const COMPLETION_NO_SLOTS: u32 = 9;
 const EVENT_HANDLER_BUSY: u64 = 1 << 3;
 const SCRATCHPAD_COUNT: u32 = (0x1f << 21) | (0x1f << 27);
 
@@ -43,6 +43,9 @@ pub enum QueueError {
     DmaMemory,
     Unsupported,
     State,
+    InvalidSlotType,
+    InvalidSlot,
+    NoSlots,
     StartTimeout,
     CompletionTimeout,
     BadCompletion,
@@ -61,8 +64,25 @@ enum State {
     Unavailable,
 }
 
-/// One No Op may be outstanding. A failed operation requires teardown
-/// before the ring can be used again.
+#[derive(Clone, Copy)]
+enum Command {
+    NoOp,
+    EnableSlot(u8),
+    DisableSlot(u8),
+}
+
+impl Command {
+    fn control(self) -> u32 {
+        match self {
+            Self::NoOp => 23 << 10,
+            Self::EnableSlot(slot_type) => (9 << 10) | (u32::from(slot_type) << 16),
+            Self::DisableSlot(slot) => (10 << 10) | (u32::from(slot) << 24),
+        }
+    }
+}
+
+/// One command may be outstanding. An invalid completion or timeout
+/// requires teardown before the ring can be used again.
 pub struct CommandQueue<'a, R, M> {
     io: &'a R,
     memory: M,
@@ -74,6 +94,8 @@ pub struct CommandQueue<'a, R, M> {
     command_cycle: u32,
     event_index: u64,
     event_cycle: u32,
+    slot_limit: u8,
+    active_slots: [bool; 256],
     state: State,
 }
 
@@ -122,7 +144,11 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             let segments = read(io, interrupter + ERSTSZ)?;
             write(io, interrupter + ERSTSZ, (segments & !0xffff) | 1)?;
             write_pointer(io, interrupter + ERDP, base + EVENT_RING)?;
-            write(io, operational + CONFIG, (configuration & !0xff) | 1)?;
+            write(
+                io,
+                operational + CONFIG,
+                (configuration & !0xff) | u32::from(caps.max_slots),
+            )?;
             Ok((caps, base))
         })();
         let (caps, device_base) = match result {
@@ -140,6 +166,8 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             command_cycle: CYCLE,
             event_index: 0,
             event_cycle: CYCLE,
+            slot_limit: caps.max_slots,
+            active_slots: [false; 256],
             state: State::Prepared,
         })
     }
@@ -171,6 +199,27 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
     }
 
     pub fn no_op(&mut self, polls: u32) -> Result<(), QueueError> {
+        self.submit(Command::NoOp, polls).map(|_| ())
+    }
+
+    /// Allocate a slot for a Supported Protocol's slot type. The slot is
+    /// enabled and has no device address or endpoint contexts yet.
+    pub fn enable_slot(&mut self, slot_type: u8, polls: u32) -> Result<u8, QueueError> {
+        if slot_type > 0x1f {
+            return Err(QueueError::InvalidSlotType);
+        }
+        self.submit(Command::EnableSlot(slot_type), polls)
+    }
+
+    /// Release a slot allocated by this queue.
+    pub fn disable_slot(&mut self, slot: u8, polls: u32) -> Result<(), QueueError> {
+        if !self.active_slots[usize::from(slot)] {
+            return Err(QueueError::InvalidSlot);
+        }
+        self.submit(Command::DisableSlot(slot), polls).map(|_| ())
+    }
+
+    fn submit(&mut self, request: Command, polls: u32) -> Result<u8, QueueError> {
         if self.state != State::Running {
             return Err(QueueError::State);
         }
@@ -186,33 +235,49 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
         }
         dma(self
             .memory
-            .write32(command + 12, NO_OP | self.command_cycle))?;
+            .write32(command + 12, request.control() | self.command_cycle))?;
         fence(Ordering::SeqCst);
         write(self.io, self.doorbell, 0)?;
 
-        self.wait_for_completion(self.device_base + command, polls)?;
+        let (code, slot) = self.wait_for_completion(self.device_base + command, polls)?;
         self.command_index += 1;
         if link {
             self.command_index = 0;
             self.command_cycle ^= CYCLE;
         }
+        let active = &mut self.active_slots[usize::from(slot)];
+        let result = match (request, code) {
+            (Command::NoOp, COMPLETION_SUCCESS) if slot == 0 => Ok(slot),
+            (Command::EnableSlot(_), COMPLETION_SUCCESS)
+                if slot != 0 && slot <= self.slot_limit && !*active =>
+            {
+                *active = true;
+                Ok(slot)
+            }
+            (Command::EnableSlot(_), COMPLETION_NO_SLOTS) if slot == 0 => Err(QueueError::NoSlots),
+            (Command::DisableSlot(expected), COMPLETION_SUCCESS) if slot == expected => {
+                *active = false;
+                Ok(slot)
+            }
+            _ => return Err(QueueError::BadCompletion),
+        };
         self.state = State::Running;
-        Ok(())
+        result
     }
 
-    fn wait_for_completion(&mut self, command: u64, polls: u32) -> Result<(), QueueError> {
+    fn wait_for_completion(&mut self, command: u64, polls: u32) -> Result<(u32, u8), QueueError> {
         let event = EVENT_RING + self.event_index * TRB_BYTES;
         for _ in 0..polls {
             let control = dma(self.memory.read32(event + 12))?;
             if control & CYCLE == self.event_cycle {
                 fence(Ordering::Acquire);
                 if (control >> 10) & 0x3f != COMMAND_COMPLETION
-                    || control >> 24 != 0
                     || dma(self.memory.read64(event))? != command
-                    || dma(self.memory.read32(event + 8))? >> 24 != COMPLETION_SUCCESS
                 {
                     return Err(QueueError::BadCompletion);
                 }
+                let code = dma(self.memory.read32(event + 8))? >> 24;
+                let slot = (control >> 24) as u8;
                 self.event_index += 1;
                 if self.event_index == RING_ENTRIES {
                     self.event_index = 0;
@@ -224,7 +289,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
                     self.interrupter + ERDP,
                     next_event | EVENT_HANDLER_BUSY,
                 )?;
-                return Ok(());
+                return Ok((code, slot));
             }
             if read(self.io, self.operational + USBSTS)? & (HALTED | NOT_READY | CONTROLLER_FAULTS)
                 != 0

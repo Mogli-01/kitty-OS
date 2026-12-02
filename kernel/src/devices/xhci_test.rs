@@ -47,8 +47,8 @@ pub(super) fn check() {
         Ok(registers) => {
             let caps = reset_check(&registers);
             assert_eq!(function.bus_master_enabled(), Ok(false));
-            check_root_ports(&registers, caps.max_ports);
-            check_command_queue(&registers, &mut function);
+            let slot_types = check_root_ports(&registers, caps.max_ports);
+            check_command_queue(&registers, &mut function, slot_types);
             Some(caps)
         }
         Err(BarError::Interrupts) => None,
@@ -77,7 +77,7 @@ pub(super) fn check() {
     }
 }
 
-fn check_root_ports(registers: &MmioRegion, ports: u8) {
+fn check_root_ports(registers: &MmioRegion, ports: u8) -> [u8; 2] {
     let protocols = match PortProtocols::read(registers, registers.len()) {
         Ok(protocols) => protocols,
         Err(error) => panic!("xHCI Supported Protocol capabilities rejected: {error:?}"),
@@ -86,9 +86,9 @@ fn check_root_ports(registers: &MmioRegion, ports: u8) {
     let mut connected = 0;
     let mut usb2 = 0;
     let mut usb3 = 0;
+    let mut slot_types = [0; 2];
     if let Err(error) = scan_ports(registers, registers.len(), |port| {
         scanned += 1;
-        connected += u8::from(port.connected);
         let Some(protocol) = protocols.for_port(port.number) else {
             panic!("xHCI root hub port has no protocol");
         };
@@ -97,6 +97,13 @@ fn check_root_ports(registers: &MmioRegion, ports: u8) {
             2 => usb2 += 1,
             3 if !port.connected => usb3 += 1,
             _ => panic!("unexpected protocol or fixture attachment on xHCI root hub"),
+        }
+        if port.connected {
+            let Some(slot_type) = slot_types.get_mut(connected) else {
+                panic!("unexpected device on the xHCI test controller");
+            };
+            *slot_type = protocol.slot_type;
+            connected += 1;
         }
     }) {
         panic!("xHCI root port scan failed: {error:?}");
@@ -110,9 +117,10 @@ fn check_root_ports(registers: &MmioRegion, ports: u8) {
     crate::console::debug_print(format_args!(
         "[xhci] root hub scan verified: {connected} of {scanned} ports connected\n"
     ));
+    slot_types
 }
 
-fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction) {
+fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, slot_types: [u8; 2]) {
     let dma_before = stats();
     let Ok(buffer) = function.alloc_dma(DMA_BYTES, DmaReach::Below4G) else {
         panic!("xHCI self-test could not allocate a DMA page");
@@ -133,6 +141,16 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction) {
         for _ in 0..NO_OPS {
             queue.no_op(POLLS)?;
         }
+        let [first_type, second_type] = slot_types;
+        let first = queue.enable_slot(first_type, POLLS)?;
+        let second = queue.enable_slot(second_type, POLLS)?;
+        queue.disable_slot(first, POLLS)?;
+        let reused = queue.enable_slot(first_type, POLLS)?;
+        if reused != first {
+            return Err(QueueError::BadCompletion);
+        }
+        queue.disable_slot(reused, POLLS)?;
+        queue.disable_slot(second, POLLS)?;
         Ok(())
     });
 
@@ -156,6 +174,9 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction) {
     assert_eq!(commands, Some(Ok(())), "xHCI command self-test failed");
     crate::console::debug_print(format_args!(
         "[xhci] {NO_OPS} No Op commands completed: command and event rings reused, DMA freed after reset\n"
+    ));
+    crate::console::debug_print(format_args!(
+        "[xhci] device slots verified: two enabled, one reused, both released\n"
     ));
 }
 

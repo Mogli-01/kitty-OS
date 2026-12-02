@@ -191,3 +191,70 @@ fn missing_or_mismatched_completions_prevent_further_submission() {
         assert_eq!(queue.stop(1), Ok(()));
     }
 }
+
+fn completion(queue: &mut CommandQueue<'_, Controller, Memory>, code: u32, slot: u8) {
+    let event = EVENT_RING + queue.event_index * TRB_BYTES;
+    let command = BASE + queue.command_index * TRB_BYTES;
+    assert_eq!(queue.memory.write64(event, command), Some(()));
+    assert_eq!(queue.memory.write32(event + 8, code << 24), Some(()));
+    assert_eq!(
+        queue.memory.write32(
+            event + 12,
+            (u32::from(slot) << 24) | (33 << 10) | queue.event_cycle
+        ),
+        Some(())
+    );
+}
+
+#[test]
+fn enables_releases_and_reuses_slots() {
+    let controller = Controller::default();
+    let mut queue = prepare(&controller);
+    assert_eq!(queue.start(1), Ok(()));
+    assert_eq!(queue.enable_slot(32, 1), Err(QueueError::InvalidSlotType));
+    assert_eq!(queue.disable_slot(0, 1), Err(QueueError::InvalidSlot));
+    assert_eq!(queue.disable_slot(3, 1), Err(QueueError::InvalidSlot));
+    assert_eq!(controller.doorbells.get(), 0);
+
+    completion(&mut queue, 1, 3);
+    assert_eq!(queue.enable_slot(5, 1), Ok(3));
+    assert_eq!(queue.memory.read32(12), Some((5 << 16) | (9 << 10) | 1));
+    completion(&mut queue, 1, 3);
+    assert_eq!(queue.disable_slot(3, 1), Ok(()));
+    assert_eq!(queue.memory.read32(28), Some((3 << 24) | (10 << 10) | 1));
+    assert_eq!(queue.disable_slot(3, 1), Err(QueueError::InvalidSlot));
+    assert_eq!(controller.doorbells.get(), 2);
+    completion(&mut queue, 1, 3);
+    assert_eq!(queue.enable_slot(5, 1), Ok(3));
+}
+
+#[test]
+fn slot_exhaustion_preserves_command_order() {
+    let controller = Controller::default();
+    let mut queue = prepare(&controller);
+    assert_eq!(queue.start(1), Ok(()));
+    completion(&mut queue, 9, 0);
+    assert_eq!(queue.enable_slot(0, 1), Err(QueueError::NoSlots));
+    completion(&mut queue, 1, 1);
+    assert_eq!(queue.enable_slot(0, 1), Ok(1));
+}
+
+#[test]
+fn rejects_invalid_duplicate_and_mismatched_slot_completions() {
+    for (allocate, returned) in [(true, 0), (true, 1), (true, 65), (false, 2)] {
+        let controller = Controller::default();
+        let mut queue = prepare(&controller);
+        assert_eq!(queue.start(1), Ok(()));
+        completion(&mut queue, 1, 1);
+        assert_eq!(queue.enable_slot(0, 1), Ok(1));
+        completion(&mut queue, 1, returned);
+        let result = if allocate {
+            queue.enable_slot(0, 1).map(|_| ())
+        } else {
+            queue.disable_slot(1, 1)
+        };
+        assert_eq!(result, Err(QueueError::BadCompletion));
+        assert_eq!(queue.no_op(1), Err(QueueError::State));
+        assert_eq!(controller.doorbells.get(), 2);
+    }
+}
