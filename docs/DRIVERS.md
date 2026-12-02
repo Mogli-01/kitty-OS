@@ -324,8 +324,11 @@ ultrapassem a janela concedida. Expõe ainda o tamanho dos contextos e o
 suporte de endereços de 64 bits.
 
 A leitura usa apenas o cabeçalho e pode correr antes de habilitar o
-controlador. A inicialização, as filas de transferência e a entrega de
-eventos USB ao sistema continuam pendentes.
+controlador. Depois da transferência de controlo do firmware, o driver
+pode parar e reiniciar o controlador com o bus mastering desativado.
+`halt_and_reset` espera pelo fim da paragem e do reset, com um limite
+de leituras em cada etapa. Em caso de erro a inicialização termina com
+DMA desativado.
 
 ```sh
 cargo test -p kitty-xhci --locked
@@ -335,5 +338,7 @@ cargo build -p kitty-xhci --target x86_64-unknown-none --release --locked
 
 O autoteste `selftest-xhci-pci` procura a classe PCI xHCI em QEMU.
 Confirma a leitura do BAR0 do controlador NEC emulado e verifica
-que o núcleo recusa esse BAR quando contém a tabela MSI-X. Ambos
-os ensaios verificam que o bus mastering está desativado.
+que o núcleo recusa esse BAR quando contém a tabela MSI-X. No ensaio
+com acesso ao BAR, o reset limpa a configuração de slots após o teste
+ativar um slot. Ambos os ensaios verificam que o bus mastering está
+desativado.
