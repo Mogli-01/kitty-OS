@@ -67,6 +67,7 @@ dependencies = [
  "kitty-storage",
  "kitty-uart",
  "kitty-vfs",
+ "kitty-xhci",
  "limine",
 ]
 

@@ -87,6 +87,7 @@ selftest-ps2-keyboard = ["selftest-ps2-input"]
 # Checks the known file and directory in the xtask initrd fixture.
 selftest-initrd = []
 selftest-pci-enumeration = []
+selftest-xhci-pci = ["dep:kitty-xhci"]
 selftest-ahci-identify = ["selftest-pci-claim", "dep:kitty-ahci"]
 selftest-ahci-read = ["dep:kitty-ahci"]
 selftest-ahci-storage = ["selftest-ahci-read", "dep:kitty-storage", "dep:kitty-fat32"]
@@ -115,6 +116,7 @@ kitty-pci = { path = "../drivers/pci" }
 kitty-pit = { path = "../drivers/pit" }
 kitty-ps2 = { path = "../drivers/ps2" }
 kitty-uart = { path = "../drivers/uart" }
+kitty-xhci = { path = "../drivers/xhci", optional = true }
 kitty-vfs = { path = "../fs/vfs" }
 kitty-fat32 = { path = "../fs/fat32", optional = true }
 kitty-storage = { path = "../fs/storage", optional = true }
