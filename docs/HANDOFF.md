@@ -3906,3 +3906,14 @@ Formato:
   da shell com Pantufa e do exemplo DISPLAY em QEMU BIOS e UEFI.
 - **Integração** — novos empacotadores usam `initrd::stage_executable`.
   O comando `cargo xtask sign` continua disponível para arquivos manuais.
+
+### [2026-12-02] — CODEX (revisão dos ELF assinados no initrd, #203)
+
+- **Feito** — o empacotamento volta a tentar a criação exclusiva quando
+  encontra um temporário de uma execução interrompida. O nome inclui
+  a extensão completa do destino para distinguir executáveis com o
+  mesmo nome base.
+- **Validação** — 26 testes do `xtask`, fmt, Clippy, shell em QEMU BIOS
+  e DISPLAY em QEMU UEFI. O teste de regressão confirma que o destino
+  sobrevive a uma falha de assinatura e que o temporário anterior fica
+  intacto nas duas tentativas.

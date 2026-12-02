@@ -1,8 +1,8 @@
 //! Validates the optional boot module before staging the boot media.
 
 use std::fs::{self, File};
-use std::io::Read;
-use std::path::Path;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 
 use kitty_vfs::InitrdFs;
 
@@ -10,6 +10,7 @@ use crate::{LIMINE_CONF, Result};
 
 // Match the kernel module limit documented in docs/INTERFACES.md.
 const MAX_INITRD_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_STAGING_ATTEMPTS: u8 = 64;
 
 pub(crate) fn load(path: &Path) -> Result<Vec<u8>> {
     let file_error = |e: std::io::Error| format!("reading initrd {}: {e}", path.display());
@@ -56,13 +57,8 @@ fn stage_with(
     let source_error = |error| format!("reading {}: {error}", source.display());
     let mut input = File::open(source).map_err(source_error)?;
     let permissions = input.metadata().map_err(source_error)?.permissions();
-    let temporary = destination.with_extension(format!("signed-{}.tmp", std::process::id()));
     let file_error = |error| format!("staging {}: {error}", destination.display());
-    let mut output = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(file_error)?;
+    let (temporary, mut output) = open_staging_file(destination).map_err(file_error)?;
     let result = (|| {
         std::io::copy(&mut input, &mut output).map_err(file_error)?;
         drop(output);
@@ -74,6 +70,31 @@ fn stage_with(
         let _ = fs::remove_file(temporary);
     }
     result
+}
+
+fn staging_path(destination: &Path, attempt: u8) -> PathBuf {
+    let mut name = destination.as_os_str().to_os_string();
+    name.push(format!(".signed-{}-{attempt}.tmp", std::process::id()));
+    name.into()
+}
+
+fn open_staging_file(destination: &Path) -> io::Result<(PathBuf, File)> {
+    for attempt in 0..MAX_STAGING_ATTEMPTS {
+        let path = staging_path(destination, attempt);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no unused temporary executable path",
+    ))
 }
 
 pub(crate) fn limine_config(with_initrd: bool) -> String {
@@ -106,8 +127,10 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let source = dir.join("program");
         let destination = dir.join("init");
+        let stale = staging_path(&destination, 0);
         fs::write(&source, b"source").unwrap();
         fs::write(&destination, b"previous").unwrap();
+        fs::write(&stale, b"interrupted staging").unwrap();
 
         let rejected = stage_with(&source, &destination, |temporary| {
             assert_eq!(fs::read(temporary).unwrap(), b"source");
@@ -122,7 +145,8 @@ mod tests {
         .unwrap();
         assert_eq!(fs::read(&destination).unwrap(), b"signed");
         assert_eq!(fs::read(&source).unwrap(), b"source");
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        assert_eq!(fs::read(&stale).unwrap(), b"interrupted staging");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
         fs::remove_dir_all(dir).unwrap();
     }
 }
