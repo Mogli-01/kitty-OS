@@ -1343,9 +1343,10 @@ devolve E_IO numa leitura falhada e só entrega ao loader uma imagem
 completa; o validador ELF e as permissões EXEC mantêm-se.
 
 O VFS recebe um `devices::storage::Disk` com geometria e leituras por
-sector. A seleção continua a preferir virtio. O ensaio
-`selftest-ahci-disk-fs` instala um disco AHCI de 512 bytes por sector
-quando não há virtio e executa o mesmo caminho de montagem e handles.
+sector. A seleção prefere virtio. Com a feature opt-in `ahci-disk-fs`,
+se não houver virtio, o núcleo procura um disco SATA ATA com sectores de
+512 bytes e tenta a mesma montagem só de leitura. `selftest-ahci-disk-fs`
+inclui esta feature e testa os handles e a revogação em Ring 3.
 O controlador conserva o seu BAR, a posse PCI e o buffer DMA enquanto
 o disco está publicado. O shutdown retira a capacidade antes de parar
 os motores e libertar a memória. Um handle antigo fica sem I/O e

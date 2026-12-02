@@ -13,9 +13,9 @@
 //! crate-level lint. See docs/INTERFACES.md ("Interrupções (Fase 4)").
 
 #![forbid(unsafe_code)]
-#[cfg(feature = "selftest-ahci-disk-fs")]
+#[cfg(feature = "ahci-disk-fs")]
 mod ahci_block;
-#[cfg(any(feature = "selftest-ahci-read", feature = "selftest-ahci-disk-fs"))]
+#[cfg(any(feature = "selftest-ahci-read", feature = "ahci-disk-fs"))]
 mod ahci_probe;
 #[cfg(feature = "selftest-ahci-read")]
 mod ahci_test;
@@ -111,7 +111,7 @@ pub fn init(_platform: &Platform<'_>) {
     init_scheduler_timer();
     ps2::init();
     uart::init();
-    #[cfg(feature = "selftest-ahci-disk-fs")]
+    #[cfg(feature = "ahci-disk-fs")]
     if virtio_block::disk().is_none() {
         match ahci_block::install() {
             Ok(()) => crate::kprintln!("[storage] AHCI read-only controller ready"),
@@ -119,7 +119,7 @@ pub fn init(_platform: &Platform<'_>) {
         }
     }
     #[cfg(feature = "selftest-ahci-read")]
-    if !cfg!(feature = "selftest-ahci-disk-fs") {
+    if !cfg!(feature = "ahci-disk-fs") {
         ahci_test::check();
     }
     #[cfg(all(feature = "qemu-exit", feature = "selftest-xhci-pci"))]
