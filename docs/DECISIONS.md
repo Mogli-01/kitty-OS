@@ -2022,3 +2022,18 @@ O kernel só vai correr programas assinados com a chave da sua própria build.
   - **Recusa imposta pelo tipo:** `VerifiedImage` só sai de `signed::verify_trusted` ou de `VerifiedImage::kernel_built` (visível só em `proc`, para as imagens que os autotestes constroem no kernel). O `spawn_test_from_kernel` passou a ser só de `proc`.
   - **Ordem no `read_executable`:** primeiro os 80 bytes do fim (um ficheiro sem trailer é recusado sem alocar), depois o ficheiro todo para um buffer do kernel, e a verificação e o loader usam esse mesmo buffer.
   - **Custo:** um programa sem trailer custa uma leitura de 80 bytes. Um programa com trailer custa a cópia (já existia), o SHA-512 e uma verificação Ed25519.
+
+### D-158 — Descodificar relatórios USB HID boot na Fase 11 (2026-12-01, CODEX)
+
+O crate interno `kitty-usb-hid` trata dos relatórios boot de teclado e
+rato, sem dependências nem `unsafe`. A separação permite validar os
+relatórios no host e em Miri antes de ligar um controlador USB. A
+enumeração, a seleção do protocolo boot, o transporte e a tradução
+para INPUT ficam nas camadas que comunicam com o dispositivo.
+
+O teclado compara as teclas e os modificadores com o último relatório
+válido. A ordem ou duplicação de usages no array não gera eventos.
+Rollover e relatórios inválidos conservam o estado anterior e a
+desligação física permite largar as teclas desse estado.
+
+Referência [USB HID 1.11, apêndice B](https://www.usb.org/document-library/device-class-definition-hid-111).

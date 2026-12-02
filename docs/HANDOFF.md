@@ -3904,3 +3904,24 @@ Formato:
   euro e chaveta por AltGr, além da composição de acentos e da edição.
 - **Integração** — USB HID continua por implementar. O teste usa teclado
   PS/2 em QEMU e percorre a tradução, a consola e a shell reais.
+
+### [2026-12-01] — CODEX (Fase 11, relatórios USB HID boot)
+
+- **Feito** — descodificação de teclado e rato no crate interno
+  `kitty-usb-hid`. O teclado distingue teclas e modificadores, guarda
+  o último estado válido e fornece os eventos de libertação ao desligar.
+- **Validação** — testes host e Miri, Clippy do crate e build
+  `x86_64-unknown-none`. A CI usa a mesma matriz dos drivers de input.
+- **Integração** — assenta no #192. Faltam o transporte USB, a enumeração
+  e a entrega dos eventos ao objeto INPUT.
+
+### [2026-12-01] — CODEX (Fase 11, descritores USB HID)
+
+- **Feito** — identifica interfaces boot de teclado e rato, o valor
+  de configuração, o endpoint interrupt IN e o descritor HID.
+  Verifica os comprimentos e mantém os descritores separados por
+  interface e configuração alternativa.
+- **Validação** — testes host e Miri, Clippy do crate e build
+  `x86_64-unknown-none`.
+- **Integração** — assenta no #195. O controlador ainda precisa pedir os
+  descritores, selecionar configuração e protocolo e entregar INPUT.
