@@ -3917,3 +3917,352 @@ Formato:
   e DISPLAY em QEMU UEFI. O teste de regressão confirma que o destino
   sobrevive a uma falha de assinatura e que o temporário anterior fica
   intacto nas duas tentativas.
+
+### [2026-12-01] — CODEX (regressões das Fases 6 a 9)
+
+- **Feito** — #172 integrado e #164 encerrada. O runner passa a verificar
+  o teste de regressão dos checkpoints FAT32 no host e os marcadores de
+  isolamento Ring 3, direitos, ELF, spawn e ASLR em QEMU.
+- **Integração** — a validação defensiva acrescenta cobertura ao runner.
+  A ronda de revisão da área do núcleo continua em aberto.
+
+### [2026-12-02] — CODEX (Fases 6–9, revisão defensiva)
+
+- **Feito** — runner com BIOS e UEFI, quatro CPUs e confirmação de
+  proteções de memória, isolamento de processos, RNG e invalidação
+  do TLB. Um ensaio UEFI passa pela posse PCI, DMA e MSI.
+- **Validação** — quatro checks do manifesto, fmt, Clippy e dois
+  arranques com RDSEED e RDRAND desativados.
+- **Pendências** — issue #216 para corrigir o esgotamento da geração
+  de handles no núcleo e acrescentar a regressão específica.
+
+### [2026-12-01] — CODEX (Fase 9, VFS sobre AHCI)
+
+- **Feito** — o VFS monta a partir de uma capacidade de disco
+  independente do transporte. Virtio conserva prioridade e o ensaio
+  AHCI publica um controlador retido até à paragem.
+- **Validação** — BIOS e UEFI release com quatro CPUs montaram GPT/FAT32
+  em SATA, leram por handles em Ring 3 e verificaram revogação e
+  libertação DMA. O ensaio virtio existente também passou em UEFI.
+  Com QEMU 8.2.2 e OVMF com imagem de variáveis, o teste UEFI deixa
+  o firmware enumerar o SATA secundário antes de arrancar pelo NVMe.
+- **Integração** — o controlador AHCI é ativado pelo ensaio
+  `selftest-ahci-disk-fs`. A seleção em hardware real e o controlador
+  NVMe continuam pendentes.
+
+### [2026-12-02] — CODEX (Fase 9, geometria NVMe)
+
+- **Feito** — parser do Identify Namespace que valida a geometria,
+  distingue formatos LBA legados e estendidos e recusa setores com
+  metadados ou informação de proteção.
+- **Validação** — cinco testes no host e em Miri, Clippy, fmt e
+  compilação para `x86_64-unknown-none`.
+- **Pendências** — acesso aos registos pela posse PCI (#194), filas de
+  comandos e ensaios de leitura através do VFS.
+
+### [2026-12-01] — CODEX (Fase 11, capacidades xHCI)
+
+- **Feito** — leitura do cabeçalho xHCI através de `RegisterBlock`.
+  Valida os três intervalos MMIO com base nas contagens anunciadas
+  pelo controlador. O acesso é de leitura e limitado ao cabeçalho.
+- **Validação** — testes host e Miri, Clippy do workspace e compilação
+  para `x86_64-unknown-none`. A amostra de teste vem do BAR0 do
+  controlador xHCI emulado pelo QEMU 10.0.13.
+- **Próximo passo** — ligar a descoberta à posse PCI e inicializar
+  as filas do controlador antes de enumerar dispositivos USB.
+
+### [2026-12-01] — CODEX (Fase 11, ensaio PCI do xHCI)
+
+- **Feito** — o autoteste descobre o controlador pela classe PCI,
+  obtém a posse da função e lê as capacidades através do BAR0.
+- **Validação** — em QEMU 8.2.2, BIOS e UEFI, o controlador NEC
+  emulado expôs a geometria esperada com MSI-X desligado. Com MSI-X
+  ligado, o núcleo recusou o BAR0. Ambos os casos verificam que o
+  bus mastering está desativado.
+- **Pendências** — inicialização e filas de transferência. O acesso
+  ao BAR partilhado com a tabela MSI-X depende da interface em #194.
+
+### [2026-12-01] — CODEX (Fase 11, paragem e reset do xHCI)
+
+- **Feito** — paragem e reset com leitura limitada em cada etapa.
+  Só o estado parado e pronto permite avançar para a configuração.
+- **Validação** — 9 testes no host e em Miri. Em QEMU 8.2.2, BIOS e UEFI,
+  o reset limpou a configuração de slots do controlador NEC emulado.
+  O ensaio mantém a recusa do BAR partilhado com MSI-X e verifica o
+  bus mastering desativado em ambos os casos.
+- **Pendências** — transferência de controlo pelo firmware e filas DMA.
+
+### [2026-12-01] — CODEX (Fase 11, posse do xHCI)
+
+- **Feito** — validação da lista de capacidades estendidas e pedido
+  de transferência pela capacidade USB Legacy Support. Após cedência,
+  desativa os SMIs e confirma o estado por releitura.
+- **Validação** — 17 testes no host e em Miri, incluindo firmware simulado
+  que recusa a cedência e um controlador que mantém os SMIs ativos.
+  Em QEMU 8.2.2, BIOS e UEFI, o NEC emulado confirma o percurso sem
+  suporte legado até ao reset, com bus mastering desativado.
+- **Pendências** — testar a transferência em hardware e preparar as
+  filas DMA.
+
+### [2026-12-01] — CODEX (Fase 11, filas xHCI)
+
+- **Feito** — uma página DMA contém as filas de comandos e eventos,
+  a tabela de segmentos e os apontadores para contextos. O autoteste
+  confirma 48 conclusões No Op e liberta a página após paragem e reset.
+- **Validação** — 20 testes no host e em Miri. Os ensaios BIOS/UEFI em
+  QEMU 8.2.2 cobrem a reutilização das filas e a recusa do BAR com
+  MSI-X. O endereço da tabela de eventos é publicado após ativação
+  do bus mastering para permitir a leitura da tabela em estado parado.
+- **Pendências** — enumeração USB, tratamento de eventos de porta,
+  scratchpads e ensaios físicos.
+
+### [2026-12-01] — CODEX (Fase 11, estado das portas xHCI)
+
+- **Feito** — leitura do estado das portas anunciadas pelo controlador.
+  Expõe a ligação, ativação e o identificador de velocidade disponível.
+- **Validação** — 22 testes no host e em Miri. Em BIOS e UEFI, o QEMU
+  8.2.2 reporta duas ligações entre cinco portas com teclado e rato USB
+  emulados. Os 48 comandos No Op e a revogação do DMA continuam a passar.
+- **Pendências** — capacidades de protocolo, reset de porta, enumeração
+  e entrega de eventos HID ao sistema.
+
+### [2026-12-01] — CODEX (Fase 11, protocolos das portas xHCI)
+
+- **Feito** — associação de cada porta ao protocolo e ao tipo de slot
+  anunciado pelo controlador. A leitura partilha a validação da lista
+  de capacidades estendidas com a transferência de posse.
+- **Validação** — 25 testes no host e em Miri. Em BIOS e UEFI, o QEMU
+  8.2.2 distingue três portas USB 2 de duas USB 3 e confirma ambas as
+  ligações em USB 2.
+- **Pendências** — descodificação da velocidade, reset das portas,
+  atribuição de slots e enumeração.
+
+### [2026-12-01] — CODEX (Fase 11, slots xHCI)
+
+- **Feito** — comandos Enable Slot e Disable Slot, com tipos anunciados
+  pelo protocolo, validação do identificador devolvido e registo dos
+  slots atribuídos. Um controlador sem slots livres pode continuar a
+  aceitar outros comandos.
+- **Validação** — 28 testes no host e em Miri. Em BIOS e UEFI, o QEMU
+  8.2.2 atribuiu dois slots e reutilizou um depois de o libertar. O
+  ensaio conserva os 48 comandos No Op e a revogação do DMA.
+- **Pendências** — reset de portas, contextos de dispositivo e
+  comando Address Device.
+
+### [2026-12-01] — CODEX (Fase 11, reset das portas USB 2)
+
+- **Feito** — reset após validação do protocolo e da ligação. A fila
+  cruza a conclusão no registo com um evento da mesma porta e guarda
+  as notificações de outras portas.
+- **Validação** — 32 testes no host e em Miri. Em BIOS e UEFI, o QEMU
+  8.2.2 confirmou dois resets com porta ativa e evento correspondente.
+  Continuam a passar os comandos No Op, a gestão de slots, a devolução
+  da página DMA e a proteção do BAR com MSI-X.
+- **Pendências** — usar os tempos USB de estabilização e recuperação
+  na enumeração, descodificar a velocidade e endereçar dispositivos.
+
+### [2026-12-01] — CODEX (Fase 10, leitor TrueType)
+
+- **Feito** — `kitty-gfx` lê as tabelas de fontes TrueType e resolve
+  caracteres Unicode, incluindo fora do BMP. Verifica os offsets dos
+  glifos, devolve as caixas de limites e preserva o contorno original.
+- **Validação** — testes host e Miri, Clippy, alvo freestanding e
+  fuzzing do leitor com AddressSanitizer.
+- **Integração** — faltam a descodificação dos pontos e o desenho no
+  framebuffer. O leitor não executa instruções de hinting.
+
+### [2026-12-01] — CODEX (Fase 10, rasterização TrueType)
+
+- **Feito** — contornos simples TrueType desenhados no Canvas BGRA
+  com escala, linha de base, recorte, curvas quadráticas e vazios.
+  Uma falha de formato ou de capacidade deixa a superfície intacta.
+- **Validação** — testes host e Miri, Clippy do crate e alvo
+  freestanding. O alvo de fuzzing passou a exercitar o desenho.
+- **Integração** — assenta no #197. Faltam glifos compostos e
+  as métricas horizontais para desenhar sequências de texto.
+
+### [2026-12-01] — CODEX (Fase 10, glifos compostos)
+
+- **Feito** — desenho de componentes TrueType com deslocamento e
+  transformação, mais avanço e margem esquerda das métricas horizontais.
+  O rasterizador limita a expansão dos componentes.
+- **Validação** — testes host e Miri, Clippy, alvo freestanding e
+  AddressSanitizer. Open Sans e osifont desenharam texto com cedilha,
+  til, circunflexo, diérese e euro.
+- **Integração** — assenta no #198. O alinhamento de componentes por
+  índices de ponto é recusado. A chamada de desenho está disponível em
+  `kitty-gfx` e a integração com a interface gráfica fica pendente.
+
+### [2026-12-01] — CODEX (Fase 11, consola PT-PT)
+
+- **Feito** — o roadmap regista a integração já publicada do rato PS/2
+  e do layout ISO PT-PT. O teste da shell em Ring 3 verifica cedilha,
+  euro e chaveta por AltGr, além da composição de acentos e da edição.
+- **Integração** — USB HID continua por implementar. O teste usa teclado
+  PS/2 em QEMU e percorre a tradução, a consola e a shell reais.
+
+### [2026-12-01] — CODEX (Fase 11, relatórios USB HID boot)
+
+- **Feito** — descodificação de teclado e rato no crate interno
+  `kitty-usb-hid`. O teclado distingue teclas e modificadores, guarda
+  o último estado válido e fornece os eventos de libertação ao desligar.
+- **Validação** — testes host e Miri, Clippy do crate e build
+  `x86_64-unknown-none`. A CI usa a mesma matriz dos drivers de input.
+- **Integração** — assenta no #192. Faltam o transporte USB, a enumeração
+  e a entrega dos eventos ao objeto INPUT.
+
+### [2026-12-01] — CODEX (Fase 11, descritores USB HID)
+
+- **Feito** — identifica interfaces boot de teclado e rato, o valor
+  de configuração, o endpoint interrupt IN e o descritor HID.
+  Verifica os comprimentos e mantém os descritores separados por
+  interface e configuração alternativa.
+- **Validação** — testes host e Miri, Clippy do crate e build
+  `x86_64-unknown-none`.
+- **Integração** — assenta no #195. O controlador ainda precisa pedir os
+  descritores, selecionar configuração e protocolo e entregar INPUT.
+
+### [2026-11-30] — CODEX (API de memória partilhada em user space)
+
+- **Feito** — `kitty-syscall` expõe `mem_create`, `mem_map`, `mem_unmap`
+  e `mem_size`, com `MemoryAccess` e `MEMORY_KIND`. As assinaturas seguem
+  a D-074. O mapeamento devolve o endereço base e preserva a gestão
+  explícita do tempo de vida; a biblioteca não cria referências para
+  memória que pode ser modificada por outro processo.
+- **Validação local** — fmt e Clippy do workspace passaram. O Clippy
+  também verificou a biblioteca e a shell com `init-image` no alvo
+  `x86_64-unknown-none`. QEMU fica por validar na CI.
+- **Integração** — ramo `codex/memory-syscall-wrappers` baseado em main.
+  Seguem-se os wrappers de canais após estabilizar a interface do #162.
+- **Proteções de segurança alteradas** — zero alterações no kernel,
+  na ABI, nas permissões ou nos blocos `unsafe`.
+
+### [2026-11-30] — CODEX (canais IPC em user space)
+
+- **Feito** — `kitty-syscall` expõe as chamadas 19–21 com grants
+  tipados, modo de receção explícito e os prefixos escritos nos
+  buffers recebidos. Os argumentos passam pelo stub x86-64 existente.
+- **Validação** — fmt e Clippy do alvo `x86_64-unknown-none`. Um
+  executável Rust em Ring 3 criou canais, enviou bytes e transferiu
+  um handle com direitos reduzidos. Verificou a receção não bloqueante
+  e o fecho em UEFI debug e BIOS release com quatro CPUs.
+- **Integração** — assenta no #175. O kernel conserva a validação de
+  autoridade. O chamador passa a deter os handles recebidos.
+
+### [2026-12-01] — CODEX (Fase 12, casos gerados para IPC)
+
+- **Feito** — `cargo xtask test-ipc` corre 256 casos reproduzíveis
+  num programa assinado em Ring 3. Cobre a fila, a transferência
+  de MEMORY, o tamanho arredondado, os direitos, os mapeamentos e
+  a retenção da mensagem quando a receção tem espaço insuficiente.
+- **Integração** — assenta no #179, que agora usa a base do #169.
+  A CI corre o teste em BIOS e UEFI release com quatro CPUs.
+- **Proteções de segurança alteradas** — nenhum código do kernel
+  foi alterado. O teste usa a mesma ABI que as aplicações.
+
+### [2026-11-30] — CODEX (espera e relógio em user space)
+
+- **Feito** — `kitty-syscall` documenta o relógio monotónico em
+  nanossegundos e expõe `object_wait` com timeout tipado e máscara
+  de prontidão validada. Uma duração finita nunca se confunde com
+  o valor reservado para esperar sem limite.
+- **Validação** — os testes host cobrem arredondamento e os extremos
+  da máscara. Fmt e Clippy no host e no alvo freestanding passaram.
+  Um executável Rust em Ring 3 verificou polling, bit 31 e intervalo
+  monotónico em UEFI debug e BIOS release com quatro CPUs.
+- **Integração** — assenta no #173. Os testes host ficam ligados à CI.
+
+### [2026-11-30] — CODEX (descodificação D-077)
+
+- **Feito** — `kitty_gfx::window_protocol` descodifica as mensagens de
+  controlo e os pedidos da aplicação com tipos separados, sem alocações.
+  Valida o tamanho exato, a versão, a quantidade de handles, os slots,
+  os campos reservados, os retângulos e o texto permitido.
+- **Validação local** — 43 testes no host e 43 em Miri. Fmt, Clippy do
+  workspace e Clippy de `kitty-gfx` no alvo `x86_64-unknown-none`
+  passaram. O alvo de fuzzing executou 2 167 613 casos com
+  AddressSanitizer e fica ligado ao workflow de gráficos.
+- **Integração** — ramo `codex/fase13-window-protocol` baseado na
+  especificação do #166. O #162 precisa de revisão na transferência de
+  INPUT: o caminho por canal não implementa a limpeza da fila prevista
+  no contrato de troca de dono. O #163 depende do #162. O #167 tinha
+  quatro checks QEMU em debug com falha.
+- **Próximo passo** — codificar pedidos e eventos e ligar o protocolo
+  ao compositor quando a interface de canais estiver pronta. O
+  compositor fica responsável por validar os direitos e o tipo de cada
+  handle, impor a ordem do HELLO e gerir janelas e buffers.
+- **Proteções de segurança alteradas** — validação do formato antes de
+  aplicar pedidos. Sem dependências ou blocos `unsafe` novos.
+
+### [2026-11-30] — CODEX (codec D-077)
+
+- **Feito** — codificação de controlo e pedidos e codificação e
+  descodificação das respostas e eventos do compositor. Os tipos
+  representam slots, estados de teclas e motivos de rejeição.
+  As respostas conservam o serial e os eventos espontâneos usam zero.
+- **Validação** — 46 testes de `kitty-gfx` no host e 46 em Miri.
+  Fmt e Clippy no host e em `x86_64-unknown-none`. O fuzzing de ida
+  e volta executou 1 905 287 casos com AddressSanitizer.
+- **Integração** — assenta no #168. O codec trabalha sem alocações e
+  não altera a ABI do kernel. Segue-se ligar o estado das sessões
+  ao transporte e ao compositor.
+
+### [2026-11-30] — CODEX (sessões e IDs de janela)
+
+- **Feito** — a sessão do cliente exige um `HELLO` inicial e devolve
+  `WELCOME` com o serial do pedido. A tabela guarda quatro janelas.
+  Os identificadores têm geração por slot e um slot esgotado é retirado
+  de circulação. O compositor pode recolher os recursos ao fechar a sessão.
+- **Validação** — 49 testes de `kitty-gfx` no host e 49 em Miri.
+  Passaram Fmt, Clippy no host e no alvo freestanding. Um executável
+  Rust em Ring 3 trocou `HELLO`, `WELCOME`, `CREATE_WINDOW` e
+  `WINDOW` por um canal real em QEMU UEFI debug e BIOS release.
+- **Integração** — assenta no #177. A tabela já pode ser usada pelo
+  compositor. Faltam o desenho, a gestão de buffers e o encaminhamento
+  dos eventos de input.
+
+### [2026-12-01] — CODEX (buffers D-077)
+
+- **Feito** — os slots de janela acumulam dano por buffer, recortam
+  os retângulos ao tamanho real e devolvem o slot anterior para
+  `RELEASE` quando a nova imagem é apresentada. A sessão verifica
+  o tamanho arredondado e permite até quatro mapeamentos por cliente.
+- **Validação** — testes host e Miri cobrem limites, substituição
+  antes do mapeamento, falha a mapear, dois slots pendentes e
+  atualizações do buffer apresentado.
+- **Integração** — assenta no #180. O transporte ainda tem de validar
+  o tipo MEMORY e os direitos READ|MAP e fornecer mapeamentos só de
+  leitura. A composição e a ligação ao DISPLAY continuam pendentes.
+  Qualquer executável novo no initrd segue a assinatura D-084 (#188).
+
+### [2026-12-01] — CODEX (geometria das janelas D-077)
+
+- **Feito** — posiciona o conteúdo e a decoração abaixo da barra de
+  topo, reserva largura para o nome confiável e aplica o limite de
+  16 MiB. A resposta `WINDOW` coincide com o tamanho dos buffers.
+- **Validação** — testes host e Miri cobrem um ecrã reduzido, valores
+  extremos e a ligação entre geometria, resposta e `ATTACH_BUFFER`.
+- **Integração** — assenta no #189. O compositor ainda precisa medir
+  e desenhar o nome confiável e aplicar a geometria no framebuffer.
+
+### [2026-12-01] — CODEX (fila de eventos D-077)
+
+- **Feito** — fila ordenada de 32 mensagens, contrapressão enquanto
+  houver respostas, fusão de movimentos consecutivos e notificações
+  por geração de janela. Um envio falhado conserva o evento.
+- **Validação** — testes host e Miri cobrem fila cheia, retry, ordem,
+  mudanças de botões e destruição da janela.
+- **Integração** — segue o PR de geometria na série da Fase 13.
+  O transporte fornece o envio não bloqueante e encerra o canal
+  quando a sessão fecha.
+
+### [2026-12-02] — CODEX (integração dos PRs revistos)
+
+- **Feito** — o #203 entrou em `main`. A integração conserva os commits
+  dos 23 PRs restantes, incluindo as séries dependentes de xHCI,
+  TrueType, IPC e compositor. As resoluções preservam os dois percursos
+  de arranque AHCI/xHCI e os dois alvos de fuzzing gráficos.
+- **Validação** — o `test-ipc` usa o mesmo empacotamento assinado que
+  a shell e DISPLAY. A CI verifica a revisão integrada em BIOS e UEFI.
+- **Pendências** — os ensaios físicos e o transporte de produção para
+  NVMe e USB permanecem no roadmap.

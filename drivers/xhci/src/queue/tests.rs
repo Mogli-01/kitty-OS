@@ -1,0 +1,307 @@
+use core::cell::Cell;
+
+use super::*;
+
+const BASE: u64 = 0x0010_0000;
+const WINDOW: u64 = 0x4000;
+
+#[derive(Default)]
+struct Controller {
+    scratchpads: u32,
+    command: Cell<u32>,
+    writes: Cell<usize>,
+    table: Cell<u32>,
+    dequeue: Cell<u32>,
+    doorbells: Cell<usize>,
+}
+
+impl RegisterBlock for Controller {
+    fn read32(&self, offset: u64) -> Option<u32> {
+        Some(match offset {
+            0x00 => 0x0100_0040,
+            0x04 => 0x0500_1040,
+            0x08 => self.scratchpads,
+            0x10 => 1,
+            0x14 => 0x2000,
+            0x18 => 0x1000,
+            0x40 => self.command.get(),
+            0x44 if self.command.get() & RUN == 0 => HALTED,
+            0x48 => 1,
+            _ => 0,
+        })
+    }
+
+    fn write32(&self, offset: u64, value: u32) -> Option<()> {
+        self.writes.set(self.writes.get() + 1);
+        match offset {
+            0x40 => self.command.set(value),
+            0x1030 => self.table.set(value),
+            0x1038 => self.dequeue.set(value),
+            0x2000 => self.doorbells.set(self.doorbells.get() + 1),
+            _ => {}
+        }
+        Some(())
+    }
+
+    fn read64(&self, _: u64) -> Option<u64> {
+        panic!("unexpected 64-bit MMIO read");
+    }
+
+    fn write64(&self, _: u64, value: u64) -> Option<()> {
+        panic!("unexpected 64-bit MMIO write of {value}");
+    }
+}
+
+struct Memory {
+    address: u64,
+    words: [u64; DMA_BYTES as usize / 8],
+}
+
+impl Memory {
+    fn new(address: u64) -> Self {
+        Self {
+            address,
+            words: [u64::MAX; DMA_BYTES as usize / 8],
+        }
+    }
+}
+
+impl DmaMemory for Memory {
+    fn len(&self) -> u64 {
+        DMA_BYTES
+    }
+
+    fn device_address(&self, offset: u64) -> Option<u64> {
+        (offset < self.len()).then_some(self.address + offset)
+    }
+
+    fn read8(&self, _: u64) -> Option<u8> {
+        None
+    }
+
+    fn read16(&self, _: u64) -> Option<u16> {
+        None
+    }
+
+    fn read32(&self, offset: u64) -> Option<u32> {
+        let shift = (offset % 8) * 8;
+        Some((self.read64(offset & !7)? >> shift) as u32)
+    }
+
+    fn read64(&self, offset: u64) -> Option<u64> {
+        self.words.get((offset / 8) as usize).copied()
+    }
+
+    fn write8(&mut self, _: u64, _: u8) -> Option<()> {
+        None
+    }
+
+    fn write16(&mut self, _: u64, _: u16) -> Option<()> {
+        None
+    }
+
+    fn write32(&mut self, offset: u64, value: u32) -> Option<()> {
+        let shift = (offset % 8) * 8;
+        let word = self.words.get_mut((offset / 8) as usize)?;
+        *word = (*word & !(u64::from(u32::MAX) << shift)) | (u64::from(value) << shift);
+        Some(())
+    }
+
+    fn write64(&mut self, offset: u64, value: u64) -> Option<()> {
+        *self.words.get_mut((offset / 8) as usize)? = value;
+        Some(())
+    }
+}
+
+fn prepare(controller: &Controller) -> CommandQueue<'_, Controller, Memory> {
+    match CommandQueue::prepare(controller, WINDOW, Memory::new(BASE)) {
+        Ok(queue) => queue,
+        Err((_, error)) => panic!("queue setup failed: {error:?}"),
+    }
+}
+
+#[test]
+fn rejected_layout_leaves_the_controller_untouched() {
+    let controller = Controller::default();
+    for address in [0, BASE + 1, 1 << 32] {
+        assert!(matches!(
+            CommandQueue::prepare(&controller, WINDOW, Memory::new(address)),
+            Err((_, QueueError::DmaMemory))
+        ));
+        assert_eq!(controller.writes.get(), 0);
+    }
+    for scratchpads in [1 << 21, 1 << 27] {
+        let controller = Controller {
+            scratchpads,
+            ..Controller::default()
+        };
+        assert!(matches!(
+            CommandQueue::prepare(&controller, WINDOW, Memory::new(BASE)),
+            Err((_, QueueError::Unsupported))
+        ));
+        assert_eq!(controller.writes.get(), 0);
+    }
+}
+
+#[test]
+fn start_publishes_the_event_table_and_acknowledges_a_matching_completion() {
+    let controller = Controller::default();
+    let mut queue = prepare(&controller);
+    assert_eq!(controller.table.get(), 0);
+    assert_eq!(queue.no_op(1), Err(QueueError::State));
+    assert_eq!(queue.start(1), Ok(()));
+    assert_eq!(controller.table.get(), (BASE + SEGMENT_TABLE) as u32);
+    assert_eq!(queue.memory.write64(EVENT_RING, BASE), Some(()));
+    assert_eq!(queue.memory.write32(EVENT_RING + 8, 1 << 24), Some(()));
+    assert_eq!(
+        queue.memory.write32(EVENT_RING + 12, (33 << 10) | 1),
+        Some(())
+    );
+    assert_eq!(queue.no_op(1), Ok(()));
+    assert_eq!(controller.doorbells.get(), 1);
+    assert_eq!(
+        controller.dequeue.get(),
+        ((BASE + EVENT_RING + TRB_BYTES) | 8) as u32
+    );
+    assert_eq!(queue.stop(1), Ok(()));
+    assert_eq!(queue.no_op(1), Err(QueueError::State));
+}
+
+#[test]
+fn missing_or_mismatched_completions_prevent_further_submission() {
+    for (event_cycle, error) in [
+        (0, QueueError::CompletionTimeout),
+        (1, QueueError::BadCompletion),
+    ] {
+        let controller = Controller::default();
+        let mut queue = prepare(&controller);
+        assert_eq!(queue.start(1), Ok(()));
+        assert_eq!(queue.memory.write64(EVENT_RING, BASE + 16), Some(()));
+        assert_eq!(queue.memory.write32(EVENT_RING + 8, 1 << 24), Some(()));
+        assert_eq!(
+            queue
+                .memory
+                .write32(EVENT_RING + 12, (33 << 10) | event_cycle),
+            Some(())
+        );
+        assert_eq!(queue.no_op(1), Err(error));
+        assert_eq!(controller.dequeue.get(), (BASE + EVENT_RING) as u32);
+        assert_eq!(queue.no_op(1), Err(QueueError::State));
+        assert_eq!(controller.doorbells.get(), 1);
+        assert_eq!(queue.stop(1), Ok(()));
+    }
+}
+
+fn completion(queue: &mut CommandQueue<'_, Controller, Memory>, code: u32, slot: u8) {
+    let event = EVENT_RING + queue.event_index * TRB_BYTES;
+    let command = BASE + queue.command_index * TRB_BYTES;
+    assert_eq!(queue.memory.write64(event, command), Some(()));
+    assert_eq!(queue.memory.write32(event + 8, code << 24), Some(()));
+    assert_eq!(
+        queue.memory.write32(
+            event + 12,
+            (u32::from(slot) << 24) | (33 << 10) | queue.event_cycle
+        ),
+        Some(())
+    );
+}
+
+#[test]
+fn enables_releases_and_reuses_slots() {
+    let controller = Controller::default();
+    let mut queue = prepare(&controller);
+    assert_eq!(queue.start(1), Ok(()));
+    assert_eq!(queue.enable_slot(32, 1), Err(QueueError::InvalidSlotType));
+    assert_eq!(queue.disable_slot(0, 1), Err(QueueError::InvalidSlot));
+    assert_eq!(queue.disable_slot(3, 1), Err(QueueError::InvalidSlot));
+    assert_eq!(controller.doorbells.get(), 0);
+
+    completion(&mut queue, 1, 3);
+    assert_eq!(queue.enable_slot(5, 1), Ok(3));
+    assert_eq!(queue.memory.read32(12), Some((5 << 16) | (9 << 10) | 1));
+    completion(&mut queue, 1, 3);
+    assert_eq!(queue.disable_slot(3, 1), Ok(()));
+    assert_eq!(queue.memory.read32(28), Some((3 << 24) | (10 << 10) | 1));
+    assert_eq!(queue.disable_slot(3, 1), Err(QueueError::InvalidSlot));
+    assert_eq!(controller.doorbells.get(), 2);
+    completion(&mut queue, 1, 3);
+    assert_eq!(queue.enable_slot(5, 1), Ok(3));
+}
+
+#[test]
+fn slot_exhaustion_preserves_command_order() {
+    let controller = Controller::default();
+    let mut queue = prepare(&controller);
+    assert_eq!(queue.start(1), Ok(()));
+    completion(&mut queue, 9, 0);
+    assert_eq!(queue.enable_slot(0, 1), Err(QueueError::NoSlots));
+    completion(&mut queue, 1, 1);
+    assert_eq!(queue.enable_slot(0, 1), Ok(1));
+}
+
+#[test]
+fn rejects_invalid_duplicate_and_mismatched_slot_completions() {
+    for (allocate, returned) in [(true, 0), (true, 1), (true, 65), (false, 2)] {
+        let controller = Controller::default();
+        let mut queue = prepare(&controller);
+        assert_eq!(queue.start(1), Ok(()));
+        completion(&mut queue, 1, 1);
+        assert_eq!(queue.enable_slot(0, 1), Ok(1));
+        completion(&mut queue, 1, returned);
+        let result = if allocate {
+            queue.enable_slot(0, 1).map(|_| ())
+        } else {
+            queue.disable_slot(1, 1)
+        };
+        assert_eq!(result, Err(QueueError::BadCompletion));
+        assert_eq!(queue.no_op(1), Err(QueueError::State));
+        assert_eq!(controller.doorbells.get(), 2);
+    }
+}
+
+fn port_change(queue: &mut CommandQueue<'_, Controller, Memory>, port: u8) {
+    let event = EVENT_RING + queue.event_index * TRB_BYTES;
+    assert_eq!(queue.memory.write64(event, u64::from(port) << 24), Some(()));
+    assert_eq!(queue.memory.write32(event + 8, 1 << 24), Some(()));
+    assert_eq!(
+        queue
+            .memory
+            .write32(event + 12, (34 << 10) | queue.event_cycle),
+        Some(())
+    );
+}
+
+#[test]
+fn preserves_port_changes_that_arrive_before_command_completion() {
+    let controller = Controller::default();
+    let mut queue = prepare(&controller);
+    assert_eq!(queue.start(1), Ok(()));
+    port_change(&mut queue, 5);
+    queue.event_index = 1;
+    completion(&mut queue, 1, 0);
+    queue.event_index = 0;
+    assert_eq!(queue.no_op(2), Ok(()));
+    assert!(queue.take_port_change(5));
+    assert!(!queue.take_port_change(5));
+    assert_eq!(queue.event_index, 2);
+}
+
+#[test]
+fn validates_reset_targets_and_port_change_events() {
+    let controller = Controller::default();
+    let mut queue = prepare(&controller);
+    assert_eq!(queue.start(1), Ok(()));
+    assert_eq!(
+        queue.reset_usb2_port(0, 1),
+        Err(PortError::InvalidNumber.into())
+    );
+    assert_eq!(
+        queue.reset_usb2_port(2, 1),
+        Err(PortError::UnsupportedProtocol.into())
+    );
+    assert_eq!(controller.doorbells.get(), 0);
+    port_change(&mut queue, 6);
+    assert_eq!(queue.no_op(1), Err(QueueError::BadCompletion));
+    assert!(!queue.take_port_change(6));
+    assert_eq!(queue.event_index, 0);
+}

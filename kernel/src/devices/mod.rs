@@ -13,6 +13,10 @@
 //! crate-level lint. See docs/INTERFACES.md ("Interrupções (Fase 4)").
 
 #![forbid(unsafe_code)]
+#[cfg(feature = "selftest-ahci-disk-fs")]
+mod ahci_block;
+#[cfg(any(feature = "selftest-ahci-read", feature = "selftest-ahci-disk-fs"))]
+mod ahci_probe;
 #[cfg(feature = "selftest-ahci-read")]
 mod ahci_test;
 #[cfg(feature = "xapic")]
@@ -24,6 +28,8 @@ mod pit;
 mod ps2;
 #[cfg(feature = "boot-splash")]
 mod splash;
+#[cfg(feature = "disk-fs")]
+pub mod storage;
 #[cfg(any(
     feature = "selftest-ahci-storage",
     feature = "selftest-sector-storage",
@@ -47,6 +53,8 @@ pub mod virtio_block;
     )
 ))]
 mod virtio_block_test;
+#[cfg(all(feature = "qemu-exit", feature = "selftest-xhci-pci"))]
+mod xhci_test;
 
 /// Platform description handed to the drivers.
 pub struct Platform<'a> {
@@ -103,8 +111,19 @@ pub fn init(_platform: &Platform<'_>) {
     init_scheduler_timer();
     ps2::init();
     uart::init();
+    #[cfg(feature = "selftest-ahci-disk-fs")]
+    if virtio_block::disk().is_none() {
+        match ahci_block::install() {
+            Ok(()) => crate::kprintln!("[storage] AHCI read-only controller ready"),
+            Err(error) => crate::kprintln!("[storage] AHCI controller unavailable ({error})"),
+        }
+    }
     #[cfg(feature = "selftest-ahci-read")]
-    ahci_test::check();
+    if !cfg!(feature = "selftest-ahci-disk-fs") {
+        ahci_test::check();
+    }
+    #[cfg(all(feature = "qemu-exit", feature = "selftest-xhci-pci"))]
+    xhci_test::check();
 }
 
 fn init_scheduler_timer() {

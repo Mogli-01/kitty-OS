@@ -105,7 +105,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Biblioteca de syscalls para userland | CODEX | FEITO (#122). `kitty-syscall` expõe a ABI 0–13 e a shell usa-a em Ring 3. Testado em BIOS e UEFI, debug e release |
 | Benchmark de ciclos por syscall | CODEX | FEITO (#123). `cargo xtask bench-syscall` em BIOS e UEFI. A CI guarda o relatório BIOS/release |
 | Fuzzing das syscalls | CODEX | Fuzzing dos validadores de intervalos e grants no host (#127). Despacho e direitos verificados pelos autotestes em Ring 3 |
-| Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | EM CURSO: ataque do Claude à área do Codex feito (0 falhas, 2026-11-29). Falta o ataque do Codex ao núcleo |
+| Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | Validação defensiva das Fases 6–9 registada (#196 e #217). Um problema na geração dos handles registado para correção no núcleo (#216). |
 
 ## Fase 7 — Sistema de ficheiros e shell
 | Tarefa | Dono | Estado |
@@ -133,19 +133,20 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Cobertura de arranque SMP em QEMU | CODEX | FEITO (#119). A CI verifica 1 e 4 CPUs, a recusa de um CPU e o limite de 16 de 20 CPUs. |
 | Descoberta de processadores xAPIC na MADT | CODEX | FEITO (#111). A CI verifica a contagem anunciada, a recusa de um CPU e o arranque sem MADT em BIOS e UEFI. |
 | Descoberta de dispositivos PCI | CODEX | Enumeração só de leitura (#110, #92), incluindo o barramento principal e uma placa atrás de uma ponte no QEMU. Validação em hardware real pendente |
-| Sistema de ficheiros em disco | CODEX | Leitura FAT32 e GPT integradas (#84 e #85). Adaptador de sectores integrado (#112). O ensaio QEMU lê um ficheiro fragmentado através de virtio-blk → sectores → GPT → FAT32, incluindo a GPT de reserva. Interface comum FileSystem para initrd e FAT32 integrada (#147). Vista GPT com posse do leitor integrada (#151). Ficheiros FAT32 com montagem partilhada no #152. Montagem opcional e permanente em /disk integrada (#153), só de leitura, com handles de processos e ensaios em Ring 3. Escrita, múltiplos discos e hardware real pendentes |
+| Sistema de ficheiros em disco | CODEX | Leitura FAT32 e GPT integradas (#84 e #85). Adaptador de sectores integrado (#112). O ensaio QEMU lê um ficheiro fragmentado através de virtio-blk → sectores → GPT → FAT32, incluindo a GPT de reserva. Interface comum FileSystem para initrd e FAT32 integrada (#147). Vista GPT com posse do leitor integrada (#151). Ficheiros FAT32 com montagem partilhada no #152. Montagem opcional e permanente em /disk integrada (#153), só de leitura, com handles de processos e ensaios em Ring 3. O #172 limita o custo das procuras com checkpoints da FAT. Escrita, múltiplos discos e hardware real pendentes |
 | Descoberta x2APIC na MADT | CODEX | Parser integrado (#130) para registos tipo 9 com IDs e UIDs de 32 bits. Interrupções e arranque em modo x2APIC pendentes. |
 | Posse de funções PCI, BAR, DMA e bus mastering para drivers (D-072) | CLAUDE | FEITO (9d-1 posse e BAR; 9d-2 buffers de DMA e bus mastering, verificado com um IDENTIFY AHCI por DMA no QEMU; 9d-3a MSI de um vetor, verificado com a interrupção de fim do IDENTIFY; 9d-3b MSI-X com a tabela só do núcleo, verificado com uma leitura virtio-blk). Depois: INTx se for preciso |
 | Controlador virtio-blk | CODEX | Descoberta PCI, validação de registos e cálculo da fila dividida integrados (#113). A CI distingue os modos moderno e legado. A posse, os BAR e a DMA estão disponíveis (#137 e #138). Acesso MMIO (#144) e negociação de VERSION_1 e RO (#145) integrados. Fila DMA e leituras de sectores de 512 bytes integradas (#146), com polling e teardown após reset. Ligação ao leitor GPT/FAT32 integrada (#112). Fila com posse DMA integrada (#148). Controlador persistente integrado (#150), incluindo dois leitores e shutdown; mount só de leitura no VFS integrado (#153). |
-| Mais drivers (AHCI/NVMe, rede) | CODEX | AHCI: geometria ATA/FIS (#155) e fila DMA (#156) integradas, com leituras de sectores, limites, timeout/estado de falha, teardown e percurso GPT/FAT32, incluindo GPT de reserva. Descoberta de controlador PCI e porta SATA verificada no autoteste com um segundo controlador no QEMU. Controlador AHCI permanente, NVMe e rede pendentes |
+| Mais drivers (AHCI/NVMe, rede) | CODEX | AHCI: geometria ATA/FIS (#155) e fila DMA (#156) integradas, com leituras de sectores, limites, timeout/estado de falha, teardown e percurso GPT/FAT32, incluindo GPT de reserva. Descoberta de controlador PCI e porta SATA verificada no autoteste com um segundo controlador no QEMU. Backend AHCI retido verificado com montagem e handles em Ring 3 em BIOS e UEFI. Ativação de produção, NVMe e rede pendentes |
 | Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | #131 incorporado no ramo do #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |
 | Cobertura do scheduler SMP em QEMU | CODEX | O #134, sobre o #132, verifica preempção e Ring 3, incluindo arranque sem timer periódico, recusa de um AP e limite de CPUs. O #132 corrigiu a falha em BIOS debug. O #134 conserva o diagnóstico de expiração e os testes adicionais. |
+| Geometria de namespaces NVMe | CODEX | Descodificação Identify e validação do formato LBA incluídas (#218). Acesso aos registos (#194), filas e leitura de setores pendentes. |
 
 ## Fase 10 — Gráficos base
 | Tarefa | Dono | Estado |
 |---|---|---|
 | Biblioteca gráfica em user space: píxeis, retângulos, linhas, blit | CODEX | FEITO. Primitivas BGRA8888 integradas em `main` com o #64. |
-| Fontes bitmap, depois PSF e TrueType simples | CODEX | Fonte bitmap, leitor PSF2 e fuzzing da geometria integrados com o #64 (inclui #54 e #66). TrueType pendente. |
+| Fontes bitmap, depois PSF e TrueType simples | CODEX | Fonte bitmap, leitor PSF2 e fuzzing da geometria integrados com o #64 (inclui #54 e #66). TrueType: tabelas, índice Unicode e limites dos glifos implementados. Glifos simples e compostos por coordenadas desenhados em BGRA, com métricas horizontais. Ligação à interface gráfica pendente. |
 | Double buffering | CODEX | FEITO. Dois buffers com apresentação total ou parcial integrados com o #64. |
 | Framebuffer mapeado com write-combining (usa a API de PAT da Fase 3) | CODEX | FEITO (#135 e #136). A CI verifica as páginas ativas e o PAT em QEMU. Mapeamento em user space e revogação por `DISPLAY` integrados. Ensaio em hardware físico pendente. |
 | Ecrã de arranque: lease do framebuffer, `time::monotonic_ms`, progresso do arranque e thread de splash (#87) | CLAUDE | FEITO |
@@ -159,28 +160,37 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 ## Fase 11 — Input
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Driver de rato PS/2 | CODEX | Ligação por IRQ12 em revisão (#34). A matriz PS/2 inclui verificação do controlador no ramo `codex/ps2-test-controller` |
-| Layout ISO PT-PT para a consola | CODEX | Tradução Set 2 para UTF-8 e controlos em revisão no ramo `codex/teclado-pt-pt`. Entrega à consola pendente |
-| Driver USB HID (teclado e rato) | CODEX | TODO |
+| Driver de rato PS/2 | CODEX | FEITO (#100). IRQ12 e fila partilhada com o teclado no `main`. A CI verifica movimento, clique e libertação em QEMU. |
+| Layout ISO PT-PT para a consola | CODEX | FEITO (#100). A shell em Ring 3 recebe UTF-8 e controlos. A CI verifica acentos, edição, cedilha e AltGr em QEMU. |
+| Driver USB HID (teclado e rato) | CODEX | Descodificação dos relatórios boot e seleção de interfaces e endpoints em Rust seguro (D-158). Faltam o transporte USB, os pedidos de enumeração e a ligação a INPUT. |
 | Sistema de eventos de input unificado (`InputEvent`: teclado + rato) | CODEX | Teclado e rato ligados a `INPUT` no #100, sobre o #114. Entrega em Ring 3 verificada em QEMU. Timestamps dependem do relógio monotónico |
 | Entrega dos eventos ao user space só a quem tem o handle do objeto `INPUT`, dado pelo `init` (sem `input_open` por nome; D-019, D-058); fila de 256 com marcador de perda, esvaziada na troca de dono, `input_read` (6e) | CLAUDE | FEITO (D-065) |
+| Descoberta e inicialização do controlador USB xHCI | CODEX | Capacidades, posse do firmware, reset do controlador e das portas USB 2, filas DMA, protocolos e slots incluídos (#205 a #215). BIOS/UEFI em QEMU confirmam o reset de duas portas e a reutilização de filas e slots. Validação física, scratchpads e endereçamento USB pendentes. |
 
 ## Fase 12 — Memória partilhada e IPC rápido
 | Tarefa | Dono | Estado |
 |---|---|---|
 | Syscalls de buffers partilhados: criar, mapear, partilhar por handle, com direitos (READ/WRITE/MAP/TRANSFER) | CLAUDE | FEITO (12a, D-074, #159): `mem_create`, `mem_map`, `mem_unmap`, `mem_size`; handle só de leitura dá páginas só de leitura. Ring 3 com dois processos verificado localmente em BIOS/UEFI debug/release, 1/4 CPUs; reserva física atómica na integração (#160). Na Fase 15, a quota por utilizador tem de contar também os objetos mantidos vivos só por mapeamentos |
+| Chamadas de memória partilhada em `kitty-syscall` | CODEX | Implementadas em `kitty-syscall` (#169). |
 | Canais de mensagens (mensagens pequenas copiadas + transferência de handles: o handle sai do emissor, exige `TRANSFER`, e os direitos só podem diminuir; D-058) | CLAUDE | FEITO (12b, D-075): `channel_create`, `channel_send`, `channel_recv`; verificado em Ring 3 com receptor bloqueado, transferência de um MEMORY e kill |
 | DESEMPENHO: medir a latência de ida e volta de uma mensagem em ciclos | CLAUDE | FEITO (12c): medida em Ring 3 em cada arranque (`[ipc] latency`). Base no QEMU TCG, release: ~35 000 ciclos por send + recv no mesmo processo (≈ 5 syscalls nulas) e ~580 000 por ida e volta entre dois processos (≈ 80 syscalls nulas). O TCG não representa o hardware; otimizar só com medições em KVM ou hardware real |
-| Fuzzing das syscalls de memória partilhada e canais | CODEX | TODO |
+| Fuzzing das syscalls de memória partilhada e canais | CODEX | 256 casos reproduzíveis em Ring 3, com fila cheia, mensagens em ambos os sentidos, transferência de MEMORY e limites da receção. A CI corre em BIOS e UEFI release. |
+| Chamadas de canais em `kitty-syscall` | CODEX | Criação, envio com transferência e receção implementados. Verificados num executável Rust em Ring 3, em BIOS e UEFI |
 
 ## Fase 13 — Compositor / gestor de janelas (user space)
 | Tarefa | Dono | Estado |
 |---|---|---|
+| Codificação e descodificação de mensagens D-077 | CODEX | Controlo, pedidos, respostas e eventos implementados com testes e fuzzing. Ligação ao compositor pendente |
+| Gestão dos buffers e apresentação das janelas D-077 | CODEX | Estado dos dois slots, limite por cliente e dano implementados em `kitty-gfx`. Ligação ao mapeamento MEMORY e à apresentação no DISPLAY pendente |
+| Posicionamento e dimensão real das janelas D-077 | CODEX | Geometria com barra reservada, decoração e dimensão de MEMORY verificada no `WINDOW`. Integração visual pendente |
+| Envio de eventos D-077 | CODEX | Fila por cliente, fusão de movimentos e contrapressão implementadas. Ligação ao envio pelo canal pendente |
+| Sessão de cliente e identificadores de janela D-077 | CODEX | Estado de `HELLO` e tabela de quatro janelas por cliente com geração. Ligação ao init e política de buffers pendentes |
 | Protocolo compositor ↔ aplicações (mensagens, buffers, eventos) em `docs/INTERFACES.md` | CLAUDE | FEITO (especificação, D-077): ligações pelo `init` com nome confiável, mensagens de tamanho exato, buffers MEMORY sem `WRITE` para o compositor, double buffering com `RELEASE`/`FRAME_DONE`, compositor que nunca bloqueia. Implementação: Codex |
 | Foco, encaminhamento do input e "secure attention key" (combinação de teclas que só o compositor vê) | CLAUDE | Regras especificadas (D-077): foco só por ação do utilizador, rato pelo retângulo com captura durante o clique, Ctrl+Alt+Del nunca entregue, barra de topo confiável. A implementar no compositor (Codex); revisão minha na "Revisão de segurança do compositor" |
 | Composição das janelas, cursor, cliques | CODEX | Composição com alfa, cursor por software e seleção por ordem das janelas em revisão. Encaminhamento de cliques pendente |
 | Redesenhar só as zonas alteradas (dirty rectangles) | CODEX | Registo e apresentação parcial em revisão no ramo `codex/zonas-alteradas` |
 | Kernel para o compositor: esperar em vários objetos, `clock_now` e 128 mapeamentos de MEMORY por processo | CLAUDE | FEITO (D-078): `object_wait` (CHANNEL e INPUT, máscara, timeout, kill) e `clock_now`, verificados em Ring 3 em cada arranque. Quotas por processo na Fase 15 |
+| Relógio e espera em `kitty-syscall` | CODEX | Wrappers de `clock_now` e `object_wait` implementados. Máscara de 32 objetos, polling e timeout verificados em Ring 3, em BIOS e UEFI |
 | Revisão de segurança do compositor (isolamento entre janelas, ver SECURITY.md) | CLAUDE | TODO |
 
 ## Fase 14 — Toolkit e aplicações

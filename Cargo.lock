@@ -67,8 +67,13 @@ dependencies = [
  "kitty-storage",
  "kitty-uart",
  "kitty-vfs",
+ "kitty-xhci",
  "limine",
 ]
+
+[[package]]
+name = "kitty-nvme"
+version = "0.1.0"
 
 [[package]]
 name = "kitty-pantufa"
@@ -119,11 +124,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "kitty-usb-hid"
+version = "0.1.0"
+
+[[package]]
 name = "kitty-vfs"
 version = "0.1.0"
 dependencies = [
  "kitty-fat32",
  "kitty-initrd",
+]
+
+[[package]]
+name = "kitty-xhci"
+version = "0.1.0"
+dependencies = [
+ "kitty-hal",
 ]
 
 [[package]]

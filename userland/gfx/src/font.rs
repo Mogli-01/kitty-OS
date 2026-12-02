@@ -4,8 +4,13 @@ use crate::{Canvas, Color, PIXEL_BYTES, Point, clipped_steps};
 
 mod ascii;
 mod psf2;
+mod truetype;
 
 pub use psf2::{Psf2Error, Psf2Font};
+pub use truetype::{
+    RasterError, TrueTypeError, TrueTypeFont, TrueTypeHorizontalMetrics, TrueTypeOutline,
+    TrueTypeRasterizer,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {

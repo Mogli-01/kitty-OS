@@ -1046,6 +1046,8 @@ Fornece: CLAUDE (`kernel/src/syscall`, D-063). Usa: CODEX (biblioteca de syscall
   handles, direitos e os registos de grant e de INPUT. As contagens
   são verificadas antes de indexar buffers. Os códigos negativos
   chegam ao chamador sem perder os valores desconhecidos.
+  Também expõe `display_map` (14) e as chamadas de memória partilhada
+  (15–18).
 - O processo começa com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`).
 - Um handle é um `u32` (índice + geração). Depois de `handle_close`, o número **nunca mais** é válido.
 - **`console_write`:** até 4096 B. Os caracteres de controlo (exceto `\n` e `\t`) e os invisíveis aparecem como `?`; o texto de user tem `[u] ` na série. **`console_read`:** devolve no máximo 512 B por chamada.
@@ -1061,6 +1063,9 @@ Fornece: CLAUDE (`kernel/src/mm/shared.rs`, `kernel/src/proc/memory.rs`). Usa: C
   - `mem_unmap(addr) -> 0` (17): `addr` tem de ser o início de um mapeamento, senão `E_INVAL`;
   - `mem_size(h) -> bytes` (18): qualquer handle MEMORY.
 - `handle_info` dá o tipo **7** (MEMORY).
+- Em `kitty-syscall`, `MEMORY_KIND` identifica o objeto e `MemoryAccess`
+  seleciona a leitura ou a leitura/escrita. `mem_map` devolve o endereço
+  base, sem construir uma referência Rust sobre memória partilhada.
 - **Reserva física:** a triagem `can_commit` não é uma reserva. Para cada página do objeto, `alloc_frame_reserving(RESERVE_FRAMES)` verifica a contagem e aloca sob o mesmo lock PMM; devolve `None` se consumir a reserva. O autoteste do PMM verifica a recusa no limite e a devolução da página.
 - **Partilhar:** um handle MEMORY passa-se como qualquer outro, por `process_spawn` (COPY/MOVE) e, na 12b, por canais. Para dar acesso só de leitura: `handle_dup(h, READ|MAP|…)` sem `WRITE`. Quem recebe esse handle só consegue mapeamentos só de leitura; uma escrita é uma falta de página.
 - **Vida:** o mapeamento mantém o objeto vivo depois de o handle ser fechado (como num ficheiro mapeado). As páginas voltam ao kernel quando não há handles nem mapeamentos.
@@ -1097,6 +1102,10 @@ Fornece: CLAUDE (`kernel/src/proc/channel.rs`). Usa: CODEX (`kitty-syscall`, ini
   - se não houver lugar ou falhar a reserva de memória da tabela de handles, devolve `E_NOMEM` e a mensagem também fica;
   - se um ponteiro de user for inválido, a mensagem perde-se (`E_FAULT`), e os handles inseridos são fechados outra vez;
   - um processo morto enquanto espera em `recv` acaba na mesma.
+- Em `kitty-syscall`, `ChannelGrant` descreve os handles a transferir.
+  `channel_recv` aceita `ReceiveMode` e devolve um `ChannelMessage`
+  com os prefixos válidos dos buffers. O chamador passa a deter os
+  handles recebidos e fecha os que não guardar.
 - **Marcador:** `[ipc] self-test passed: channel messages and handle transfer between processes, rights only shrink, blocked receiver woken and killable`, em cada arranque.
 - **Latência (12c, D-076):** `[ipc] latency: ~N cycles per send + receive in one process, ~M cycles per round trip between two processes`, em cada arranque. É uma medida, não um limite: o teste não falha por valores altos. Com o ecrã de arranque ativo, aparece `[ipc] latency: not measured (boot screen running)`.
 
@@ -1167,6 +1176,10 @@ Fornece: CLAUDE (`kernel/src/time.rs`, `kernel/src/proc/wait.rs`, `sched::wait::
   - um processo morto enquanto espera acaba na mesma.
 - O compositor pode incluir na mesma espera os 24 canais de clientes,
   o canal de controlo e o INPUT previstos na D-077.
+- Em `kitty-syscall`, `object_wait` recebe uma lista de `Handle` e um
+  `WaitTimeout`. Uma duração finita é arredondada para cima ao
+  milissegundo. O resultado `ReadyObjects` pode ser consultado por
+  posição ou como máscara `u32`.
 - **Marcador:** `[wait] self-test passed: clock_now, object_wait masks and timeout, blocked waiter woken by another process and killable`, em cada arranque.
 
 ### INPUT: `input::push` e `input_read` (Fase 6e) — INSTÁVEL
@@ -1185,6 +1198,27 @@ pub fn input::dropped() -> u64;          // eventos descartados (diagnóstico)
 - **Perda:** a fila tem 256 eventos. Quando está cheia, os eventos novos são descartados. Depois de o leitor ter lido todos os eventos que estavam na fila, recebe um `KIND_LOST`, que serve para repor o estado das teclas e dos botões.
 - **Troca de dono:** a fila é esvaziada sempre que o handle é fechado, o dono morre ou o handle é movido. O dono seguinte nunca vê eventos do anterior.
 - **Marcador:** `[input] self-test passed`.
+
+### Relatórios USB HID boot (Fase 11, D-158) — INSTÁVEL
+
+`kitty_usb_hid::Configuration` lê o valor da configuração e lista as
+interfaces boot com o respetivo protocolo, configuração alternativa,
+endpoint interrupt IN, tamanho e intervalo. O descodificador limita-se
+ao `wTotalLength` e aos descritores da interface em análise. Os limites
+que dependem da velocidade do dispositivo ficam no transporte.
+
+`kitty_usb_hid::Keyboard` guarda uma instância por interface boot. O
+transporte seleciona o protocolo boot antes de entregar relatórios de
+oito bytes a `update`. O resultado indica os usages Keyboard/Keypad
+largados e premidos. Uma falha conserva o último estado válido. O
+transporte usa `reset` ao perder a interface para largar as teclas que
+continuam marcadas como premidas.
+
+`kitty_usb_hid::MouseReport::decode` lê os três botões e os dois eixos
+relativos nos primeiros três bytes de um relatório boot do rato. A
+conversão para códigos e coordenadas de INPUT pertence à integração.
+
+[Descritores HID 1.11, apêndice E](https://www.usb.org/sites/default/files/hid1_11.pdf#page=80).
 
 ### Ficheiros, ELF e `process_spawn` (Fase 6d) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/proc/{elf,fs,spawn}.rs`, D-064). Usa: CODEX (`/sbin/init`, shell, biblioteca de syscalls).
@@ -1307,6 +1341,15 @@ bem-sucedida. Uma falha de I/O ou metadados corrompidos devolve `E_IO`
 (-13, `kitty_syscall::Error::IO`), nunca EOF. `process_spawn` também
 devolve E_IO numa leitura falhada e só entrega ao loader uma imagem
 completa; o validador ELF e as permissões EXEC mantêm-se.
+
+O VFS recebe um `devices::storage::Disk` com geometria e leituras por
+sector. A seleção continua a preferir virtio. O ensaio
+`selftest-ahci-disk-fs` instala um disco AHCI de 512 bytes por sector
+quando não há virtio e executa o mesmo caminho de montagem e handles.
+O controlador conserva o seu BAR, a posse PCI e o buffer DMA enquanto
+o disco está publicado. O shutdown retira a capacidade antes de parar
+os motores e libertar a memória. Um handle antigo fica sem I/O e
+não pode mudar de dispositivo.
 
 Não há remontagem nem hotplug: a geometria e os dados têm de permanecer
 estáveis. Uma paragem do controlador deixa os handles existentes sem I/O;
@@ -1449,8 +1492,53 @@ A CI liga uma cópia descartável da imagem ATA, com escritas recusadas, para
 os dois firmwares/perfis. Esta etapa ainda não executa leituras AHCI de
 sectores nem publica um segundo mount de disco.
 
+### Leitura de fontes TrueType (Fase 10) — INSTÁVEL
+
+`kitty_gfx::font::TrueTypeFont` abre um sfnt TrueType isolado com
+`head`, `maxp`, `loca`, `glyf` e `cmap` Unicode de formato 4 ou 12.
+A versão 12 tem precedência. Os offsets dos glifos são validados
+contra a tabela de contornos. O índice zero é reservado ao glifo de
+substituição. `outline` devolve a geometria do cabeçalho e os bytes
+originais do contorno, quando presentes.
+
+`TrueTypeRasterizer::draw` desenha um glifo num `Canvas` BGRA na linha de
+base e no tamanho em píxeis por em pedidos. Suporta curvas quadráticas,
+pontos implícitos e componentes posicionados por coordenadas com
+deslocamento ou transformação linear. O processamento de componentes tem
+profundidade e quantidade limitadas. O chamador dimensiona os buffers
+de trabalho. Um erro de formato ou capacidade deixa o `Canvas` intacto.
+A rasterização ignora hinting. Componentes alinhados por índices de ponto
+são recusados com `RasterError::PointAttachedComponent`.
+`TrueTypeFont::horizontal_metrics` fornece o avanço e a margem esquerda
+das tabelas `hhea` e `hmtx`, nas unidades da fonte.
+
+[Contornos OpenType](https://learn.microsoft.com/en-us/typography/opentype/spec/glyf) ·
+[Métricas horizontais](https://learn.microsoft.com/en-us/typography/opentype/spec/hmtx)
+
 ### Protocolo de janelas: compositor ↔ aplicações (Fase 13, D-077) — DESENHO
 Fornece: CLAUDE (especificação). Implementa: CODEX: o compositor, a biblioteca do cliente e um crate partilhado de codificação (por exemplo `kitty-wm-proto`, com fuzzing), com **tipos separados** para o canal de controlo e para os canais de cliente, para não se poderem confundir.
+
+`kitty_gfx::window_protocol` codifica e descodifica controlo, pedidos,
+respostas e eventos. A codificação escreve num buffer do chamador e
+devolve o número de bytes a enviar. A descodificação recebe os bytes e
+o número de handles devolvidos pelo canal. Valida o formato e devolve
+campos tipados. A propriedade dos handles, os direitos, a ordem do
+`HELLO` e o estado de janelas e buffers são responsabilidade do compositor.
+`kitty_gfx::window_session::ClientSession` fornece o estado do `HELLO`
+e a tabela de quatro janelas de cada cliente. Um slot é retirado de
+circulação quando esgota a geração de 16 bits. O compositor continua
+a gerir o transporte, as superfícies e a libertação de recursos.
+
+`kitty_gfx::window_session::buffers::WindowBuffers` guarda os dois
+slots e o dano de cada janela. `ClientSession::attach_buffer` conta
+os mapeamentos em todas as janelas do cliente e confere o tamanho
+arredondado. O transporte valida o tipo e os direitos do handle recebido,
+fornece o mapeamento só de leitura e garante que a destruição do
+mapeamento também fecha o handle. O compositor usa `frame` para ler a
+submissão e chama `finish_frame` depois de a apresentar, para saber se
+deve enviar `RELEASE`. Se os dois slots forem submetidos antes da
+primeira apresentação, são apresentados pela ordem da primeira
+submissão de cada um.
 
 Assenta em CHANNEL (12b, D-075, #162) e em MEMORY (12a, D-074):
 - o `channel_send` recebe pares `{handle, direitos}` e entrega cada handle **só com os direitos indicados**, que têm de estar contidos nos do emissor;
@@ -1538,6 +1626,13 @@ Assenta em CHANNEL (12b, D-075, #162) e em MEMORY (12a, D-074):
   - **alarga**, se for preciso, até a decoração ter espaço para o nome confiável completo.
   - O tamanho real vem no `WINDOW`, e é ele que conta para os buffers.
 
+`kitty_gfx::window_session::geometry::Workspace` reserva espaço para a
+barra de topo e as decorações. O compositor fornece a posição preferida
+e mede o nome confiável com o padding da decoração. `place_window`
+recusa lados iguais a zero e nomes cuja largura não cabe. A geometria
+ajustada separa decoração e conteúdo. `ClientSession::create_window`
+usa esse mesmo conteúdo para criar os slots e responder com `WINDOW`.
+
 **Buffers:**
 - A aplicação cria o MEMORY (`mem_create`) com `largura * altura * 4` bytes, usando o tamanho **real**; o kernel arredonda a 4 KiB, mapeia-o com escrita, faz `handle_dup(h, READ|MAP|TRANSFER)` e envia essa cópia no `ATTACH_BUFFER` pedindo os direitos `READ|MAP`. A transferência tira a cópia à aplicação, que fica com o seu handle original.
 - O compositor **recusa** (`ERROR 4`, fechando o handle) se:
@@ -1603,6 +1698,13 @@ Assenta em CHANNEL (12b, D-075, #162) e em MEMORY (12a, D-074):
   - os `RELEASE` ficam pendentes num bit **por slot** e os `FRAME_DONE` num bit **por janela** (com o `time_ns` mais recente). Estes bits só são enviados quando a fila ordenada estiver vazia, depois de tudo o que lá está.
 - **Contrapressão:** enquanto um cliente tiver respostas por entregar (`WELCOME`, `WINDOW`, `ERROR`), o compositor não lê mais pedidos dele.
 - Se a fila de 32 encher, o cliente é desligado. É uma consequência aceite: uma aplicação que não lê eventos durante mais de ~1 s, com o utilizador a escrever, perde a ligação. Mais vale isso do que um compositor preso.
+
+`ClientSession::enqueue` guarda respostas e transições de botões.
+`enqueue_pointer_motion` junta apenas movimentos consecutivos para a
+mesma janela e com a mesma máscara de botões. O transporte consulta
+`can_read_requests` depois de enfileirar uma resposta e passa o
+envio não bloqueante a `send_next`. Uma falha de envio mantém a mensagem
+pendente. Uma fila cheia fecha a sessão para o transporte a recolher.
 
 **Pré-requisitos do kernel** (CLAUDE, antes do compositor final):
 - **esperar em vários objetos:** o compositor dorme até haver input **ou** uma mensagem de qualquer cliente;

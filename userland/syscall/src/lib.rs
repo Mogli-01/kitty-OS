@@ -9,6 +9,9 @@ mod guest;
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 pub use guest::*;
 
+mod wait;
+pub use wait::{MAX_WAIT_OBJECTS, ReadyObjects, WaitTimeout};
+
 /// A capability handle in the current process's table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(transparent)]
@@ -61,6 +64,7 @@ impl Error {
     pub const BAD_SIGNATURE: Self = Self(-11);
     pub const BAD_IMAGE: Self = Self(-12);
     pub const IO: Self = Self(-13);
+    pub const CLOSED: Self = Self(-14);
 
     pub const fn code(self) -> i64 {
         self.0
@@ -147,11 +151,51 @@ pub struct DisplayInfo {
 
 /// `handle_info` kind for the exclusive framebuffer capability.
 pub const DISPLAY_KIND: u32 = 6;
+/// `handle_info` kind for a shared memory capability.
+pub const MEMORY_KIND: u32 = 7;
 /// The optional DISPLAY handle supplied to `/sbin/init`.
 pub const INIT_DISPLAY: Handle = Handle::from_raw(3);
 
+/// Access requested when mapping a shared memory object.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u64)]
+pub enum MemoryAccess {
+    ReadOnly = 0,
+    ReadWrite = 1,
+}
+
+/// `handle_info` kind for a channel endpoint.
+pub const CHANNEL_KIND: u32 = 8;
+pub const MAX_CHANNEL_BYTES: usize = 512;
+pub const MAX_CHANNEL_HANDLES: usize = 8;
+
+/// One handle to move in a channel message and the rights it will retain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C)]
+pub struct ChannelGrant {
+    pub handle: Handle,
+    pub rights: Rights,
+}
+
+/// Whether `channel_recv` waits for a new message.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u64)]
+pub enum ReceiveMode {
+    Blocking = 0,
+    Nonblocking = 1,
+}
+
+/// The written prefixes of the caller's receive buffers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChannelMessage<'a> {
+    pub bytes: &'a [u8],
+    pub handles: &'a [Handle],
+}
+
 const _: () = {
     assert!(core::mem::size_of::<Grant>() == 16);
+    assert!(core::mem::size_of::<ChannelGrant>() == 8);
+    assert!(core::mem::offset_of!(ChannelGrant, rights) == 4);
     assert!(core::mem::offset_of!(Grant, reserved) == 12);
     assert!(core::mem::size_of::<InputEvent>() == 24);
     assert!(core::mem::offset_of!(InputEvent, dx) == 16);
