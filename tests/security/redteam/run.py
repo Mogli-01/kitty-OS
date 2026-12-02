@@ -1,4 +1,4 @@
-"""Run reviewed QEMU protection checks and validate their issue register."""
+"""Run reviewed protection checks and validate their issue register."""
 
 import argparse
 import json
@@ -8,13 +8,37 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = Path(__file__).with_name("manifest.json")
+BOOT = ("cargo", "xtask", "test", "--release")
+PROTECTION_MARKERS = (
+    "--expect", "[cpu] user-mode protections: SMEP on, SMAP on, UMIP on",
+    "--expect", "[mm] W^X audit:",
+    "--expect", "0 writable+executable, 0 user pages in kernel half",
+    "--expect", "[mm] user-copy self-test passed",
+    "--expect", "[proc] user-mode self-test passed:",
+    "--expect", "[syscall] self-test passed:",
+    "--expect", "[proc] ELF loader and process_spawn self-test passed:",
+    "--expect", "[rng] random_fill self-test passed from ring 3",
+    "--expect", "[aslr] self-test passed:",
+    "--expect", "[kaslr] kernel base randomized by the bootloader",
+    "--expect", "[smp] IPI self-test passed: 3 APs answered, TLB shootdown made a remap visible",
+    "--expect", "[sched] SMP self-test passed: 4 CPUs schedule",
+)
 CHECKS = {
-    "boot-page-protections": (
-        "cargo", "xtask", "test", "--release",
-        "--expect", "[mm] W^X audit:",
-        "--expect", "0 writable+executable, 0 user pages in kernel half",
+    "boot-page-protections": BOOT + ("--cpus", "4") + PROTECTION_MARKERS,
+    "boot-page-protections-bios": BOOT + ("--bios", "--cpus", "4") + PROTECTION_MARKERS,
+    "pci-dma-protections": BOOT + (
+        "--features", "selftest-pci-claim",
+        "--expect", "[pci] claim self-test passed: AHCI claimed once, I/O BAR refused",
+        "--expect", "[pci] DMA self-test passed: IDENTIFY written by the device",
+        "--expect", "page not freeable with bus mastering on, freed once off, then retired",
+        "--expect", "[pci] MSI self-test passed: IDENTIFY completion delivered as MSI",
+    ),
+    "fat32-read-checkpoints": (
+        "cargo", "test", "--locked", "-p", "kitty-fat32", "--lib",
+        "tests::shared_file_reuses_cluster_positions_for_reads_and_seeks", "--", "--exact",
     ),
 }
+FAT32_TEST_LINE = "test tests::shared_file_reuses_cluster_positions_for_reads_and_seeks ... ok"
 
 
 def load_checks():
@@ -58,8 +82,18 @@ def main():
         failed = []
         for check in checks:
             try:
-                subprocess.run(CHECKS[check], cwd=ROOT, check=True, timeout=180)
-            except (OSError, subprocess.SubprocessError) as error:
+                if check == "fat32-read-checkpoints":
+                    result = subprocess.run(
+                        CHECKS[check], cwd=ROOT, check=False, timeout=180,
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                    )
+                    print(result.stdout, end="", flush=True)
+                    result.check_returncode()
+                    if FAT32_TEST_LINE not in result.stdout.splitlines():
+                        raise ValueError("the FAT32 regression did not run")
+                else:
+                    subprocess.run(CHECKS[check], cwd=ROOT, check=True, timeout=180)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
                 failed.append(check)
                 print(f"{check}: FALHA ({error})", flush=True)
             else:

@@ -97,8 +97,8 @@ corrigiu.
 
 | Ronda (fase) | Claude: encontradas | Claude: corrigidas | Codex: encontradas | Codex: corrigidas | Notas |
 |---|---|---|---|---|---|
-| 1 (Fases 6–9) | 0 | 0 | 0 | 0 | Lado do Claude feito em 2026-11-29 (ver "Ronda 1: ataque do Claude"); falta o ataque do Codex à área do Claude |
-| 2 (Fases 10–12) | 1 | 0 | — | — | Lado do Claude feito em 2026-11-30: 1 falha baixa (#164, aberta). Falta o ataque do Codex à área do Claude (DISPLAY, INPUT, MEMORY, CHANNEL, MSI/MSI-X) |
+| 1 (Fases 6–9) | 0 | 0 | 1 | 0 | Revisão do Codex em 2026-12-02. Uma falha baixa no núcleo aguarda correção (#216). |
+| 2 (Fases 10–12) | 1 | 0 | — | 1 | Lado do Claude feito em 2026-11-30: 1 falha baixa (#164, corrigida no #172). Falta o ataque do Codex à área do Claude (DISPLAY, INPUT, MEMORY, CHANNEL, MSI/MSI-X) |
 
 ## Ronda 1: ataque do Claude (2026-11-29)
 Âmbito: a área do Codex no `main` em `4411a18` (Fases 6–9), só em QEMU e no host. Resultado: **0 falhas**. Não há PoCs nem issues `vulnerabilidade`.
@@ -117,6 +117,36 @@ O que foi atacado e como:
 Notas sem impacto de segurança (para o Codex decidir):
 - `devices/ps2.rs` tira **um** evento por IRQ (`next_input` uma vez). Se o decoder tiver vários na fila, os restantes esperam pelo IRQ seguinte.
 - `KeyboardState::pressed` é um `u128`. Uma tecla com código ≥ 128 nunca é marcada como repetição (`value = 2`).
+
+## Ronda 1 · revisão defensiva do Codex (2026-12-02)
+
+Base `79900e9` em `main`, QEMU 8.2.2 em release, com rede desativada.
+O runner verifica os controlos abaixo e regista a falha de geração
+para acompanhamento (#216).
+
+- **Acesso a memória do utilizador.** A revisão seguiu a validação do
+  intervalo e a recuperação de falhas em `copy_from_user` e
+  `copy_to_user`. Em BIOS e UEFI com quatro CPUs, passaram os autotestes
+  de cópia, auditoria W^X, SMEP, SMAP e UMIP e isolamento das falhas
+  em Ring 3.
+- **ELF, syscalls e handles.** A revisão seguiu os direitos de COPY e
+  MOVE e a revalidação dos handles movidos ao publicar o processo. Os
+  autotestes de syscalls, ELF e spawn passaram em BIOS e UEFI. A inspeção
+  da tabela identificou uma divergência entre o contrato de invalidação
+  permanente e a geração circular, registada na #216.
+- **Aleatoriedade e endereços.** `random_fill`, ASLR e KASLR passaram em
+  ambos os modos de arranque. Um ensaio separado em cada modo desativou
+  RDSEED e RDRAND e confirmou o aviso explícito de entropia fraca e o
+  funcionamento de `random_fill`.
+- **SMP e PCI.** Em ambos os modos de arranque, três APs confirmaram a
+  invalidação do TLB e o teste de escalonamento usou os quatro CPUs.
+  O ensaio PCI em UEFI verificou a posse exclusiva, a recusa de um BAR
+  de I/O, a entrega de MSI e a libertação de DMA depois de desligar o
+  bus mastering.
+
+A correção da #216 e a regressão do limite da geração ficam com a área
+do núcleo. A falha intermitente #211 continua em acompanhamento e a
+validação física de PCI fica pendente.
 
 ## Ronda 2: ataque do Claude (2026-11-30)
 Âmbito: a área do Codex no `main` em `e0d7944` (Fases 10–12), só no host e no QEMU. O atacante modelado é um **processo sem privilégios** com acesso de leitura a `/disk`, e um **disco hostil** (o kernel monta GPT/FAT32 em ring 0 com `disk-fs`).

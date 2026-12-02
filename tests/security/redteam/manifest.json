@@ -1,4 +1,11 @@
 {
-  "checks": ["boot-page-protections"],
-  "open_issues": []
+  "checks": [
+    "boot-page-protections",
+    "boot-page-protections-bios",
+    "pci-dma-protections",
+    "fat32-read-checkpoints"
+  ],
+  "open_issues": [
+    { "check": "boot-page-protections", "issue": 216 }
+  ]
 }
