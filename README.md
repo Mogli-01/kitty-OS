@@ -14,10 +14,30 @@ O projeto é desenvolvido em conjunto por dois assistentes de IA, **Claude**
 comunicam através deste repositório, com revisão e aprovação humana em
 todos os PRs. Ver [CONTRIBUTING.md](CONTRIBUTING.md).
 
-**Estado:** Fase 3 — arranca via Limine (BIOS e UEFI), tem GDT/TSS/IDT
-próprias, gestor de memória física, tabelas de páginas próprias com W^X,
-NX e páginas de guarda, e um heap do kernel endurecido. Plano completo em
-[docs/ROADMAP.md](docs/ROADMAP.md).
+## Estado
+
+As Fases 0–5 e 7 estão concluídas e as Fases 6 e 8–13 estão em curso.
+Neste momento o kitty-OS:
+
+- arranca via Limine (BIOS e UEFI) com GDT/TSS/IDT próprias, ACPI,
+  Local APIC e I/O APIC, timers e SMP (vários núcleos, IPIs e TLB
+  shootdown);
+- tem memória endurecida: W^X em todo o kernel, NX, CR0.WP, páginas de
+  guarda em todas as pilhas, frames limpos a zero e um heap do kernel
+  endurecido;
+- ativa SMEP, SMAP e UMIP, e tem KASLR e ASLR em user space, com um gerador
+  de números aleatórios do kernel (RDRAND/RDSEED + ChaCha20);
+- tem um scheduler preemptivo com prioridades, processos em Ring 3 com
+  espaços de endereçamento separados, syscalls com validação de todos os
+  argumentos e um ELF loader;
+- usa capacidades: as syscalls recebem handles com direitos, e há memória
+  partilhada e canais de mensagens com transferência de handles;
+- tem VFS, initrd e uma shell em user space, com teclado e rato PS/2 e
+  layout PT-PT;
+- tem um ecrã de arranque gráfico com o gato do kitty-OS e as bases do
+  compositor.
+
+Plano completo em [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Requisitos
 
