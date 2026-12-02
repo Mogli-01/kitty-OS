@@ -10,7 +10,8 @@ use crate::arch::x86_64::pci::{
 use crate::mm::vmm::MmioRegion;
 use kitty_hal::RegisterBlock;
 use kitty_xhci::{
-    Capabilities, CommandQueue, DMA_BYTES, Handoff, QueueError, halt_and_reset, take_ownership,
+    Capabilities, CommandQueue, DMA_BYTES, Handoff, QueueError, halt_and_reset, scan_ports,
+    take_ownership,
 };
 
 const POLLS: u32 = 1_000_000;
@@ -46,6 +47,7 @@ pub(super) fn check() {
         Ok(registers) => {
             let caps = reset_check(&registers);
             assert_eq!(function.bus_master_enabled(), Ok(false));
+            check_root_ports(&registers, caps.max_ports);
             check_command_queue(&registers, &mut function);
             Some(caps)
         }
@@ -73,6 +75,22 @@ pub(super) fn check() {
             "[xhci] BAR0 refused because it contains MSI-X; bus mastering disabled\n"
         ));
     }
+}
+
+fn check_root_ports(registers: &MmioRegion, ports: u8) {
+    let mut scanned = 0;
+    let mut connected = 0;
+    if let Err(error) = scan_ports(registers, registers.len(), |port| {
+        scanned += 1;
+        connected += u8::from(port.connected);
+    }) {
+        panic!("xHCI root port scan failed: {error:?}");
+    }
+    assert_eq!(scanned, ports);
+    assert_eq!(connected, 2, "xHCI USB keyboard and mouse must be attached");
+    crate::console::debug_print(format_args!(
+        "[xhci] root hub scan verified: {connected} of {scanned} ports connected\n"
+    ));
 }
 
 fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction) {

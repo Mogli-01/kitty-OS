@@ -368,3 +368,12 @@ e o estado da conclusão. Um evento inesperado ou um tempo limite obriga
 a parar a fila. O autoteste executa 48 comandos em QEMU para reutilizar
 ambas as filas. Só devolve a página depois da paragem, desativação do
 bus mastering, confirmação de ausência de transações e reset.
+
+### Estado das portas
+
+`scan_ports` lê o registo PORTSC de cada porta anunciada no cabeçalho.
+Devolve a presença de um dispositivo, o estado de ativação da porta e o
+identificador de velocidade quando disponível. O significado desse
+identificador depende da capacidade de protocolo da porta. A leitura
+preserva o estado da porta e os indicadores de mudança. O autoteste
+verifica duas ligações em cinco portas com um teclado e um rato emulados.

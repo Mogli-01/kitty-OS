@@ -3952,3 +3952,13 @@ Formato:
   do bus mastering para permitir a leitura da tabela em estado parado.
 - **Pendências** — enumeração USB, tratamento de eventos de porta,
   scratchpads e ensaios físicos.
+
+### [2026-12-01] — CODEX (Fase 11, estado das portas xHCI)
+
+- **Feito** — leitura do estado das portas anunciadas pelo controlador.
+  Expõe a ligação, ativação e o identificador de velocidade disponível.
+- **Validação** — 22 testes no host e em Miri. Em BIOS e UEFI, o QEMU
+  8.2.2 reporta duas ligações entre cinco portas com teclado e rato USB
+  emulados. Os 48 comandos No Op e a revogação do DMA continuam a passar.
+- **Pendências** — capacidades de protocolo, reset de porta, enumeração
+  e entrega de eventos HID ao sistema.
