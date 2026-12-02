@@ -332,3 +332,94 @@ cargo test -p kitty-nvme --locked
 cargo miri test -p kitty-nvme --locked
 cargo build -p kitty-nvme --target x86_64-unknown-none --release --locked
 ```
+
+## Capacidades xHCI
+
+`kitty-xhci` lê o cabeçalho de capacidades de um controlador xHCI 1.0 ou
+posterior a partir de uma janela MMIO. Calcula os intervalos dos registos
+operacionais, de runtime e de doorbell a partir das contagens anunciadas
+de portas, grupos de registos de interrupção e slots. Recusa sobreposições e intervalos que
+ultrapassem a janela concedida. Expõe ainda o tamanho dos contextos e o
+suporte de endereços de 64 bits.
+
+A leitura usa apenas o cabeçalho e pode correr antes de habilitar o
+controlador. `take_ownership` segue a lista de capacidades estendidas,
+com limites para o número de entradas e para o espaço MMIO. Se encontrar
+a capacidade USB Legacy Support, pede a posse pelo byte do sistema
+operativo e espera pela cedência. Só então desativa os SMIs e confirma
+o estado por releitura.
+Uma falha na transferência interrompe a inicialização.
+[Especificação xHCI, secção 7.1](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf#page=519)
+
+Após a transferência, o driver pode parar e reiniciar o controlador
+com o bus mastering desativado.
+`halt_and_reset` espera pelo fim da paragem e do reset, com um limite
+de leituras em cada etapa. Em caso de erro a inicialização termina com
+DMA desativado.
+
+```sh
+cargo test -p kitty-xhci --locked
+cargo miri test -p kitty-xhci --locked
+cargo build -p kitty-xhci --target x86_64-unknown-none --release --locked
+```
+
+O autoteste `selftest-xhci-pci` procura a classe PCI xHCI em QEMU.
+Confirma a leitura do BAR0 do controlador NEC emulado e verifica
+que o núcleo recusa esse BAR quando contém a tabela MSI-X. No ensaio
+com acesso ao BAR, o reset limpa a configuração de slots após o teste
+ativar um slot. Ambos os ensaios verificam que o bus mastering está
+desativado. O NEC emulado permite verificar a lista de capacidades
+estendidas sem suporte legado. Os testes no host simulam o firmware
+a ceder a posse, a exceder o tempo limite e a manter os SMIs ativos.
+
+### Filas de comandos e eventos
+
+`CommandQueue` usa uma página DMA contígua abaixo de 4 GiB para as
+filas, a tabela de segmentos e o array de apontadores para contextos
+de dispositivo.
+Prepara os endereços após reset com o bus mastering desligado. Publica
+o endereço da tabela de eventos depois de ativar o bus mastering, pois
+o controlador pode ler a tabela enquanto está parado. O controlador
+precisa de aceitar páginas de 4 KiB e de dispensar scratchpads.
+
+A fila aceita um comando de cada vez e verifica o tipo, o endereço e
+o estado da conclusão. Além de No Op, atribui e liberta slots com
+`Enable Slot` e `Disable Slot`. Usa o tipo de slot anunciado pelo
+protocolo e mantém registo dos slots atribuídos. A falta de slots
+é um resultado recuperável. Uma conclusão inesperada ou um tempo
+limite obriga a parar a fila.
+
+O autoteste executa 48 comandos No Op e verifica dois slots ativos e
+a reutilização de um deles. Só devolve a página depois da paragem,
+desativação do bus mastering, confirmação de ausência de transações
+e reset.
+
+### Estado das portas
+
+`scan_ports` lê o registo PORTSC de cada porta anunciada no cabeçalho.
+Devolve a presença de um dispositivo, o estado de ativação da porta e o
+identificador de velocidade quando disponível. O significado desse
+identificador depende da capacidade de protocolo da porta. A leitura
+preserva o estado da porta e os indicadores de mudança. O autoteste
+verifica duas ligações em cinco portas com um teclado e um rato emulados.
+
+`PortProtocols` lê as capacidades Supported Protocol, valida os
+intervalos de portas e associa a cada uma a revisão e o tipo de slot.
+Recusa intervalos sobrepostos, portas fora dos limites e entradas que
+invadam a capacidade seguinte. A tabela de identificadores de velocidade
+é validada quanto ao tamanho. O autoteste confirma três portas USB 2,
+duas USB 3 e ambas as ligações em portas USB 2.
+
+### Reset de portas USB 2
+
+`reset_usb2_port` usa a fila de eventos com o controlador ativo.
+Confirma o protocolo e o estado da ligação, limpa a notificação inicial
+e uma conclusão antiga, e emite o reset. Aceita a conclusão quando
+há um evento da mesma porta e o registo confirma a porta ativa, a
+velocidade disponível e o fim do reset. As escritas preservam alimentação,
+indicadores e opções de wake.
+
+O chamador espera pela estabilização da ligação antes do pedido e
+respeita o intervalo de recuperação antes de endereçar o dispositivo.
+A fila guarda notificações de outras portas que ocorram durante o
+reset ou enquanto aguarda um comando. [Especificação xHCI, secções 4.3.1 e 4.19.2](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf#page=321)

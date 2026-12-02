@@ -1,0 +1,222 @@
+//! QEMU-only verification of xHCI discovery, reset and command processing.
+
+use crate::arch::x86_64::pci::{
+    PciAddress,
+    claim::{
+        BarError, PciFunction, claim,
+        dma::{DmaError, DmaReach, stats},
+    },
+};
+use crate::mm::vmm::MmioRegion;
+use kitty_hal::RegisterBlock;
+use kitty_xhci::{
+    Capabilities, CommandQueue, DMA_BYTES, Handoff, PortProtocols, QueueError, halt_and_reset,
+    scan_ports, take_ownership,
+};
+
+const POLLS: u32 = 1_000_000;
+const NO_OPS: u32 = 48;
+
+pub(super) fn check() {
+    let mut controller = None;
+    if let Err(error) = super::pci::walk(|address, header| {
+        if controller.is_none()
+            && matches!(header.layout, kitty_pci::Layout::Endpoint(_))
+            && (header.class, header.subclass, header.programming_interface) == (0x0c, 0x03, 0x30)
+        {
+            controller = Some(address);
+        }
+    }) {
+        panic!("xHCI PCI scan failed: {error:?}");
+    }
+    let Some(address) = controller else {
+        panic!("xHCI PCI self-test found no controller");
+    };
+    let Ok(address) = PciAddress::new(address.bus, address.device, address.function) else {
+        panic!("xHCI PCI self-test found an invalid address");
+    };
+    let Ok(mut function) = claim(address) else {
+        panic!("xHCI PCI self-test could not claim the controller");
+    };
+    assert_eq!(
+        function.bus_master_enabled(),
+        Ok(false),
+        "xHCI PCI claim left bus mastering enabled"
+    );
+    let report = match function.map_bar(0) {
+        Ok(registers) => {
+            let caps = reset_check(&registers);
+            assert_eq!(function.bus_master_enabled(), Ok(false));
+            let ports = check_root_ports(&registers, caps.max_ports);
+            check_command_queue(&registers, &mut function, ports);
+            Some(caps)
+        }
+        Err(BarError::Interrupts) => None,
+        Err(error) => panic!("xHCI BAR0 mapping failed: {error:?}"),
+    };
+    assert_eq!(
+        function.bus_master_enabled(),
+        Ok(false),
+        "xHCI bus mastering still enabled after the self-test"
+    );
+    if let Some(capabilities) = report {
+        crate::console::debug_print(format_args!(
+            "[xhci] PCI capabilities verified: {} ports, {} slots, {} interrupters, {}-byte contexts; bus mastering disabled\n",
+            capabilities.max_ports,
+            capabilities.max_slots,
+            capabilities.max_interrupters,
+            capabilities.context_bytes,
+        ));
+        crate::console::debug_print(format_args!(
+            "[xhci] controller reset verified: halted, ready, slot configuration cleared\n"
+        ));
+    } else {
+        crate::console::debug_print(format_args!(
+            "[xhci] BAR0 refused because it contains MSI-X; bus mastering disabled\n"
+        ));
+    }
+}
+
+fn check_root_ports(registers: &MmioRegion, ports: u8) -> [(u8, u8); 2] {
+    let protocols = match PortProtocols::read(registers, registers.len()) {
+        Ok(protocols) => protocols,
+        Err(error) => panic!("xHCI Supported Protocol capabilities rejected: {error:?}"),
+    };
+    let mut scanned = 0;
+    let mut connected = 0;
+    let mut usb2 = 0;
+    let mut usb3 = 0;
+    let mut connected_ports = [(0, 0); 2];
+    if let Err(error) = scan_ports(registers, registers.len(), |port| {
+        scanned += 1;
+        let Some(protocol) = protocols.for_port(port.number) else {
+            panic!("xHCI root hub port has no protocol");
+        };
+        assert_eq!(protocol.name, *b"USB ");
+        match protocol.major {
+            2 => usb2 += 1,
+            3 if !port.connected => usb3 += 1,
+            _ => panic!("unexpected protocol or fixture attachment on xHCI root hub"),
+        }
+        if port.connected {
+            let Some(port_and_type) = connected_ports.get_mut(connected) else {
+                panic!("unexpected device on the xHCI test controller");
+            };
+            *port_and_type = (port.number, protocol.slot_type);
+            connected += 1;
+        }
+    }) {
+        panic!("xHCI root port scan failed: {error:?}");
+    }
+    assert_eq!(scanned, ports);
+    assert_eq!(connected, 2, "xHCI USB keyboard and mouse must be attached");
+    assert_eq!((usb2, usb3), (3, 2));
+    crate::console::debug_print(format_args!(
+        "[xhci] port protocols verified: {usb2} USB 2 ports, {usb3} USB 3 ports\n"
+    ));
+    crate::console::debug_print(format_args!(
+        "[xhci] root hub scan verified: {connected} of {scanned} ports connected\n"
+    ));
+    connected_ports
+}
+
+fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports: [(u8, u8); 2]) {
+    let dma_before = stats();
+    let Ok(buffer) = function.alloc_dma(DMA_BYTES, DmaReach::Below4G) else {
+        panic!("xHCI self-test could not allocate a DMA page");
+    };
+    let mut queue = match CommandQueue::prepare(registers, registers.len(), buffer) {
+        Ok(queue) => queue,
+        Err((buffer, error)) => {
+            if halt_and_reset(registers, registers.len(), POLLS).is_ok() {
+                assert!(function.free_dma(buffer).is_ok());
+            }
+            panic!("xHCI self-test queue setup failed: {error:?}");
+        }
+    };
+
+    let enabled = function.enable_bus_master();
+    let commands = enabled.is_ok().then(|| -> Result<(), QueueError> {
+        queue.start(POLLS)?;
+        for (port, _) in ports {
+            let status = queue.reset_usb2_port(port, POLLS)?;
+            if status.number != port || !status.enabled || queue.take_port_change(port) {
+                return Err(QueueError::BadCompletion);
+            }
+        }
+        for _ in 0..NO_OPS {
+            queue.no_op(POLLS)?;
+        }
+        let [(_, first_type), (_, second_type)] = ports;
+        let first = queue.enable_slot(first_type, POLLS)?;
+        let second = queue.enable_slot(second_type, POLLS)?;
+        queue.disable_slot(first, POLLS)?;
+        let reused = queue.enable_slot(first_type, POLLS)?;
+        if reused != first {
+            return Err(QueueError::BadCompletion);
+        }
+        queue.disable_slot(reused, POLLS)?;
+        queue.disable_slot(second, POLLS)?;
+        Ok(())
+    });
+
+    // Both operations are attempted even if a command or the halt failed.
+    // A failed teardown leaves the DMA grant quarantined by its owner.
+    let stopped = queue.stop(POLLS);
+    let disabled = function.disable_bus_master();
+    assert_eq!(stopped, Ok(()), "xHCI queue did not halt");
+    assert_eq!(disabled, Ok(()), "xHCI DMA did not quiesce");
+    if let Err(error) = halt_and_reset(registers, registers.len(), POLLS) {
+        panic!("xHCI reset after queue teardown failed: {error:?}");
+    }
+    assert!(
+        function.free_dma(queue.into_dma()).is_ok(),
+        "xHCI DMA release failed"
+    );
+    assert_eq!(stats(), dma_before);
+    assert_eq!(function.enable_bus_master(), Err(DmaError::Retired));
+
+    assert_eq!(enabled, Ok(()), "xHCI could not enable DMA");
+    assert_eq!(commands, Some(Ok(())), "xHCI command self-test failed");
+    crate::console::debug_print(format_args!(
+        "[xhci] USB 2 resets verified: two enabled ports and matching status change events\n"
+    ));
+    crate::console::debug_print(format_args!(
+        "[xhci] {NO_OPS} No Op commands completed: command and event rings reused, DMA freed after reset\n"
+    ));
+    crate::console::debug_print(format_args!(
+        "[xhci] device slots verified: two enabled, one reused, both released\n"
+    ));
+}
+
+fn reset_check(registers: &MmioRegion) -> Capabilities {
+    assert_eq!(
+        take_ownership(registers, registers.len(), POLLS),
+        Ok(Handoff::NotRequired),
+        "QEMU xHCI exposes protocol capabilities without BIOS legacy support"
+    );
+    crate::console::debug_print(format_args!(
+        "[xhci] extended capabilities verified: firmware handoff not required\n"
+    ));
+    let reset = || match halt_and_reset(registers, registers.len(), POLLS) {
+        Ok(capabilities) => capabilities,
+        Err(error) => panic!("xHCI reset failed: {error:?}"),
+    };
+    let capabilities = reset();
+    let config = capabilities.operational.start + 0x38;
+    let Some(initial) = registers.read32(config) else {
+        panic!("xHCI CONFIG register unavailable");
+    };
+    assert_eq!(initial & 0xff, 0, "xHCI enabled slots after reset");
+    assert_eq!(registers.write32(config, initial | 1), Some(()));
+    assert_eq!(registers.read32(config).map(|bits| bits & 0xff), Some(1));
+
+    // A successful second reset must clear the value written by this test.
+    reset();
+    assert_eq!(
+        registers.read32(config).map(|bits| bits & 0xff),
+        Some(0),
+        "xHCI reset left the configured slot enabled"
+    );
+    capabilities
+}

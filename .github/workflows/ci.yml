@@ -138,6 +138,10 @@ jobs:
       - run: cargo test -p kitty-nvme --locked
       - run: cargo miri test -p kitty-nvme --locked
       - run: cargo build -p kitty-nvme --target x86_64-unknown-none --release --locked
+      - run: cargo clippy -p kitty-xhci --locked --all-targets -- -D warnings
+      - run: cargo test -p kitty-xhci --locked
+      - run: cargo miri test -p kitty-xhci --locked
+      - run: cargo build -p kitty-xhci --target x86_64-unknown-none --release --locked
 
   graphics:
     name: User-space graphics (host and Miri)
@@ -297,6 +301,32 @@ jobs:
             --expect '[pci] claim self-test passed: AHCI claimed once, I/O BAR refused, ABAR 4096 bytes mapped once' \
             --expect '[pci] DMA self-test passed: IDENTIFY written by the device' \
             --expect '[pci] MSI self-test passed: IDENTIFY completion delivered as MSI'
+
+          if [[ "$PROFILE" == release ]]; then
+            xhci_qemu="$RUNNER_TEMP/kitty-qemu-xhci"
+            cat > "$xhci_qemu" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec qemu-system-x86_64 "$@" -nic none \
+            -device "nec-usb-xhci,id=kitty-usb,msix=${KITTY_XHCI_MSIX:?},p2=3,p3=2" \
+            -device usb-kbd,bus=kitty-usb.0,port=1 \
+            -device usb-mouse,bus=kitty-usb.0,port=2
+          EOF
+            chmod +x "$xhci_qemu"
+            KITTY_QEMU="$xhci_qemu" KITTY_XHCI_MSIX=off \
+              run_case xhci-capabilities --features selftest-xhci-pci \
+              --expect '[xhci] PCI capabilities verified: 5 ports, 64 slots, 16 interrupters, 32-byte contexts; bus mastering disabled' \
+              --expect '[xhci] extended capabilities verified: firmware handoff not required' \
+              --expect '[xhci] controller reset verified: halted, ready, slot configuration cleared' \
+              --expect '[xhci] root hub scan verified: 2 of 5 ports connected' \
+              --expect '[xhci] port protocols verified: 3 USB 2 ports, 2 USB 3 ports' \
+              --expect '[xhci] USB 2 resets verified: two enabled ports and matching status change events' \
+              --expect '[xhci] 48 No Op commands completed: command and event rings reused, DMA freed after reset' \
+              --expect '[xhci] device slots verified: two enabled, one reused, both released'
+            KITTY_QEMU="$xhci_qemu" KITTY_XHCI_MSIX=on \
+              run_case xhci-protected-bar --features selftest-xhci-pci \
+              --expect '[xhci] BAR0 refused because it contains MSI-X; bus mastering disabled'
+          fi
 
           msix_disk="$RUNNER_TEMP/kitty-msix.img"
           python3 tests/storage/make_fixture.py --raw "$msix_disk"

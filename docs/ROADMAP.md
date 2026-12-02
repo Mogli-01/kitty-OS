@@ -165,6 +165,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Driver USB HID (teclado e rato) | CODEX | TODO |
 | Sistema de eventos de input unificado (`InputEvent`: teclado + rato) | CODEX | Teclado e rato ligados a `INPUT` no #100, sobre o #114. Entrega em Ring 3 verificada em QEMU. Timestamps dependem do relógio monotónico |
 | Entrega dos eventos ao user space só a quem tem o handle do objeto `INPUT`, dado pelo `init` (sem `input_open` por nome; D-019, D-058); fila de 256 com marcador de perda, esvaziada na troca de dono, `input_read` (6e) | CLAUDE | FEITO (D-065) |
+| Descoberta e inicialização do controlador USB xHCI | CODEX | Capacidades, posse do firmware, reset do controlador e das portas USB 2, filas DMA, protocolos e slots em revisão. BIOS/UEFI em QEMU confirmam o reset de duas portas e a reutilização de filas e slots. Validação física, scratchpads e endereçamento USB pendentes. |
 
 ## Fase 12 — Memória partilhada e IPC rápido
 | Tarefa | Dono | Estado |

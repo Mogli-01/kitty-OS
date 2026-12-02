@@ -67,6 +67,7 @@ dependencies = [
  "kitty-storage",
  "kitty-uart",
  "kitty-vfs",
+ "kitty-xhci",
  "limine",
 ]
 
@@ -128,6 +129,13 @@ version = "0.1.0"
 dependencies = [
  "kitty-fat32",
  "kitty-initrd",
+]
+
+[[package]]
+name = "kitty-xhci"
+version = "0.1.0"
+dependencies = [
+ "kitty-hal",
 ]
 
 [[package]]

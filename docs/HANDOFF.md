@@ -3959,3 +3959,104 @@ Formato:
   compilação para `x86_64-unknown-none`.
 - **Pendências** — acesso aos registos pela posse PCI (#194), filas de
   comandos e ensaios de leitura através do VFS.
+
+### [2026-12-01] — CODEX (Fase 11, capacidades xHCI)
+
+- **Feito** — leitura do cabeçalho xHCI através de `RegisterBlock`.
+  Valida os três intervalos MMIO com base nas contagens anunciadas
+  pelo controlador. O acesso é de leitura e limitado ao cabeçalho.
+- **Validação** — testes host e Miri, Clippy do workspace e compilação
+  para `x86_64-unknown-none`. A amostra de teste vem do BAR0 do
+  controlador xHCI emulado pelo QEMU 10.0.13.
+- **Próximo passo** — ligar a descoberta à posse PCI e inicializar
+  as filas do controlador antes de enumerar dispositivos USB.
+
+### [2026-12-01] — CODEX (Fase 11, ensaio PCI do xHCI)
+
+- **Feito** — o autoteste descobre o controlador pela classe PCI,
+  obtém a posse da função e lê as capacidades através do BAR0.
+- **Validação** — em QEMU 8.2.2, BIOS e UEFI, o controlador NEC
+  emulado expôs a geometria esperada com MSI-X desligado. Com MSI-X
+  ligado, o núcleo recusou o BAR0. Ambos os casos verificam que o
+  bus mastering está desativado.
+- **Pendências** — inicialização e filas de transferência. O acesso
+  ao BAR partilhado com a tabela MSI-X depende da interface em #194.
+
+### [2026-12-01] — CODEX (Fase 11, paragem e reset do xHCI)
+
+- **Feito** — paragem e reset com leitura limitada em cada etapa.
+  Só o estado parado e pronto permite avançar para a configuração.
+- **Validação** — 9 testes no host e em Miri. Em QEMU 8.2.2, BIOS e UEFI,
+  o reset limpou a configuração de slots do controlador NEC emulado.
+  O ensaio mantém a recusa do BAR partilhado com MSI-X e verifica o
+  bus mastering desativado em ambos os casos.
+- **Pendências** — transferência de controlo pelo firmware e filas DMA.
+
+### [2026-12-01] — CODEX (Fase 11, posse do xHCI)
+
+- **Feito** — validação da lista de capacidades estendidas e pedido
+  de transferência pela capacidade USB Legacy Support. Após cedência,
+  desativa os SMIs e confirma o estado por releitura.
+- **Validação** — 17 testes no host e em Miri, incluindo firmware simulado
+  que recusa a cedência e um controlador que mantém os SMIs ativos.
+  Em QEMU 8.2.2, BIOS e UEFI, o NEC emulado confirma o percurso sem
+  suporte legado até ao reset, com bus mastering desativado.
+- **Pendências** — testar a transferência em hardware e preparar as
+  filas DMA.
+
+### [2026-12-01] — CODEX (Fase 11, filas xHCI)
+
+- **Feito** — uma página DMA contém as filas de comandos e eventos,
+  a tabela de segmentos e os apontadores para contextos. O autoteste
+  confirma 48 conclusões No Op e liberta a página após paragem e reset.
+- **Validação** — 20 testes no host e em Miri. Os ensaios BIOS/UEFI em
+  QEMU 8.2.2 cobrem a reutilização das filas e a recusa do BAR com
+  MSI-X. O endereço da tabela de eventos é publicado após ativação
+  do bus mastering para permitir a leitura da tabela em estado parado.
+- **Pendências** — enumeração USB, tratamento de eventos de porta,
+  scratchpads e ensaios físicos.
+
+### [2026-12-01] — CODEX (Fase 11, estado das portas xHCI)
+
+- **Feito** — leitura do estado das portas anunciadas pelo controlador.
+  Expõe a ligação, ativação e o identificador de velocidade disponível.
+- **Validação** — 22 testes no host e em Miri. Em BIOS e UEFI, o QEMU
+  8.2.2 reporta duas ligações entre cinco portas com teclado e rato USB
+  emulados. Os 48 comandos No Op e a revogação do DMA continuam a passar.
+- **Pendências** — capacidades de protocolo, reset de porta, enumeração
+  e entrega de eventos HID ao sistema.
+
+### [2026-12-01] — CODEX (Fase 11, protocolos das portas xHCI)
+
+- **Feito** — associação de cada porta ao protocolo e ao tipo de slot
+  anunciado pelo controlador. A leitura partilha a validação da lista
+  de capacidades estendidas com a transferência de posse.
+- **Validação** — 25 testes no host e em Miri. Em BIOS e UEFI, o QEMU
+  8.2.2 distingue três portas USB 2 de duas USB 3 e confirma ambas as
+  ligações em USB 2.
+- **Pendências** — descodificação da velocidade, reset das portas,
+  atribuição de slots e enumeração.
+
+### [2026-12-01] — CODEX (Fase 11, slots xHCI)
+
+- **Feito** — comandos Enable Slot e Disable Slot, com tipos anunciados
+  pelo protocolo, validação do identificador devolvido e registo dos
+  slots atribuídos. Um controlador sem slots livres pode continuar a
+  aceitar outros comandos.
+- **Validação** — 28 testes no host e em Miri. Em BIOS e UEFI, o QEMU
+  8.2.2 atribuiu dois slots e reutilizou um depois de o libertar. O
+  ensaio conserva os 48 comandos No Op e a revogação do DMA.
+- **Pendências** — reset de portas, contextos de dispositivo e
+  comando Address Device.
+
+### [2026-12-01] — CODEX (Fase 11, reset das portas USB 2)
+
+- **Feito** — reset após validação do protocolo e da ligação. A fila
+  cruza a conclusão no registo com um evento da mesma porta e guarda
+  as notificações de outras portas.
+- **Validação** — 32 testes no host e em Miri. Em BIOS e UEFI, o QEMU
+  8.2.2 confirmou dois resets com porta ativa e evento correspondente.
+  Continuam a passar os comandos No Op, a gestão de slots, a devolução
+  da página DMA e a proteção do BAR com MSI-X.
+- **Pendências** — usar os tempos USB de estabilização e recuperação
+  na enumeração, descodificar a velocidade e endereçar dispositivos.

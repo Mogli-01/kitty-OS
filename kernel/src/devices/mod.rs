@@ -53,6 +53,8 @@ pub mod virtio_block;
     )
 ))]
 mod virtio_block_test;
+#[cfg(all(feature = "qemu-exit", feature = "selftest-xhci-pci"))]
+mod xhci_test;
 
 /// Platform description handed to the drivers.
 pub struct Platform<'a> {
@@ -120,6 +122,8 @@ pub fn init(_platform: &Platform<'_>) {
     if !cfg!(feature = "selftest-ahci-disk-fs") {
         ahci_test::check();
     }
+    #[cfg(all(feature = "qemu-exit", feature = "selftest-xhci-pci"))]
+    xhci_test::check();
 }
 
 fn init_scheduler_timer() {
