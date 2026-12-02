@@ -3949,3 +3949,13 @@ Formato:
 - **Integração** — o controlador AHCI é ativado pelo ensaio
   `selftest-ahci-disk-fs`. A seleção em hardware real e o controlador
   NVMe continuam pendentes.
+
+### [2026-12-02] — CODEX (Fase 9, geometria NVMe)
+
+- **Feito** — parser do Identify Namespace que valida a geometria,
+  distingue formatos LBA legados e estendidos e recusa setores com
+  metadados ou informação de proteção.
+- **Validação** — cinco testes no host e em Miri, Clippy, fmt e
+  compilação para `x86_64-unknown-none`.
+- **Pendências** — acesso aos registos pela posse PCI (#194), filas de
+  comandos e ensaios de leitura através do VFS.

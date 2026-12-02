@@ -140,6 +140,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Mais drivers (AHCI/NVMe, rede) | CODEX | AHCI: geometria ATA/FIS (#155) e fila DMA (#156) integradas, com leituras de sectores, limites, timeout/estado de falha, teardown e percurso GPT/FAT32, incluindo GPT de reserva. Descoberta de controlador PCI e porta SATA verificada no autoteste com um segundo controlador no QEMU. Backend AHCI retido verificado com montagem e handles em Ring 3 em BIOS e UEFI. Ativação de produção, NVMe e rede pendentes |
 | Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | #131 incorporado no ramo do #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |
 | Cobertura do scheduler SMP em QEMU | CODEX | O #134, sobre o #132, verifica preempção e Ring 3, incluindo arranque sem timer periódico, recusa de um AP e limite de CPUs. O #132 corrigiu a falha em BIOS debug. O #134 conserva o diagnóstico de expiração e os testes adicionais. |
+| Geometria de namespaces NVMe | CODEX | Descodificação Identify e validação do formato LBA em revisão. Acesso aos registos (#194), filas e leitura de setores pendentes. |
 
 ## Fase 10 — Gráficos base
 | Tarefa | Dono | Estado |
