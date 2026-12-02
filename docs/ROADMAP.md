@@ -105,7 +105,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Biblioteca de syscalls para userland | CODEX | FEITO (#122). `kitty-syscall` expõe a ABI 0–13 e a shell usa-a em Ring 3. Testado em BIOS e UEFI, debug e release |
 | Benchmark de ciclos por syscall | CODEX | FEITO (#123). `cargo xtask bench-syscall` em BIOS e UEFI. A CI guarda o relatório BIOS/release |
 | Fuzzing das syscalls | CODEX | Fuzzing dos validadores de intervalos e grants no host (#127). Despacho e direitos verificados pelos autotestes em Ring 3 |
-| Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | Validação defensiva das Fases 6–9 em revisão. Um problema na geração dos handles registado para correção no núcleo (#216). |
+| Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | Validação defensiva das Fases 6–9 registada (#196 e #217). Um problema na geração dos handles registado para correção no núcleo (#216). |
 
 ## Fase 7 — Sistema de ficheiros e shell
 | Tarefa | Dono | Estado |
@@ -140,7 +140,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Mais drivers (AHCI/NVMe, rede) | CODEX | AHCI: geometria ATA/FIS (#155) e fila DMA (#156) integradas, com leituras de sectores, limites, timeout/estado de falha, teardown e percurso GPT/FAT32, incluindo GPT de reserva. Descoberta de controlador PCI e porta SATA verificada no autoteste com um segundo controlador no QEMU. Backend AHCI retido verificado com montagem e handles em Ring 3 em BIOS e UEFI. Ativação de produção, NVMe e rede pendentes |
 | Cobertura de IPIs, invalidação do TLB e pânico de um AP em QEMU | CODEX | #131 incorporado no ramo do #120. Verifica um CPU e quatro CPUs, incluindo a recusa de um AP e o relatório de pânico. |
 | Cobertura do scheduler SMP em QEMU | CODEX | O #134, sobre o #132, verifica preempção e Ring 3, incluindo arranque sem timer periódico, recusa de um AP e limite de CPUs. O #132 corrigiu a falha em BIOS debug. O #134 conserva o diagnóstico de expiração e os testes adicionais. |
-| Geometria de namespaces NVMe | CODEX | Descodificação Identify e validação do formato LBA em revisão. Acesso aos registos (#194), filas e leitura de setores pendentes. |
+| Geometria de namespaces NVMe | CODEX | Descodificação Identify e validação do formato LBA incluídas (#218). Acesso aos registos (#194), filas e leitura de setores pendentes. |
 
 ## Fase 10 — Gráficos base
 | Tarefa | Dono | Estado |
@@ -165,13 +165,13 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Driver USB HID (teclado e rato) | CODEX | Descodificação dos relatórios boot e seleção de interfaces e endpoints em Rust seguro (D-158). Faltam o transporte USB, os pedidos de enumeração e a ligação a INPUT. |
 | Sistema de eventos de input unificado (`InputEvent`: teclado + rato) | CODEX | Teclado e rato ligados a `INPUT` no #100, sobre o #114. Entrega em Ring 3 verificada em QEMU. Timestamps dependem do relógio monotónico |
 | Entrega dos eventos ao user space só a quem tem o handle do objeto `INPUT`, dado pelo `init` (sem `input_open` por nome; D-019, D-058); fila de 256 com marcador de perda, esvaziada na troca de dono, `input_read` (6e) | CLAUDE | FEITO (D-065) |
-| Descoberta e inicialização do controlador USB xHCI | CODEX | Capacidades, posse do firmware, reset do controlador e das portas USB 2, filas DMA, protocolos e slots em revisão. BIOS/UEFI em QEMU confirmam o reset de duas portas e a reutilização de filas e slots. Validação física, scratchpads e endereçamento USB pendentes. |
+| Descoberta e inicialização do controlador USB xHCI | CODEX | Capacidades, posse do firmware, reset do controlador e das portas USB 2, filas DMA, protocolos e slots incluídos (#205 a #215). BIOS/UEFI em QEMU confirmam o reset de duas portas e a reutilização de filas e slots. Validação física, scratchpads e endereçamento USB pendentes. |
 
 ## Fase 12 — Memória partilhada e IPC rápido
 | Tarefa | Dono | Estado |
 |---|---|---|
 | Syscalls de buffers partilhados: criar, mapear, partilhar por handle, com direitos (READ/WRITE/MAP/TRANSFER) | CLAUDE | FEITO (12a, D-074, #159): `mem_create`, `mem_map`, `mem_unmap`, `mem_size`; handle só de leitura dá páginas só de leitura. Ring 3 com dois processos verificado localmente em BIOS/UEFI debug/release, 1/4 CPUs; reserva física atómica na integração (#160). Na Fase 15, a quota por utilizador tem de contar também os objetos mantidos vivos só por mapeamentos |
-| Chamadas de memória partilhada em `kitty-syscall` | CODEX | Implementadas em `codex/memory-syscall-wrappers`; integração pendente |
+| Chamadas de memória partilhada em `kitty-syscall` | CODEX | Implementadas em `kitty-syscall` (#169). |
 | Canais de mensagens (mensagens pequenas copiadas + transferência de handles: o handle sai do emissor, exige `TRANSFER`, e os direitos só podem diminuir; D-058) | CLAUDE | FEITO (12b, D-075): `channel_create`, `channel_send`, `channel_recv`; verificado em Ring 3 com receptor bloqueado, transferência de um MEMORY e kill |
 | DESEMPENHO: medir a latência de ida e volta de uma mensagem em ciclos | CLAUDE | FEITO (12c): medida em Ring 3 em cada arranque (`[ipc] latency`). Base no QEMU TCG, release: ~35 000 ciclos por send + recv no mesmo processo (≈ 5 syscalls nulas) e ~580 000 por ida e volta entre dois processos (≈ 80 syscalls nulas). O TCG não representa o hardware; otimizar só com medições em KVM ou hardware real |
 | Fuzzing das syscalls de memória partilhada e canais | CODEX | 256 casos reproduzíveis em Ring 3, com fila cheia, mensagens em ambos os sentidos, transferência de MEMORY e limites da receção. A CI corre em BIOS e UEFI release. |

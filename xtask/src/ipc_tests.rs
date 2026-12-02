@@ -23,10 +23,8 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
     let files = output.join("files");
     let sbin = files.join("sbin");
     fs::create_dir_all(&sbin).map_err(|error| format!("creating fixture directory: {error}"))?;
-    let init = sbin.join("init");
-    fs::copy(build_user_fixture("ipc_test")?, &init)
-        .map_err(|error| format!("copying /sbin/init: {error}"))?;
-    crate::signing::sign_file(&init)?;
+    let program = build_user_fixture("ipc_test")?;
+    crate::initrd::stage_executable(&program, &sbin.join("init"))?;
     let archive = output.join("ipc.tar");
     run_cmd(
         Command::new("tar")

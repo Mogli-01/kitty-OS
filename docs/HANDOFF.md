@@ -4255,3 +4255,14 @@ Formato:
 - **Integração** — segue o PR de geometria na série da Fase 13.
   O transporte fornece o envio não bloqueante e encerra o canal
   quando a sessão fecha.
+
+### [2026-12-02] — CODEX (integração dos PRs revistos)
+
+- **Feito** — o #203 entrou em `main`. A integração conserva os commits
+  dos 23 PRs restantes, incluindo as séries dependentes de xHCI,
+  TrueType, IPC e compositor. As resoluções preservam os dois percursos
+  de arranque AHCI/xHCI e os dois alvos de fuzzing gráficos.
+- **Validação** — o `test-ipc` usa o mesmo empacotamento assinado que
+  a shell e DISPLAY. A CI verifica a revisão integrada em BIOS e UEFI.
+- **Pendências** — os ensaios físicos e o transporte de produção para
+  NVMe e USB permanecem no roadmap.
