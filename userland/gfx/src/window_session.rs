@@ -2,6 +2,12 @@
 
 use crate::window_protocol::{Event, Message, Request};
 
+pub mod buffers;
+mod events;
+pub mod geometry;
+pub use events::QueueError;
+use events::{FrameEvents, OrderedEvents};
+
 pub const MAX_WINDOWS_PER_CLIENT: usize = 4;
 pub const MAX_BUFFERS_PER_CLIENT: usize = 4;
 
@@ -23,6 +29,14 @@ struct WindowSlot<T> {
     /// A slot is retired when its 16-bit generation can no longer advance.
     generation: Option<u16>,
     window: Option<T>,
+    events: FrameEvents,
+}
+
+impl<T> WindowSlot<T> {
+    fn id(&self, index: usize) -> Option<u32> {
+        self.generation
+            .map(|generation| (u32::from(generation) << 16) | index as u32)
+    }
 }
 
 /// One application's protocol session. Window IDs are interpreted only in
@@ -30,6 +44,7 @@ struct WindowSlot<T> {
 pub struct ClientSession<T> {
     phase: Phase,
     windows: [WindowSlot<T>; MAX_WINDOWS_PER_CLIENT],
+    ordered: OrderedEvents,
 }
 
 impl<T> Default for ClientSession<T> {
@@ -45,7 +60,9 @@ impl<T> ClientSession<T> {
             windows: core::array::from_fn(|_| WindowSlot {
                 generation: Some(0),
                 window: None,
+                events: FrameEvents::default(),
             }),
+            ordered: OrderedEvents::new(),
         }
     }
 
@@ -87,11 +104,11 @@ impl<T> ClientSession<T> {
             return Err(window);
         }
         for (index, slot) in self.windows.iter_mut().enumerate() {
-            if let Some(generation) = slot.generation
+            if let Some(id) = slot.id(index)
                 && slot.window.is_none()
             {
                 slot.window = Some(window);
-                return Ok((u32::from(generation) << 16) | index as u32);
+                return Ok(id);
             }
         }
         Err(window)
@@ -111,6 +128,7 @@ impl<T> ClientSession<T> {
         let index = self.slot_for_id(id)?;
         let slot = &mut self.windows[index];
         let window = slot.window.take()?;
+        slot.events = FrameEvents::default();
         slot.generation = slot
             .generation
             .and_then(|generation| generation.checked_add(1));
@@ -128,7 +146,7 @@ impl<T> ClientSession<T> {
         }
         let index = id as u16 as usize;
         let slot = self.windows.get(index)?;
-        (slot.generation == Some((id >> 16) as u16)).then_some(index)
+        (slot.window.is_some() && slot.id(index) == Some(id)).then_some(index)
     }
 }
 

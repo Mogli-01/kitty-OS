@@ -3945,3 +3945,38 @@ Formato:
 - **Integração** — assenta no #177. A tabela já pode ser usada pelo
   compositor. Faltam o desenho, a gestão de buffers e o encaminhamento
   dos eventos de input.
+
+### [2026-12-01] — CODEX (buffers D-077)
+
+- **Feito** — os slots de janela acumulam dano por buffer, recortam
+  os retângulos ao tamanho real e devolvem o slot anterior para
+  `RELEASE` quando a nova imagem é apresentada. A sessão verifica
+  o tamanho arredondado e permite até quatro mapeamentos por cliente.
+- **Validação** — testes host e Miri cobrem limites, substituição
+  antes do mapeamento, falha a mapear, dois slots pendentes e
+  atualizações do buffer apresentado.
+- **Integração** — assenta no #180. O transporte ainda tem de validar
+  o tipo MEMORY e os direitos READ|MAP e fornecer mapeamentos só de
+  leitura. A composição e a ligação ao DISPLAY continuam pendentes.
+  Qualquer executável novo no initrd segue a assinatura D-084 (#188).
+
+### [2026-12-01] — CODEX (geometria das janelas D-077)
+
+- **Feito** — posiciona o conteúdo e a decoração abaixo da barra de
+  topo, reserva largura para o nome confiável e aplica o limite de
+  16 MiB. A resposta `WINDOW` coincide com o tamanho dos buffers.
+- **Validação** — testes host e Miri cobrem um ecrã reduzido, valores
+  extremos e a ligação entre geometria, resposta e `ATTACH_BUFFER`.
+- **Integração** — assenta no #189. O compositor ainda precisa medir
+  e desenhar o nome confiável e aplicar a geometria no framebuffer.
+
+### [2026-12-01] — CODEX (fila de eventos D-077)
+
+- **Feito** — fila ordenada de 32 mensagens, contrapressão enquanto
+  houver respostas, fusão de movimentos consecutivos e notificações
+  por geração de janela. Um envio falhado conserva o evento.
+- **Validação** — testes host e Miri cobrem fila cheia, retry, ordem,
+  mudanças de botões e destruição da janela.
+- **Integração** — segue o PR de geometria na série da Fase 13.
+  O transporte fornece o envio não bloqueante e encerra o canal
+  quando a sessão fecha.
