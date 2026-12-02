@@ -3906,3 +3906,25 @@ Formato:
   fuzzing do leitor com AddressSanitizer.
 - **Integração** — faltam a descodificação dos pontos e o desenho no
   framebuffer. O leitor não executa instruções de hinting.
+
+### [2026-12-01] — CODEX (Fase 10, rasterização TrueType)
+
+- **Feito** — contornos simples TrueType desenhados no Canvas BGRA
+  com escala, linha de base, recorte, curvas quadráticas e vazios.
+  Uma falha de formato ou de capacidade deixa a superfície intacta.
+- **Validação** — testes host e Miri, Clippy do crate e alvo
+  freestanding. O alvo de fuzzing passou a exercitar o desenho.
+- **Integração** — assenta no #197. Faltam glifos compostos e
+  as métricas horizontais para desenhar sequências de texto.
+
+### [2026-12-01] — CODEX (Fase 10, glifos compostos)
+
+- **Feito** — desenho de componentes TrueType com deslocamento e
+  transformação, mais avanço e margem esquerda das métricas horizontais.
+  O rasterizador limita a expansão dos componentes.
+- **Validação** — testes host e Miri, Clippy, alvo freestanding e
+  AddressSanitizer. Open Sans e osifont desenharam texto com cedilha,
+  til, circunflexo, diérese e euro.
+- **Integração** — assenta no #198. O alinhamento de componentes por
+  índices de ponto é recusado. A chamada de desenho está disponível em
+  `kitty-gfx` e a integração com a interface gráfica fica pendente.

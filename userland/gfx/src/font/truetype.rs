@@ -1,6 +1,9 @@
 //! Borrowed TrueType outline table views for standalone sfnt fonts.
 
 mod cmap;
+mod raster;
+
+pub use raster::{RasterError, TrueTypeRasterizer};
 
 use cmap::UnicodeMap;
 
@@ -21,6 +24,20 @@ pub struct TrueTypeFont<'a> {
     offset_width: usize,
     outlines: &'a [u8],
     unicode: UnicodeMap<'a>,
+    horizontal: Option<HorizontalTable<'a>>,
+}
+
+/// Unscaled values from the font's hmtx table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TrueTypeHorizontalMetrics {
+    pub advance_width: u16,
+    pub left_side_bearing: i16,
+}
+
+#[derive(Clone, Copy)]
+struct HorizontalTable<'a> {
+    bytes: &'a [u8],
+    long_count: usize,
 }
 
 /// The bounding box and outline record of a nonempty glyph. A negative
@@ -43,7 +60,7 @@ impl<'a> TrueTypeFont<'a> {
             .get(12..12 + 16 * count)
             .ok_or(TrueTypeError::Directory)?;
 
-        let mut tables = [None; 5];
+        let mut tables = [None; 7];
         for entry in directory.as_chunks::<16>().0 {
             let index = match &entry[..4] {
                 b"head" => 0,
@@ -51,6 +68,8 @@ impl<'a> TrueTypeFont<'a> {
                 b"loca" => 2,
                 b"glyf" => 3,
                 b"cmap" => 4,
+                b"hhea" => 5,
+                b"hmtx" => 6,
                 _ => continue,
             };
             let start = u32_at(entry, 8).ok_or(TrueTypeError::Directory)? as usize;
@@ -70,6 +89,8 @@ impl<'a> TrueTypeFont<'a> {
             Some(offsets),
             Some(outlines),
             Some(cmap),
+            hhea,
+            hmtx,
         ] = tables
         else {
             return Err(TrueTypeError::Directory);
@@ -106,12 +127,30 @@ impl<'a> TrueTypeFont<'a> {
             previous = offset;
         }
         let unicode = UnicodeMap::parse(cmap).ok_or(TrueTypeError::UnicodeMap)?;
+        let horizontal = match (hhea, hmtx) {
+            (Some(header), Some(metrics)) => {
+                let long_count = usize::from(u16_at(header, 34).ok_or(TrueTypeError::Metrics)?);
+                if long_count == 0
+                    || long_count > count
+                    || metrics.len() < 4 * long_count + 2 * (count - long_count)
+                {
+                    return Err(TrueTypeError::Metrics);
+                }
+                Some(HorizontalTable {
+                    bytes: metrics,
+                    long_count,
+                })
+            }
+            (None, None) => None,
+            _ => return Err(TrueTypeError::Metrics),
+        };
         Ok(Self {
             units_per_em,
             offsets,
             offset_width,
             outlines,
             unicode,
+            horizontal,
         })
     }
 
@@ -123,6 +162,25 @@ impl<'a> TrueTypeFont<'a> {
         self.offsets.len() / self.offset_width - 1
     }
 
+    /// Returns horizontal layout values in font design units, if present.
+    pub fn horizontal_metrics(self, index: u16) -> Option<TrueTypeHorizontalMetrics> {
+        let table = self.horizontal?;
+        let index = usize::from(index);
+        if index >= self.glyph_count() {
+            return None;
+        }
+        let advance = 4 * index.min(table.long_count - 1);
+        let bearing = if index < table.long_count {
+            4 * index + 2
+        } else {
+            4 * table.long_count + 2 * (index - table.long_count)
+        };
+        Some(TrueTypeHorizontalMetrics {
+            advance_width: u16_at(table.bytes, advance)?,
+            left_side_bearing: u16_at(table.bytes, bearing)? as i16,
+        })
+    }
+
     /// Glyph zero is the font's missing-glyph fallback.
     pub fn glyph_index(self, character: char) -> Option<u16> {
         let index = self.unicode.glyph(character)?;
@@ -131,11 +189,7 @@ impl<'a> TrueTypeFont<'a> {
 
     /// Returns the header and outline bytes for a nonempty glyph.
     pub fn outline(self, index: u16) -> Option<TrueTypeOutline<'a>> {
-        let width = self.offset_width;
-        let offset = usize::from(index) * width;
-        let start = glyph_offset(self.offsets.get(offset..offset + width)?)?;
-        let end = glyph_offset(self.offsets.get(offset + width..offset + 2 * width)?)?;
-        let data = self.outlines.get(start..end)?;
+        let data = self.glyph_bytes(index)?;
         let (_, outline) = data.split_at_checked(10)?;
         let contour_count = u16_at(data, 0)? as i16;
         let bounds = [
@@ -149,6 +203,14 @@ impl<'a> TrueTypeFont<'a> {
             bounds,
             data: outline,
         })
+    }
+
+    fn glyph_bytes(self, index: u16) -> Option<&'a [u8]> {
+        let width = self.offset_width;
+        let offset = usize::from(index) * width;
+        let start = glyph_offset(self.offsets.get(offset..offset + width)?)?;
+        let end = glyph_offset(self.offsets.get(offset + width..offset + 2 * width)?)?;
+        self.outlines.get(start..end)
     }
 }
 
