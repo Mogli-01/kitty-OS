@@ -10,8 +10,8 @@ use crate::arch::x86_64::pci::{
 use crate::mm::vmm::MmioRegion;
 use kitty_hal::RegisterBlock;
 use kitty_xhci::{
-    Capabilities, CommandQueue, DMA_BYTES, Handoff, PortProtocols, QueueError, halt_and_reset,
-    scan_ports, take_ownership,
+    Capabilities, CommandQueue, Handoff, PortProtocols, QueueError, command_queue_dma_bytes,
+    halt_and_reset, scan_ports, take_ownership,
 };
 
 const POLLS: u32 = 1_000_000;
@@ -122,8 +122,12 @@ fn check_root_ports(registers: &MmioRegion, ports: u8) -> [(u8, u8); 2] {
 
 fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports: [(u8, u8); 2]) {
     let dma_before = stats();
-    let Ok(buffer) = function.alloc_dma(DMA_BYTES, DmaReach::Below4G) else {
-        panic!("xHCI self-test could not allocate a DMA page");
+    let bytes = match command_queue_dma_bytes(registers, registers.len()) {
+        Ok(bytes) => bytes,
+        Err(error) => panic!("xHCI command queue sizing failed: {error:?}"),
+    };
+    let Ok(buffer) = function.alloc_dma(bytes, DmaReach::Below4G) else {
+        panic!("xHCI self-test could not allocate command and scratchpad DMA");
     };
     let mut queue = match CommandQueue::prepare(registers, registers.len(), buffer) {
         Ok(queue) => queue,
