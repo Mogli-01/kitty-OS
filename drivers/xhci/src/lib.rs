@@ -10,12 +10,16 @@
 use core::ops::Range;
 use kitty_hal::RegisterBlock;
 
+mod extended;
 mod legacy;
 mod ports;
+mod protocols;
 mod queue;
 mod reset;
+pub use extended::ExtendedError;
 pub use legacy::{Handoff, HandoffError, take_ownership};
 pub use ports::{PortError, PortStatus, scan_ports};
+pub use protocols::{PortProtocol, PortProtocols, ProtocolError};
 pub use queue::{CommandQueue, DMA_BYTES, QueueError};
 pub use reset::{ResetError, halt_and_reset};
 

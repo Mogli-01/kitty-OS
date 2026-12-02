@@ -377,3 +377,10 @@ identificador de velocidade quando disponível. O significado desse
 identificador depende da capacidade de protocolo da porta. A leitura
 preserva o estado da porta e os indicadores de mudança. O autoteste
 verifica duas ligações em cinco portas com um teclado e um rato emulados.
+
+`PortProtocols` lê as capacidades Supported Protocol, valida os
+intervalos de portas e associa a cada uma a revisão e o tipo de slot.
+Recusa intervalos sobrepostos, portas fora dos limites e entradas que
+invadam a capacidade seguinte. A tabela de identificadores de velocidade
+é validada quanto ao tamanho. O autoteste confirma três portas USB 2,
+duas USB 3 e ambas as ligações em portas USB 2.

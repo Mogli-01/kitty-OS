@@ -202,8 +202,7 @@ fn validates_the_whole_chain_before_writing() {
 #[test]
 fn a_long_chain_has_a_fixed_read_budget() {
     const START: u64 = 0x3000;
-    let entries: [_; MAX_EXTENDED_CAPABILITIES] =
-        core::array::from_fn(|index| (START + index as u64 * 4, 0x0102));
+    let entries: [_; 256] = core::array::from_fn(|index| (START + index as u64 * 4, 0x0102));
     let controller = Controller::new(START, &entries);
     assert_eq!(
         take_ownership(&controller, WINDOW, 2),
