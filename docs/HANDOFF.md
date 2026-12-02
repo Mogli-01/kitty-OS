@@ -3985,3 +3985,15 @@ Formato:
   ensaio conserva os 48 comandos No Op e a revogação do DMA.
 - **Pendências** — reset de portas, contextos de dispositivo e
   comando Address Device.
+
+### [2026-12-01] — CODEX (Fase 11, reset das portas USB 2)
+
+- **Feito** — reset após validação do protocolo e da ligação. A fila
+  cruza a conclusão no registo com um evento da mesma porta e guarda
+  as notificações de outras portas.
+- **Validação** — 32 testes no host e em Miri. Em BIOS e UEFI, o QEMU
+  8.2.2 confirmou dois resets com porta ativa e evento correspondente.
+  Continuam a passar os comandos No Op, a gestão de slots, a devolução
+  da página DMA e a proteção do BAR com MSI-X.
+- **Pendências** — usar os tempos USB de estabilização e recuperação
+  na enumeração, descodificar a velocidade e endereçar dispositivos.

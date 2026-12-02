@@ -390,3 +390,17 @@ Recusa intervalos sobrepostos, portas fora dos limites e entradas que
 invadam a capacidade seguinte. A tabela de identificadores de velocidade
 é validada quanto ao tamanho. O autoteste confirma três portas USB 2,
 duas USB 3 e ambas as ligações em portas USB 2.
+
+### Reset de portas USB 2
+
+`reset_usb2_port` usa a fila de eventos com o controlador ativo.
+Confirma o protocolo e o estado da ligação, limpa a notificação inicial
+e uma conclusão antiga, e emite o reset. Aceita a conclusão quando
+há um evento da mesma porta e o registo confirma a porta ativa, a
+velocidade disponível e o fim do reset. As escritas preservam alimentação,
+indicadores e opções de wake.
+
+O chamador espera pela estabilização da ligação antes do pedido e
+respeita o intervalo de recuperação antes de endereçar o dispositivo.
+A fila guarda notificações de outras portas que ocorram durante o
+reset ou enquanto aguarda um comando. [Especificação xHCI, secções 4.3.1 e 4.19.2](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf#page=321)
