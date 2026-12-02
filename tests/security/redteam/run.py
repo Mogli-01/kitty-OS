@@ -8,15 +8,30 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = Path(__file__).with_name("manifest.json")
+BOOT = ("cargo", "xtask", "test", "--release")
+PROTECTION_MARKERS = (
+    "--expect", "[cpu] user-mode protections: SMEP on, SMAP on, UMIP on",
+    "--expect", "[mm] W^X audit:",
+    "--expect", "0 writable+executable, 0 user pages in kernel half",
+    "--expect", "[mm] user-copy self-test passed",
+    "--expect", "[proc] user-mode self-test passed:",
+    "--expect", "[syscall] self-test passed:",
+    "--expect", "[proc] ELF loader and process_spawn self-test passed:",
+    "--expect", "[rng] random_fill self-test passed from ring 3",
+    "--expect", "[aslr] self-test passed:",
+    "--expect", "[kaslr] kernel base randomized by the bootloader",
+    "--expect", "[smp] IPI self-test passed: 3 APs answered, TLB shootdown made a remap visible",
+    "--expect", "[sched] SMP self-test passed: 4 CPUs schedule",
+)
 CHECKS = {
-    "boot-page-protections": (
-        "cargo", "xtask", "test", "--release",
-        "--expect", "[mm] W^X audit:",
-        "--expect", "0 writable+executable, 0 user pages in kernel half",
-        "--expect", "[proc] user-mode self-test passed:",
-        "--expect", "[syscall] self-test passed:",
-        "--expect", "[proc] ELF loader and process_spawn self-test passed:",
-        "--expect", "[aslr] self-test passed:",
+    "boot-page-protections": BOOT + ("--cpus", "4") + PROTECTION_MARKERS,
+    "boot-page-protections-bios": BOOT + ("--bios", "--cpus", "4") + PROTECTION_MARKERS,
+    "pci-dma-protections": BOOT + (
+        "--features", "selftest-pci-claim",
+        "--expect", "[pci] claim self-test passed: AHCI claimed once, I/O BAR refused",
+        "--expect", "[pci] DMA self-test passed: IDENTIFY written by the device",
+        "--expect", "page not freeable with bus mastering on, freed once off, then retired",
+        "--expect", "[pci] MSI self-test passed: IDENTIFY completion delivered as MSI",
     ),
     "fat32-read-checkpoints": (
         "cargo", "test", "--locked", "-p", "kitty-fat32", "--lib",

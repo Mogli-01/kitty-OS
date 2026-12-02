@@ -3904,3 +3904,13 @@ Formato:
   isolamento Ring 3, direitos, ELF, spawn e ASLR em QEMU.
 - **Integração** — a validação defensiva acrescenta cobertura ao runner.
   A ronda de revisão da área do núcleo continua em aberto.
+
+### [2026-12-02] — CODEX (Fases 6–9, revisão defensiva)
+
+- **Feito** — runner com BIOS e UEFI, quatro CPUs e confirmação de
+  proteções de memória, isolamento de processos, RNG e invalidação
+  do TLB. Um ensaio UEFI passa pela posse PCI, DMA e MSI.
+- **Validação** — quatro checks do manifesto, fmt, Clippy e dois
+  arranques com RDSEED e RDRAND desativados.
+- **Pendências** — issue #216 para corrigir o esgotamento da geração
+  de handles no núcleo e acrescentar a regressão específica.

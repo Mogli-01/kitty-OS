@@ -19,14 +19,8 @@ jobs:
           persist-credentials: false
       - name: Validate the security register
         run: python3 tests/security/redteam/run.py --validate-only
-      - name: Install QEMU and OVMF
-        shell: bash
-        run: |
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          test -r "$sources"
-          opts=(-o "Dir::Etc::sourcelist=$sources" -o 'Dir::Etc::sourceparts=-' -o 'Acquire::Retries=3')
-          sudo apt-get "${opts[@]}" -o 'APT::Update::Error-Mode=any' update
-          sudo apt-get "${opts[@]}" install -y --no-install-recommends qemu-system-x86 ovmf
+      - name: Install QEMU, OVMF and xorriso
+        run: bash .github/scripts/install-qemu.sh
       - name: Install pinned toolchain
         run: rustup toolchain install
       - name: Run QEMU protection checks
