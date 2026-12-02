@@ -1308,6 +1308,15 @@ bem-sucedida. Uma falha de I/O ou metadados corrompidos devolve `E_IO`
 devolve E_IO numa leitura falhada e só entrega ao loader uma imagem
 completa; o validador ELF e as permissões EXEC mantêm-se.
 
+O VFS recebe um `devices::storage::Disk` com geometria e leituras por
+sector. A seleção continua a preferir virtio. O ensaio
+`selftest-ahci-disk-fs` instala um disco AHCI de 512 bytes por sector
+quando não há virtio e executa o mesmo caminho de montagem e handles.
+O controlador conserva o seu BAR, a posse PCI e o buffer DMA enquanto
+o disco está publicado. O shutdown retira a capacidade antes de parar
+os motores e libertar a memória. Um handle antigo fica sem I/O e
+não pode mudar de dispositivo.
+
 Não há remontagem nem hotplug: a geometria e os dados têm de permanecer
 estáveis. Uma paragem do controlador deixa os handles existentes sem I/O;
 a montagem não troca de dispositivo. GPT/FAT32 é montado uma vez na
