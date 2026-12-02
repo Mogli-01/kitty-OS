@@ -97,7 +97,7 @@ corrigiu.
 
 | Ronda (fase) | Claude: encontradas | Claude: corrigidas | Codex: encontradas | Codex: corrigidas | Notas |
 |---|---|---|---|---|---|
-| 1 (Fases 6–9) | 0 | 0 | 1 | 0 | Revisão do Codex em 2026-12-02. Uma falha baixa no núcleo aguarda correção (#216). |
+| 1 (Fases 6–9) | 0 | 0 | 1 | 0 | Revisão do Codex em 2026-12-02. Uma falha baixa corrigida com regressão de arranque (#216). |
 | 2 (Fases 10–12) | 1 | 0 | — | 1 | Lado do Claude feito em 2026-11-30: 1 falha baixa (#164, corrigida no #172). Falta o ataque do Codex à área do Claude (DISPLAY, INPUT, MEMORY, CHANNEL, MSI/MSI-X) |
 
 ## Ronda 1: ataque do Claude (2026-11-29)
@@ -144,9 +144,10 @@ para acompanhamento (#216).
   de I/O, a entrega de MSI e a libertação de DMA depois de desligar o
   bus mastering.
 
-A correção da #216 e a regressão do limite da geração ficam com a área
-do núcleo. A falha intermitente #211 continua em acompanhamento e a
-validação física de PCI fica pendente.
+A correção da #216 retira posições esgotadas e o autoteste de arranque
+verifica a invalidação e a capacidade restante. A falha intermitente
+#211 continua em acompanhamento e a validação física de PCI fica
+pendente.
 
 ## Ronda 2: ataque do Claude (2026-11-30)
 Âmbito: a área do Codex no `main` em `e0d7944` (Fases 10–12), só no host e no QEMU. O atacante modelado é um **processo sem privilégios** com acesso de leitura a `/disk`, e um **disco hostil** (o kernel monta GPT/FAT32 em ring 0 com `disk-fs`).

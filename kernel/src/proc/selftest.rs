@@ -40,6 +40,7 @@ pub fn run() -> Result<Report, &'static str> {
     // Also part of the warm-up: its 16 MiB object and 64 channels grow
     // the kernel heap, which keeps the pages for later allocations.
     quotas()?;
+    super::handles::selftest_retirement()?;
     settle();
     let free_before = pmm::stats().free_frames;
     let (gs_ok_before, gs_bad_before) = crate::arch::x86_64::swapgs_checks();

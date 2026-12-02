@@ -4266,3 +4266,22 @@ Formato:
   a shell e DISPLAY. A CI verifica a revisão integrada em BIOS e UEFI.
 - **Pendências** — os ensaios físicos e o transporte de produção para
   NVMe e USB permanecem no roadmap.
+
+### [2026-12-02] — CODEX (invalidação permanente de handles)
+
+- **Feito** — ao fechar a última geração de uma posição, a tabela
+  retira-a de circulação. Inserção, reserva e capacidade usam a mesma
+  regra de reutilização. O formato dos handles mantém-se.
+- **Validação** — o autoteste de arranque cobre a última geração,
+  a invalidação e a recusa de reservas acima da capacidade. Passou em QEMU BIOS
+  e UEFI release com quatro CPUs, assim como fmt e Clippy.
+
+### [2026-12-02] — CODEX (montagem AHCI opt-in)
+
+- **Feito** — a feature `ahci-disk-fs` permite a montagem só de
+  leitura em `/disk` quando não há dispositivo virtio. O autoteste
+  exercita o mesmo caminho do kernel.
+- **Validação** — Clippy para o kernel com ambas as features e
+  arranque release em QEMU BIOS e UEFI, com a montagem GPT/FAT32
+  verificada usando só a feature de produção.
+- **Pendente** — ensaio em hardware físico.
