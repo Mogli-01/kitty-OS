@@ -3940,3 +3940,15 @@ Formato:
   suporte legado até ao reset, com bus mastering desativado.
 - **Pendências** — testar a transferência em hardware e preparar as
   filas DMA.
+
+### [2026-12-01] — CODEX (Fase 11, filas xHCI)
+
+- **Feito** — uma página DMA contém as filas de comandos e eventos,
+  a tabela de segmentos e os apontadores para contextos. O autoteste
+  confirma 48 conclusões No Op e liberta a página após paragem e reset.
+- **Validação** — 20 testes no host e em Miri. Os ensaios BIOS/UEFI em
+  QEMU 8.2.2 cobrem a reutilização das filas e a recusa do BAR com
+  MSI-X. O endereço da tabela de eventos é publicado após ativação
+  do bus mastering para permitir a leitura da tabela em estado parado.
+- **Pendências** — enumeração USB, tratamento de eventos de porta,
+  scratchpads e ensaios físicos.
