@@ -4273,5 +4273,5 @@ Formato:
   retira-a de circulação. Inserção, reserva e capacidade usam a mesma
   regra de reutilização. O formato dos handles mantém-se.
 - **Validação** — o autoteste de arranque cobre a última geração,
-  a invalidação e a reserva com a tabela cheia. Passou em QEMU BIOS
+  a invalidação e a recusa de reservas acima da capacidade. Passou em QEMU BIOS
   e UEFI release com quatro CPUs, assim como fmt e Clippy.
