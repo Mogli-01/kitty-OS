@@ -3911,3 +3911,26 @@ Formato:
   Seguem-se os wrappers de canais após estabilizar a interface do #162.
 - **Proteções de segurança alteradas** — zero alterações no kernel,
   na ABI, nas permissões ou nos blocos `unsafe`.
+
+### [2026-11-30] — CODEX (canais IPC em user space)
+
+- **Feito** — `kitty-syscall` expõe as chamadas 19–21 com grants
+  tipados, modo de receção explícito e os prefixos escritos nos
+  buffers recebidos. Os argumentos passam pelo stub x86-64 existente.
+- **Validação** — fmt e Clippy do alvo `x86_64-unknown-none`. Um
+  executável Rust em Ring 3 criou canais, enviou bytes e transferiu
+  um handle com direitos reduzidos. Verificou a receção não bloqueante
+  e o fecho em UEFI debug e BIOS release com quatro CPUs.
+- **Integração** — assenta no #175. O kernel conserva a validação de
+  autoridade. O chamador passa a deter os handles recebidos.
+
+### [2026-12-01] — CODEX (Fase 12, casos gerados para IPC)
+
+- **Feito** — `cargo xtask test-ipc` corre 256 casos reproduzíveis
+  num programa assinado em Ring 3. Cobre a fila, a transferência
+  de MEMORY, o tamanho arredondado, os direitos, os mapeamentos e
+  a retenção da mensagem quando a receção tem espaço insuficiente.
+- **Integração** — assenta no #179, que agora usa a base do #169.
+  A CI corre o teste em BIOS e UEFI release com quatro CPUs.
+- **Proteções de segurança alteradas** — nenhum código do kernel
+  foi alterado. O teste usa a mesma ABI que as aplicações.
