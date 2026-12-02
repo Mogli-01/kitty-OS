@@ -314,7 +314,18 @@ produzem um erro com a posição. O resultado descreve o endereço lido
 e o atributo de prefetch quando presente. O tamanho e o acesso ao
 recurso dependem de descoberta e validação próprias.
 
-## Geometria dos namespaces NVMe
+## Registos e geometria NVMe
+
+`ControllerCapabilities::from_cap` descodifica o registo CAP para um
+controlador PCIe com páginas de 4 KiB e o conjunto de comandos NVM.
+Expõe o limite de entradas das filas de I/O e calcula o intervalo desde
+o início do BAR0 até ao último doorbell necessário. `doorbells` só
+devolve os dois offsets de uma fila se ambos os registos de 32 bits
+couberem na janela concedida. O núcleo continua responsável por validar
+o intervalo contra a tabela MSI-X e o PBA (#194).
+[Especificação NVMe Base 2.2, figura 36](https://nvmexpress.org/wp-content/uploads/NVM-Express-Base-Specification-Revision-2.2-2025.03.11-Ratified.pdf#page=75)
+
+### Geometria dos namespaces
 
 `kitty-nvme` interpreta a resposta Identify Namespace do conjunto de
 comandos NVM. Valida os 4096 bytes, a capacidade e o índice do formato

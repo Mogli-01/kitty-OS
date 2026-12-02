@@ -4266,3 +4266,14 @@ Formato:
   a shell e DISPLAY. A CI verifica a revisão integrada em BIOS e UEFI.
 - **Pendências** — os ensaios físicos e o transporte de produção para
   NVMe e USB permanecem no roadmap.
+
+### [2026-12-02] — CODEX (janela de registos NVMe)
+
+- **Feito** — o driver valida CAP para páginas de 4 KiB e o conjunto
+  NVM. Calcula o tamanho da janela BAR0 até ao doorbell de conclusão
+  e verifica que o par de registos cabe na concessão PCI.
+- **Validação** — oito testes no host e em Miri, Clippy e compilação
+  freestanding. Os testes cobrem o limite exato da janela e os maiores
+  índices e strides anunciáveis.
+- **Pendente** — API PCI para proteger MSI-X e PBA no BAR partilhado
+  (#194), inicialização das filas e leitura de setores em QEMU.
