@@ -10,6 +10,7 @@
 //!   test-memory [--release] [--bios]   check the Phase 3 memory protections in QEMU
 //!   test-visual [--release] [--bios]   check the framebuffer banner against a reference
 //!   test-display [--release] [--bios]  exercise DISPLAY through a Ring 3 program
+//!   test-ipc [--release] [--bios]  exercise shared memory and channels in Ring 3
 //!   bench-boot [--release] [--bios]    sample time to the boot-complete serial line
 //!   test-keyboard [--release] [--bios] check PS/2 key events through IRQ1 in QEMU
 //!   test-mouse [--release] [--bios]    check PS/2 mouse reports through IRQ12 in QEMU
@@ -51,6 +52,7 @@ mod guest_bench;
 mod initrd;
 mod initrd_tests;
 mod input_tests;
+mod ipc_tests;
 mod memory_tests;
 #[cfg(test)]
 #[path = "../../kernel/src/arch/x86_64/pci/claim/msix_layout.rs"]
@@ -212,6 +214,7 @@ fn main() -> ExitCode {
         "test-memory" => memory_tests::run(&opts),
         "test-visual" => visual_test::run(&opts),
         "test-display" => display_tests::run(&opts),
+        "test-ipc" => ipc_tests::run(&opts),
         "bench-boot" => boot_bench::run(&opts),
         "test-keyboard" => input_tests::run(&opts, input_tests::KEYBOARD),
         "test-mouse" => input_tests::run(&opts, input_tests::MOUSE),
@@ -231,6 +234,7 @@ fn main() -> ExitCode {
             eprintln!("       cargo xtask test-memory [--release] [--bios]");
             eprintln!("       cargo xtask test-visual [--release] [--bios]");
             eprintln!("       cargo xtask test-display [--release] [--bios]");
+            eprintln!("       cargo xtask test-ipc [--release] [--bios] [--cpus N]");
             eprintln!("       cargo xtask bench-boot [--release] [--bios]");
             eprintln!(
                 "       cargo xtask <test-keyboard|test-mouse> [--release] [--bios] [--features a,b] [--expect text]"
@@ -548,6 +552,33 @@ fn find_ovmf(qemu: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
         .find(|(c, _)| c.exists())
         .map(|(c, v)| (c, v.exists().then_some(v)))
         .ok_or_else(|| "UEFI firmware (OVMF) not found; set KITTY_OVMF or use --bios".into())
+}
+
+fn build_user_fixture(example: &str) -> Result<PathBuf> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let rustflags = ["-Crelocation-model=static", "-Ccode-model=kernel"].join("\x1f");
+    run_cmd(
+        Command::new(cargo)
+            .current_dir(root())
+            .env("CARGO_ENCODED_RUSTFLAGS", rustflags)
+            .args([
+                "rustc",
+                "-p",
+                "kitty-syscall",
+                "--example",
+                example,
+                "--target",
+                "x86_64-unknown-none",
+                "--release",
+                "--locked",
+                "--",
+                "-Ccode-model=small",
+                "-Clink-arg=-Tuserland/shell/init.ld",
+            ]),
+    )?;
+    Ok(root().join(format!(
+        "target/x86_64-unknown-none/release/examples/{example}"
+    )))
 }
 
 /// Builds the QEMU command line for the requested boot mode.

@@ -1,13 +1,11 @@
 //! Boot an initrd whose Ring 3 processes exercise DISPLAY and draw two frames.
 
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
 use crate::visual_test::{capture_frame, check_frame, monitor_write, quit};
-use crate::{
-    BOOT_COMPLETE, Opts, Result, build_dir, build_kernel, qemu_media_command, root, run_cmd,
-};
+use crate::{BOOT_COMPLETE, Opts, Result, build_dir, build_kernel, qemu_media_command, run_cmd};
 
 pub(super) fn run(opts: &Opts) -> Result<()> {
     if opts.expect_panic
@@ -18,7 +16,7 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
     {
         return Err("test-display uses its own initrd and framebuffer expectations".into());
     }
-    let program = build_fixture()?;
+    let program = crate::build_user_fixture("display_test")?;
     let kernel = build_kernel(opts, false)?;
     let firmware = if opts.bios { "bios" } else { "uefi" };
     let profile = if opts.release { "release" } else { "debug" };
@@ -56,31 +54,6 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
         println!("xtask: DISPLAY frames and {mode} revocation verified ({firmware}, {profile})");
     }
     Ok(())
-}
-
-fn build_fixture() -> Result<PathBuf> {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let rustflags = ["-Crelocation-model=static", "-Ccode-model=kernel"].join("\x1f");
-    run_cmd(
-        Command::new(cargo)
-            .current_dir(root())
-            .env("CARGO_ENCODED_RUSTFLAGS", rustflags)
-            .args([
-                "rustc",
-                "-p",
-                "kitty-syscall",
-                "--example",
-                "display_test",
-                "--target",
-                "x86_64-unknown-none",
-                "--release",
-                "--locked",
-                "--",
-                "-Ccode-model=small",
-                "-Clink-arg=-Tuserland/shell/init.ld",
-            ]),
-    )?;
-    Ok(root().join("target/x86_64-unknown-none/release/examples/display_test"))
 }
 
 fn package(program: &Path, output: &Path, exit_mode: bool) -> Result<Vec<u8>> {
