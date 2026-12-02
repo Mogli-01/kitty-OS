@@ -33,6 +33,7 @@ pub struct Report {
 
 /// Runs the self-test. `Err` names the first check that failed.
 pub fn run() -> Result<Report, &'static str> {
+    super::handles::selftest_retirement()?;
     let umip = cpu::umip_enabled();
     // Warm-up: the first process allocates scheduler and heap structures
     // that stay allocated; measure leaks only after it.

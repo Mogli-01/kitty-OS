@@ -105,7 +105,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Biblioteca de syscalls para userland | CODEX | FEITO (#122). `kitty-syscall` expõe a ABI 0–13 e a shell usa-a em Ring 3. Testado em BIOS e UEFI, debug e release |
 | Benchmark de ciclos por syscall | CODEX | FEITO (#123). `cargo xtask bench-syscall` em BIOS e UEFI. A CI guarda o relatório BIOS/release |
 | Fuzzing das syscalls | CODEX | Fuzzing dos validadores de intervalos e grants no host (#127). Despacho e direitos verificados pelos autotestes em Ring 3 |
-| Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | Validação defensiva das Fases 6–9 registada (#196 e #217). Um problema na geração dos handles registado para correção no núcleo (#216). |
+| Ronda 1 de red team vs blue team (`docs/REDTEAM.md`) | CLAUDE + CODEX | Validação defensiva das Fases 6–9 registada (#196 e #217). As posições da tabela são retiradas quando a geração se esgota, com regressão no autoteste de arranque (#216). |
 
 ## Fase 7 — Sistema de ficheiros e shell
 | Tarefa | Dono | Estado |

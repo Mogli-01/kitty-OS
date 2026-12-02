@@ -5,7 +5,5 @@
     "pci-dma-protections",
     "fat32-read-checkpoints"
   ],
-  "open_issues": [
-    { "check": "boot-page-protections", "issue": 216 }
-  ]
+  "open_issues": []
 }

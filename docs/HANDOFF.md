@@ -4266,3 +4266,12 @@ Formato:
   a shell e DISPLAY. A CI verifica a revisão integrada em BIOS e UEFI.
 - **Pendências** — os ensaios físicos e o transporte de produção para
   NVMe e USB permanecem no roadmap.
+
+### [2026-12-02] — CODEX (invalidação permanente de handles)
+
+- **Feito** — ao fechar a última geração de uma posição, a tabela
+  retira-a de circulação. Inserção, reserva e capacidade usam a mesma
+  regra de reutilização. O formato dos handles mantém-se.
+- **Validação** — o autoteste de arranque cobre a última geração,
+  a invalidação e a reserva com a tabela cheia. Passou em QEMU BIOS
+  e UEFI release com quatro CPUs, assim como fmt e Clippy.

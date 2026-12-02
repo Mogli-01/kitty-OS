@@ -143,6 +143,12 @@ struct Slot {
     entry: Option<Entry>,
 }
 
+impl Slot {
+    fn is_reusable(&self) -> bool {
+        self.entry.is_none() && self.generation <= GENERATION_MASK
+    }
+}
+
 /// Most handles a process may hold.
 pub const MAX_HANDLES: usize = 1024;
 const GENERATION_MASK: u16 = 0x7FFF;
@@ -183,7 +189,7 @@ impl HandleTable {
     /// who drops it after releasing the table's lock (dropping an endpoint
     /// or a process can take other locks and free memory).
     pub fn insert_or_return(&mut self, object: Object, rights: Rights) -> Result<u32, Object> {
-        if let Some(index) = self.slots.iter().position(|s| s.entry.is_none()) {
+        if let Some(index) = self.slots.iter().position(Slot::is_reusable) {
             let slot = &mut self.slots[index];
             slot.entry = Some(Entry { object, rights });
             return Ok(Self::encode(index, slot.generation));
@@ -226,7 +232,9 @@ impl HandleTable {
         let (index, _) = self.slot(handle).ok_or(HandleError::BadHandle)?;
         let slot = &mut self.slots[index];
         let entry = slot.entry.take().ok_or(HandleError::BadHandle)?;
-        slot.generation = slot.generation.wrapping_add(1) & GENERATION_MASK;
+        // One past the largest encodable generation marks a retired slot.
+        // A live slot has an encodable generation, so this cannot overflow.
+        slot.generation += 1;
         Ok((entry.object, entry.rights))
     }
 
@@ -246,10 +254,7 @@ impl HandleTable {
     }
 
     fn vacant_slots(&self) -> usize {
-        self.slots
-            .iter()
-            .filter(|slot| slot.entry.is_none())
-            .count()
+        self.slots.iter().filter(|slot| slot.is_reusable()).count()
     }
 
     /// Reserves enough space to insert `count` objects while this table
@@ -266,7 +271,7 @@ impl HandleTable {
 
     /// Whether one more handle fits.
     pub fn has_room(&self) -> bool {
-        self.slots.iter().any(|s| s.entry.is_none()) || self.slots.len() < MAX_HANDLES
+        self.slots.len() < MAX_HANDLES || self.slots.iter().any(Slot::is_reusable)
     }
 
     /// A new handle to the same object with `rights`, which must be a
@@ -278,4 +283,53 @@ impl HandleTable {
         }
         self.insert(object, rights)
     }
+}
+
+pub(super) fn selftest_retirement() -> Result<(), &'static str> {
+    let mut table = HandleTable::new();
+    table
+        .reserve_entries(MAX_HANDLES)
+        .map_err(|_| "could not reserve the handle test table")?;
+    let original = table
+        .insert(Object::Console, Rights::READ)
+        .map_err(|_| "could not seed the handle test table")?;
+    table.slots[0].generation = GENERATION_MASK - 1;
+    table
+        .close(HandleTable::encode(0, GENERATION_MASK - 1))
+        .map_err(|_| "could not close the penultimate generation")?;
+    let last = table
+        .insert(Object::Console, Rights::READ)
+        .map_err(|_| "the final generation was unavailable")?;
+    if last != HandleTable::encode(0, GENERATION_MASK) {
+        return Err("the final generation was skipped");
+    }
+    table.close(last).map_err(|_| "could not retire the slot")?;
+    if table.room() != MAX_HANDLES - 1 {
+        return Err("a retired slot counted as available");
+    }
+    table.slots.resize(
+        MAX_HANDLES - 1,
+        Slot {
+            entry: None,
+            generation: GENERATION_MASK + 1,
+        },
+    );
+    if !table.has_room() || table.reserve_entries(1).is_err() {
+        return Err("the fresh slot was unavailable");
+    }
+    let fresh = table
+        .insert(Object::Console, Rights::READ)
+        .map_err(|_| "could not insert after a retired slot")?;
+    if fresh != HandleTable::encode(MAX_HANDLES - 1, 0)
+        || table.get(original).is_ok()
+        || table.get(last).is_ok()
+        || table.len() != 1
+        || table.room() != 0
+        || table.has_room()
+        || table.reserve_entries(1) != Err(HandleError::Full)
+        || table.insert(Object::Console, Rights::READ) != Err(HandleError::Full)
+    {
+        return Err("retired handles or their slots were reused");
+    }
+    Ok(())
 }
