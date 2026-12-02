@@ -4285,3 +4285,14 @@ Formato:
   arranque release em QEMU BIOS e UEFI, com a montagem GPT/FAT32
   verificada usando só a feature de produção.
 - **Pendente** — ensaio em hardware físico.
+
+### [2026-12-02] — CODEX (scratchpads xHCI)
+
+- **Feito** — a fila dimensiona a concessão DMA a partir de HCSPARAMS2
+  e publica o array de scratchpads na entrada zero da DCBAA. A concessão
+  inteira permanece ligada ao ciclo de paragem e reset da fila.
+- **Validação** — 34 testes no host e em Miri, Clippy do driver e do
+  núcleo com o autoteste. QEMU BIOS e UEFI confirmam o percurso de zero
+  scratchpads. Os testes unitários cobrem as contagens não nulas.
+- **Pendente** — ensaio em hardware que anuncie scratchpads, concessões
+  maiores que o limite PCI atual, e endereçamento USB.

@@ -1,3 +1,7 @@
+extern crate std;
+
+use self::std::vec;
+use self::std::vec::Vec;
 use core::cell::Cell;
 
 use super::*;
@@ -8,6 +12,7 @@ const WINDOW: u64 = 0x4000;
 #[derive(Default)]
 struct Controller {
     scratchpads: u32,
+    no_4k_pages: bool,
     command: Cell<u32>,
     writes: Cell<usize>,
     table: Cell<u32>,
@@ -26,7 +31,13 @@ impl RegisterBlock for Controller {
             0x18 => 0x1000,
             0x40 => self.command.get(),
             0x44 if self.command.get() & RUN == 0 => HALTED,
-            0x48 => 1,
+            0x48 => {
+                if self.no_4k_pages {
+                    2
+                } else {
+                    1
+                }
+            }
             _ => 0,
         })
     }
@@ -54,21 +65,25 @@ impl RegisterBlock for Controller {
 
 struct Memory {
     address: u64,
-    words: [u64; DMA_BYTES as usize / 8],
+    words: Vec<u64>,
 }
 
 impl Memory {
     fn new(address: u64) -> Self {
+        Self::with_len(address, DMA_BYTES)
+    }
+
+    fn with_len(address: u64, bytes: u64) -> Self {
         Self {
             address,
-            words: [u64::MAX; DMA_BYTES as usize / 8],
+            words: vec![u64::MAX; (bytes / 8) as usize],
         }
     }
 }
 
 impl DmaMemory for Memory {
     fn len(&self) -> u64 {
-        DMA_BYTES
+        self.words.len() as u64 * 8
     }
 
     fn device_address(&self, offset: u64) -> Option<u64> {
@@ -137,10 +152,63 @@ fn rejected_layout_leaves_the_controller_untouched() {
         };
         assert!(matches!(
             CommandQueue::prepare(&controller, WINDOW, Memory::new(BASE)),
-            Err((_, QueueError::Unsupported))
+            Err((_, QueueError::DmaMemory))
         ));
         assert_eq!(controller.writes.get(), 0);
     }
+    let controller = Controller {
+        no_4k_pages: true,
+        ..Controller::default()
+    };
+    assert!(matches!(
+        CommandQueue::prepare(&controller, WINDOW, Memory::new(BASE)),
+        Err((_, QueueError::Unsupported))
+    ));
+    assert_eq!(controller.writes.get(), 0);
+}
+
+#[test]
+fn decodes_both_parts_of_the_scratchpad_count() {
+    let controller = Controller {
+        scratchpads: (16 << 21) | (1 << 27),
+        ..Controller::default()
+    };
+    // One queue page, two pages of pointers, then the scratchpads.
+    assert_eq!(
+        command_queue_dma_bytes(&controller, WINDOW),
+        Ok((1 + 2 + 513) * DMA_BYTES)
+    );
+}
+
+#[test]
+fn publishes_scratchpads_only_with_a_complete_aligned_grant() {
+    let controller = Controller {
+        scratchpads: 2 << 27,
+        ..Controller::default()
+    };
+    let bytes = 4 * DMA_BYTES;
+    assert!(matches!(
+        CommandQueue::prepare(
+            &controller,
+            WINDOW,
+            Memory::with_len((1 << 32) - DMA_BYTES, bytes)
+        ),
+        Err((_, QueueError::DmaMemory))
+    ));
+    assert_eq!(controller.writes.get(), 0);
+    let queue = match CommandQueue::prepare(&controller, WINDOW, Memory::with_len(BASE, bytes)) {
+        Ok(queue) => queue,
+        Err((_, error)) => panic!("queue setup failed: {error:?}"),
+    };
+    assert_eq!(queue.memory.read64(DEVICE_CONTEXTS), Some(BASE + DMA_BYTES));
+    assert_eq!(queue.memory.read64(DEVICE_CONTEXTS + 8), Some(0));
+    assert_eq!(queue.memory.read64(DMA_BYTES), Some(BASE + 2 * DMA_BYTES));
+    assert_eq!(
+        queue.memory.read64(DMA_BYTES + 8),
+        Some(BASE + 3 * DMA_BYTES)
+    );
+    assert_eq!(queue.memory.read64(DMA_BYTES + 16), Some(0));
+    assert_eq!(queue.memory.read64(bytes - 8), Some(0));
 }
 
 #[test]
