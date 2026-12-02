@@ -9,6 +9,9 @@ mod guest;
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 pub use guest::*;
 
+mod wait;
+pub use wait::{MAX_WAIT_OBJECTS, ReadyObjects, WaitTimeout};
+
 /// A capability handle in the current process's table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(transparent)]

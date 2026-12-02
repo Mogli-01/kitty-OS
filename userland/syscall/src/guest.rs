@@ -2,7 +2,8 @@ use core::arch::asm;
 
 use super::{
     ChannelGrant, ChannelMessage, DisplayInfo, Error, Grant, Handle, HandleInfo, InputEvent,
-    MAX_CHANNEL_BYTES, MAX_CHANNEL_HANDLES, MemoryAccess, ProcessStatus, ReceiveMode, Rights,
+    MAX_CHANNEL_BYTES, MAX_CHANNEL_HANDLES, MAX_WAIT_OBJECTS, MemoryAccess, ProcessStatus,
+    ReadyObjects, ReceiveMode, Rights, WaitTimeout,
 };
 
 const EXIT: u64 = 0;
@@ -27,6 +28,7 @@ const MEM_SIZE: u64 = 18;
 const CHANNEL_CREATE: u64 = 19;
 const CHANNEL_SEND: u64 = 20;
 const CHANNEL_RECV: u64 = 21;
+const OBJECT_WAIT: u64 = 22;
 
 fn syscall(number: u64, [a, b, c, d]: [u64; 4]) -> Result<u64, Error> {
     syscall_six(number, [a, b, c, d, 0, 0])
@@ -130,9 +132,28 @@ pub fn console_read(handle: Handle, buffer: &mut [u8]) -> Result<usize, Error> {
     )
 }
 
-/// Monotonic milliseconds. The current kernel reserves this syscall.
+/// Monotonic nanoseconds since the scheduler timer started.
+/// Returns `Error::NOT_FOUND` when no timer is available.
 pub fn clock_now() -> Result<u64, Error> {
     syscall(CLOCK_NOW, [0; 4])
+}
+
+/// Polls or waits for up to 32 channels and input handles to become ready.
+/// Each bit corresponds to a position in `handles`. No event is consumed.
+pub fn object_wait(handles: &[Handle], timeout: WaitTimeout) -> Result<ReadyObjects, Error> {
+    if handles.len() > MAX_WAIT_OBJECTS {
+        return Err(Error::TOO_BIG);
+    }
+    let bits = syscall(
+        OBJECT_WAIT,
+        [
+            handles.as_ptr() as u64,
+            handles.len() as u64,
+            timeout.milliseconds()?,
+            0,
+        ],
+    )?;
+    ReadyObjects::from_kernel(bits, handles.len())
 }
 
 /// Fills at most 512 bytes with randomness from the kernel per call.

@@ -4159,3 +4159,15 @@ Formato:
   A CI corre o teste em BIOS e UEFI release com quatro CPUs.
 - **Proteções de segurança alteradas** — nenhum código do kernel
   foi alterado. O teste usa a mesma ABI que as aplicações.
+
+### [2026-11-30] — CODEX (espera e relógio em user space)
+
+- **Feito** — `kitty-syscall` documenta o relógio monotónico em
+  nanossegundos e expõe `object_wait` com timeout tipado e máscara
+  de prontidão validada. Uma duração finita nunca se confunde com
+  o valor reservado para esperar sem limite.
+- **Validação** — os testes host cobrem arredondamento e os extremos
+  da máscara. Fmt e Clippy no host e no alvo freestanding passaram.
+  Um executável Rust em Ring 3 verificou polling, bit 31 e intervalo
+  monotónico em UEFI debug e BIOS release com quatro CPUs.
+- **Integração** — assenta no #173. Os testes host ficam ligados à CI.
