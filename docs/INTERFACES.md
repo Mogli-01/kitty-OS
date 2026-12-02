@@ -1186,6 +1186,27 @@ pub fn input::dropped() -> u64;          // eventos descartados (diagnóstico)
 - **Troca de dono:** a fila é esvaziada sempre que o handle é fechado, o dono morre ou o handle é movido. O dono seguinte nunca vê eventos do anterior.
 - **Marcador:** `[input] self-test passed`.
 
+### Relatórios USB HID boot (Fase 11, D-158) — INSTÁVEL
+
+`kitty_usb_hid::Configuration` lê o valor da configuração e lista as
+interfaces boot com o respetivo protocolo, configuração alternativa,
+endpoint interrupt IN, tamanho e intervalo. O descodificador limita-se
+ao `wTotalLength` e aos descritores da interface em análise. Os limites
+que dependem da velocidade do dispositivo ficam no transporte.
+
+`kitty_usb_hid::Keyboard` guarda uma instância por interface boot. O
+transporte seleciona o protocolo boot antes de entregar relatórios de
+oito bytes a `update`. O resultado indica os usages Keyboard/Keypad
+largados e premidos. Uma falha conserva o último estado válido. O
+transporte usa `reset` ao perder a interface para largar as teclas que
+continuam marcadas como premidas.
+
+`kitty_usb_hid::MouseReport::decode` lê os três botões e os dois eixos
+relativos nos primeiros três bytes de um relatório boot do rato. A
+conversão para códigos e coordenadas de INPUT pertence à integração.
+
+[Descritores HID 1.11, apêndice E](https://www.usb.org/sites/default/files/hid1_11.pdf#page=80).
+
 ### Ficheiros, ELF e `process_spawn` (Fase 6d) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/proc/{elf,fs,spawn}.rs`, D-064). Usa: CODEX (`/sbin/init`, shell, biblioteca de syscalls).
 - **O `/sbin/init`** é lido do initrd e arranca com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`), o handle `1` = DIR da raiz (`READ|EXEC|DUP|TRANSFER`) e o handle `2` = INPUT (`READ|TRANSFER`).

@@ -160,9 +160,9 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 ## Fase 11 — Input
 | Tarefa | Dono | Estado |
 |---|---|---|
-| Driver de rato PS/2 | CODEX | Ligação por IRQ12 em revisão (#34). A matriz PS/2 inclui verificação do controlador no ramo `codex/ps2-test-controller` |
-| Layout ISO PT-PT para a consola | CODEX | Tradução Set 2 para UTF-8 e controlos em revisão no ramo `codex/teclado-pt-pt`. Entrega à consola pendente |
-| Driver USB HID (teclado e rato) | CODEX | TODO |
+| Driver de rato PS/2 | CODEX | FEITO (#100). IRQ12 e fila partilhada com o teclado no `main`. A CI verifica movimento, clique e libertação em QEMU. |
+| Layout ISO PT-PT para a consola | CODEX | FEITO (#100). A shell em Ring 3 recebe UTF-8 e controlos. A CI verifica acentos, edição, cedilha e AltGr em QEMU. |
+| Driver USB HID (teclado e rato) | CODEX | Descodificação dos relatórios boot e seleção de interfaces e endpoints em Rust seguro (D-158). Faltam o transporte USB, os pedidos de enumeração e a ligação a INPUT. |
 | Sistema de eventos de input unificado (`InputEvent`: teclado + rato) | CODEX | Teclado e rato ligados a `INPUT` no #100, sobre o #114. Entrega em Ring 3 verificada em QEMU. Timestamps dependem do relógio monotónico |
 | Entrega dos eventos ao user space só a quem tem o handle do objeto `INPUT`, dado pelo `init` (sem `input_open` por nome; D-019, D-058); fila de 256 com marcador de perda, esvaziada na troca de dono, `input_read` (6e) | CLAUDE | FEITO (D-065) |
 | Descoberta e inicialização do controlador USB xHCI | CODEX | Capacidades, posse do firmware, reset do controlador e das portas USB 2, filas DMA, protocolos e slots em revisão. BIOS/UEFI em QEMU confirmam o reset de duas portas e a reutilização de filas e slots. Validação física, scratchpads e endereçamento USB pendentes. |

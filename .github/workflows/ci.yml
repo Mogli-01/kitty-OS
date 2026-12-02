@@ -30,6 +30,10 @@ jobs:
       - run: cargo test --locked -p kitty-ps2
       - run: cargo miri test --locked -p kitty-ps2
       - run: cargo build --locked --release -p kitty-ps2 --target x86_64-unknown-none
+      - run: cargo clippy --locked -p kitty-usb-hid --all-targets -- -D warnings
+      - run: cargo test --locked -p kitty-usb-hid
+      - run: cargo miri test --locked -p kitty-usb-hid
+      - run: cargo build --locked --release -p kitty-usb-hid --target x86_64-unknown-none
 
   lint:
     name: fmt + clippy
