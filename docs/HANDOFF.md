@@ -4361,3 +4361,17 @@ Formato:
   seleção da configuração e protocolo do teclado e rato em BIOS/UEFI.
 - **Pendente** — configurar endpoints interrupt, receber relatórios e
   entregar eventos a INPUT.
+
+### [2026-12-03] — CODEX (endpoints interrupt e relatórios USB HID)
+
+- **Feito** — Configure Endpoint para um endpoint interrupt IN USB 2 por
+  dispositivo, publicação e polling de relatórios até 64 bytes, NAK e
+  pacotes curtos, com verificação das conclusões e reutilização do anel.
+- **Validação** — testes host/Miri cobrem formatos de contexto, intervalos,
+  limites, conclusões inválidas e reutilização. O novo `test-usb-hid`
+  injeta e descodifica 32 relatórios do teclado e 18 do rato em QEMU
+  BIOS/UEFI; ambos os casos ficam incluídos na CI release.
+- **Proteções** — memória dentro da concessão DMA existente; pedidos
+  concorrentes recusados; erro de conclusão exige teardown. Sem unsafe novo.
+- **Pendente** — serviço permanente de USB, ligação a INPUT, desconexão e
+  ensaio físico. NVMe depende de #194; #211 continua em área do núcleo.

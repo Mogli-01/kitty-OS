@@ -14,6 +14,7 @@ struct Controller {
     scratchpads: u32,
     no_4k_pages: bool,
     usb2: bool,
+    context64: bool,
     command: Cell<u32>,
     writes: Cell<usize>,
     table: Cell<u32>,
@@ -28,6 +29,7 @@ impl RegisterBlock for Controller {
             0x04 => 0x0500_1040,
             0x08 => self.scratchpads,
             0x10 if self.usb2 => 0x0008_0001,
+            0x10 if self.context64 => 1 | (1 << 2),
             0x10 => 1,
             0x14 => 0x2000,
             0x18 => 0x1000,
@@ -642,4 +644,282 @@ fn validates_reset_targets_and_port_change_events() {
     assert_eq!(queue.no_op(1), Err(QueueError::BadCompletion));
     assert!(!queue.take_port_change(6));
     assert_eq!(queue.event_index, 0);
+}
+
+fn configure_interrupt<'a>(
+    controller: &'a Controller,
+    address: u8,
+    packet: u16,
+) -> CommandQueue<'a, Controller, Memory> {
+    let memory = Memory::with_len(BASE, DMA_BYTES + ADDRESS_DMA_BYTES);
+    let mut queue = match CommandQueue::prepare(controller, WINDOW, memory) {
+        Ok(queue) => queue,
+        Err((_, error)) => panic!("queue setup failed: {error:?}"),
+    };
+    queue.start(1).unwrap();
+    queue.active_slots[1] = true;
+    queue.addressed_slot = Some(1);
+    queue.usb2_speed = Some(crate::Usb2Speed::Full);
+    let stride = if controller.context64 { 64 } else { 32 };
+    let dci = u64::from((address & 15) * 2 + 1);
+    queue
+        .memory
+        .write32(DMA_BYTES + 4096, (1 << 27) | (1 << 20));
+    queue.memory.write32(DMA_BYTES + 4096 + 4, 1 << 16);
+    queue.memory.write32(DMA_BYTES + 4096 + dci * stride, 1);
+    completion(&mut queue, 1, 1);
+    assert_eq!(
+        queue.configure_interrupt_in(
+            1,
+            InterruptEndpoint {
+                address,
+                max_packet_bytes: packet,
+                interval: 10
+            },
+            1
+        ),
+        Ok(())
+    );
+    queue
+}
+
+#[test]
+fn configures_interrupt_contexts_for_both_strides_and_last_endpoint() {
+    for context64 in [false, true] {
+        for address in [0x81, 0x8f] {
+            let controller = Controller {
+                context64,
+                ..Controller::default()
+            };
+            let mut queue = configure_interrupt(&controller, address, 8);
+            let stride = if context64 { 64 } else { 32 };
+            let dci = u64::from((address & 15) * 2 + 1);
+            let context = DMA_BYTES + (dci + 1) * stride;
+            assert_eq!(queue.memory.read32(DMA_BYTES + 4), Some(1 | (1 << dci)));
+            assert_eq!(
+                queue.memory.read32(DMA_BYTES + stride),
+                Some(((dci as u32) << 27) | (1 << 20))
+            );
+            assert_eq!(queue.memory.read32(DMA_BYTES + stride + 4), Some(1 << 16));
+            assert_eq!(queue.memory.read32(context), Some(6 << 16));
+            assert_eq!(
+                queue.memory.read32(context + 4),
+                Some((8 << 16) | (7 << 3) | 6)
+            );
+            assert_eq!(
+                queue.memory.read64(context + 8),
+                Some((BASE + DMA_BYTES + 7424) | 1)
+            );
+            assert_eq!(queue.memory.read32(context + 16), Some((8 << 16) | 8));
+            assert_eq!(queue.memory.read32(12), Some((1 << 24) | (12 << 10) | 1));
+            assert_eq!(queue.memory.read64(0), Some(BASE + DMA_BYTES));
+            completion(&mut queue, 1, 1);
+            queue.disable_slot(1, 1).unwrap();
+            assert!(queue.interrupt.is_none());
+            assert_eq!(queue.usb2_speed, None);
+        }
+    }
+}
+
+#[test]
+fn interrupt_descriptors_are_rejected_before_hardware_writes() {
+    use crate::Usb2Speed::{Full, High, Low};
+    for (speed, address, packet, interval, expected) in [
+        (Low, 0x81, 8, 1, Some(3)),
+        (Full, 0x81, 64, 255, Some(10)),
+        (High, 0x81, 64, 16, Some(15)),
+        (High, 0x81, 64, 1, Some(0)),
+        (Low, 0x81, 9, 10, None),
+        (Full, 0x80, 8, 10, None),
+        (Full, 0x01, 8, 10, None),
+        (Full, 0x91, 8, 10, None),
+        (Full, 0x81, 0, 10, None),
+        (Full, 0x81, 65, 10, None),
+        (Full, 0x81, 0x808, 10, None),
+        (Full, 0x81, 8, 0, None),
+        (High, 0x81, 8, 17, None),
+    ] {
+        let descriptor = InterruptEndpoint {
+            address,
+            max_packet_bytes: packet,
+            interval,
+        };
+        assert_eq!(
+            descriptor.context(speed).ok().map(|(_, interval)| interval),
+            expected
+        );
+        if expected.is_none() {
+            let controller = Controller::default();
+            let mut queue = configure_interrupt(&controller, 0x81, 8);
+            queue.interrupt = None;
+            queue.usb2_speed = Some(speed);
+            let writes = controller.writes.get();
+            assert_eq!(
+                queue.configure_interrupt_in(1, descriptor, 1),
+                Err(QueueError::Unsupported)
+            );
+            assert_eq!(writes, controller.writes.get());
+            assert!(matches!(queue.state, State::Running));
+        }
+    }
+}
+
+fn interrupt_completion(
+    queue: &mut CommandQueue<'_, Controller, Memory>,
+    code: u32,
+    residual: u32,
+) {
+    let state = queue.interrupt.as_ref().unwrap();
+    let event = EVENT_RING + queue.event_index * TRB_BYTES;
+    queue
+        .memory
+        .write64(event, BASE + DMA_BYTES + 7424 + state.index * TRB_BYTES);
+    queue.memory.write32(event + 8, (code << 24) | residual);
+    queue.memory.write32(
+        event + 12,
+        (1 << 24) | (u32::from(state.endpoint) << 16) | (32 << 10) | queue.event_cycle,
+    );
+}
+
+#[test]
+fn interrupt_reports_survive_naks_short_buffers_and_ring_reuse() {
+    let controller = Controller::default();
+    let mut queue = configure_interrupt(&controller, 0x81, 8);
+    for index in 0..48u64 {
+        queue.submit_interrupt_read(1).unwrap();
+        let trb = DMA_BYTES + 7424 + (index % 15) * TRB_BYTES;
+        let cycle = 1 ^ ((index / 15) as u32 & 1);
+        assert_eq!(queue.memory.read64(trb), Some(BASE + DMA_BYTES + 7680));
+        assert_eq!(queue.memory.read32(trb + 8), Some(8));
+        assert_eq!(
+            queue.memory.read32(trb + 12),
+            Some((1 << 10) | (1 << 5) | (1 << 2) | cycle)
+        );
+        assert_eq!(queue.poll_interrupt_read(1, &mut [0; 8]), Ok(None));
+        assert_eq!(queue.submit_interrupt_read(1), Err(QueueError::State));
+        assert_eq!(queue.select_boot_protocol(1, 0, 1), Err(QueueError::State));
+        assert_eq!(queue.no_op(1), Err(QueueError::State));
+        assert_eq!(queue.disable_slot(1, 1), Err(QueueError::State));
+        assert_eq!(
+            queue.poll_interrupt_read(2, &mut [0; 8]),
+            Err(QueueError::InvalidSlot)
+        );
+        port_change(&mut queue, 2);
+        assert_eq!(queue.poll_interrupt_read(1, &mut [0; 8]), Ok(None));
+        assert!(queue.take_port_change(2));
+        interrupt_completion(&mut queue, 13, 5);
+        queue
+            .memory
+            .write64(DMA_BYTES + 7680, 0x0000_0000_0004_0701);
+        assert_eq!(
+            queue.poll_interrupt_read(1, &mut [0xff; 7]),
+            Err(QueueError::DmaMemory)
+        );
+        let mut output = [0xff; 8];
+        assert_eq!(queue.poll_interrupt_read(1, &mut output), Ok(Some(3)));
+        assert_eq!(output, [1, 7, 4, 0xff, 0xff, 0xff, 0xff, 0xff]);
+        assert_eq!(
+            queue.poll_interrupt_read(1, &mut output),
+            Err(QueueError::State)
+        );
+    }
+}
+
+#[test]
+fn interrupt_completions_must_match_the_transfer_and_bound_the_residual() {
+    for (slot, endpoint, delta, code, residual, ed, valid) in [
+        (1, 3, 0, 1, 0, 0, true),
+        (1, 3, 0, 13, 8, 0, true),
+        (2, 3, 0, 1, 0, 0, false),
+        (1, 5, 0, 1, 0, 0, false),
+        (1, 3, 16, 1, 0, 0, false),
+        (1, 3, 0, 6, 0, 0, false),
+        (1, 3, 0, 13, 9, 0, false),
+        (1, 3, 0, 1, 1, 0, false),
+        (1, 3, 0, 1, 0, 4, false),
+    ] {
+        let controller = Controller::default();
+        let mut queue = configure_interrupt(&controller, 0x81, 8);
+        queue.submit_interrupt_read(1).unwrap();
+        interrupt_completion(&mut queue, code, residual);
+        let event = EVENT_RING + queue.event_index * TRB_BYTES;
+        queue.memory.write64(event, BASE + DMA_BYTES + 7424 + delta);
+        queue.memory.write32(
+            event + 12,
+            (slot << 24) | (endpoint << 16) | (32 << 10) | 1 | ed,
+        );
+        let mut output = [0xff; 8];
+        let result = queue.poll_interrupt_read(1, &mut output);
+        if valid {
+            assert!(result.is_ok());
+        } else {
+            assert_eq!(result, Err(QueueError::BadCompletion));
+            assert_eq!(output, [0xff; 8]);
+            assert_eq!(queue.submit_interrupt_read(1), Err(QueueError::State));
+        }
+        queue.stop(1).unwrap();
+    }
+}
+
+#[test]
+fn configure_endpoint_failure_requires_teardown() {
+    for (code, slot, endpoint_state) in [(1, 1, 0), (1, 1, 2), (1, 1, 7), (6, 1, 1), (1, 2, 1)] {
+        let controller = Controller::default();
+        let memory = Memory::with_len(BASE, DMA_BYTES + ADDRESS_DMA_BYTES);
+        let mut queue = match CommandQueue::prepare(&controller, WINDOW, memory) {
+            Ok(queue) => queue,
+            Err((_, error)) => panic!("queue setup failed: {error:?}"),
+        };
+        queue.start(1).unwrap();
+        queue.active_slots[1] = true;
+        queue.addressed_slot = Some(1);
+        queue.usb2_speed = Some(crate::Usb2Speed::Full);
+        queue
+            .memory
+            .write32(DMA_BYTES + 4096 + 3 * 32, endpoint_state);
+        completion(&mut queue, code, slot);
+        assert_eq!(
+            queue.configure_interrupt_in(
+                1,
+                InterruptEndpoint {
+                    address: 0x81,
+                    max_packet_bytes: 8,
+                    interval: 10
+                },
+                1
+            ),
+            Err(QueueError::BadCompletion)
+        );
+        assert_eq!(queue.no_op(1), Err(QueueError::State));
+        assert!(queue.interrupt.is_none());
+        queue.stop(1).unwrap();
+    }
+}
+
+#[test]
+fn maximum_packet_fits_the_grant_and_a_pending_read_can_be_stopped() {
+    let controller = Controller::default();
+    let mut queue = configure_interrupt(&controller, 0x8f, 64);
+    queue.submit_interrupt_read(1).unwrap();
+    for offset in (0..64).step_by(8) {
+        queue
+            .memory
+            .write64(DMA_BYTES + 7680 + offset, u64::MAX - offset);
+    }
+    interrupt_completion(&mut queue, 1, 0);
+    let mut output = [0; 65];
+    output[64] = 0xff;
+    assert_eq!(queue.poll_interrupt_read(1, &mut output), Ok(Some(64)));
+    for (index, word) in output[..64].as_chunks::<8>().0.iter().enumerate() {
+        assert_eq!(u64::from_le_bytes(*word), u64::MAX - index as u64 * 8);
+    }
+    assert_eq!(output[64], 0xff);
+    queue.submit_interrupt_read(1).unwrap();
+    assert_eq!(queue.poll_interrupt_read(1, &mut output), Ok(None));
+    queue.stop(1).unwrap();
+    assert_eq!(controller.command.get() & RUN, 0);
+    assert_eq!(
+        queue.poll_interrupt_read(1, &mut output),
+        Err(QueueError::State)
+    );
 }

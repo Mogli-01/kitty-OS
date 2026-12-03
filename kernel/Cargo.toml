@@ -87,6 +87,7 @@ selftest-ps2-keyboard = ["selftest-ps2-input"]
 # Checks the known file and directory in the xtask initrd fixture.
 selftest-initrd = []
 selftest-pci-enumeration = []
+selftest-usb-hid = ["selftest-xhci-pci"]
 selftest-xhci-pci = ["dep:kitty-xhci", "dep:kitty-usb-hid"]
 selftest-ahci-identify = ["selftest-pci-claim", "dep:kitty-ahci"]
 selftest-ahci-read = ["dep:kitty-ahci"]

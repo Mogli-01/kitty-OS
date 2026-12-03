@@ -1238,6 +1238,19 @@ validado no descritor. Depois, `select_boot_protocol(slot, interface, polls)`
 seleciona o protocolo boot de uma interface HID validada. Estes pedidos
 verificam o estágio Status IN e reutilizam o mesmo anel de controlo.
 
+`configure_interrupt_in(slot, InterruptEndpoint, polls)` acrescenta um endpoint
+interrupt IN ao contexto xHCI. Suporta USB 2 direto, pacotes de 1–64 bytes
+(até 8 em baixa velocidade) e uma transação por intervalo. O chamador já
+validou os descritores e selecionou configuração e protocolo boot.
+`submit_interrupt_read(slot)` publica um pedido. Até à conclusão, a fila
+recusa novos pedidos, comandos e resets de portas; `stop` continua disponível.
+`poll_interrupt_read(slot, output)` exige um buffer com capacidade para o
+pacote máximo, devolve `None` durante NAK e `Some(bytes)` após conclusão.
+Só copia os bytes recebidos; aceita Short Packet com residual válido e
+verifica slot, endpoint e ponteiro do TRB. Conclusões inválidas exigem
+teardown. Disable Slot liberta o endpoint; os anéis e dados continuam na
+concessão `ADDRESS_DMA_BYTES`, sem aumentar o seu tamanho.
+
 ### Ficheiros, ELF e `process_spawn` (Fase 6d) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/proc/{elf,fs,spawn}.rs`, D-064). Usa: CODEX (`/sbin/init`, shell, biblioteca de syscalls).
 - **O `/sbin/init`** é lido do initrd e arranca com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`), o handle `1` = DIR da raiz (`READ|EXEC|DUP|TRANSFER`) e o handle `2` = INPUT (`READ|TRANSFER`).
