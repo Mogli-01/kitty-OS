@@ -1,5 +1,5 @@
 use crate::extended::{read, walk};
-use crate::{Capabilities, Error, ExtendedError};
+use crate::{Capabilities, Error, ExtendedError, Usb2Speed};
 use kitty_hal::RegisterBlock;
 
 const SUPPORTED_PROTOCOL: u8 = 2;
@@ -11,6 +11,7 @@ pub enum ProtocolError {
     Extended(ExtendedError),
     InvalidPortRange { first: u8, count: u8 },
     OverlappingPort(u8),
+    InvalidUsb2SpeedId(u8),
 }
 
 impl From<ExtendedError> for ProtocolError {
@@ -31,7 +32,13 @@ pub struct PortProtocol {
 
 /// Supported Protocol capabilities indexed by one-based root hub port.
 pub struct PortProtocols {
-    ports: [Option<PortProtocol>; 256],
+    ports: [Option<PortInfo>; 256],
+}
+
+#[derive(Clone, Copy)]
+struct PortInfo {
+    protocol: PortProtocol,
+    usb2_speeds: [Option<Usb2Speed>; 16],
 }
 
 impl PortProtocols {
@@ -65,11 +72,36 @@ impl PortProtocols {
             if let Some(overlap) = ports.iter().position(Option::is_some) {
                 return Err(ProtocolError::OverlappingPort(first + overlap as u8));
             }
-            ports.fill(Some(PortProtocol {
+            let protocol = PortProtocol {
                 name: read(io, entry.offset + 4)?.to_le_bytes(),
                 major: (entry.header >> 24) as u8,
                 minor: (entry.header >> 16) as u8,
                 slot_type: (read(io, entry.offset + 12)? & 0x1f) as u8,
+            };
+            let mut usb2_speeds = [None; 16];
+            if protocol.name == *b"USB " && protocol.major == 2 {
+                if speed_id_count == 0 {
+                    usb2_speeds[1..4].copy_from_slice(&[
+                        Some(Usb2Speed::Full),
+                        Some(Usb2Speed::Low),
+                        Some(Usb2Speed::High),
+                    ]);
+                } else {
+                    let mut seen = 0u16;
+                    for index in 0..speed_id_count {
+                        let value = read(io, entry.offset + HEADER_BYTES + 4 * index)?;
+                        let id = (value & 0xf) as u8;
+                        if id == 0 || seen & (1 << id) != 0 {
+                            return Err(ProtocolError::InvalidUsb2SpeedId(id));
+                        }
+                        seen |= 1 << id;
+                        usb2_speeds[usize::from(id)] = usb2_speed_from_psi(value);
+                    }
+                }
+            }
+            ports.fill(Some(PortInfo {
+                protocol,
+                usb2_speeds,
             }));
             Ok(())
         })?;
@@ -77,7 +109,28 @@ impl PortProtocols {
     }
 
     pub fn for_port(&self, port: u8) -> Option<PortProtocol> {
-        self.ports[usize::from(port)]
+        Some(self.ports[usize::from(port)]?.protocol)
+    }
+
+    /// Resolve a USB 2 PORTSC speed ID using that port's protocol.
+    pub fn usb2_speed(&self, port: u8, id: u8) -> Option<Usb2Speed> {
+        *self.ports[usize::from(port)]?
+            .usb2_speeds
+            .get(usize::from(id))?
+    }
+}
+
+fn usb2_speed_from_psi(value: u32) -> Option<Usb2Speed> {
+    // USB 2 speeds have the same bit rate in both link directions.
+    if value & (3 << 6) != 0 {
+        return None;
+    }
+    let bits_per_second = u64::from(value >> 16) * 1000u64.pow((value >> 4) & 3);
+    match bits_per_second {
+        1_500_000 => Some(Usb2Speed::Low),
+        12_000_000 => Some(Usb2Speed::Full),
+        480_000_000 => Some(Usb2Speed::High),
+        _ => None,
     }
 }
 

@@ -141,10 +141,19 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
 
     let enabled = function.enable_bus_master();
     let commands = enabled.is_ok().then(|| -> Result<(), QueueError> {
+        let protocols =
+            PortProtocols::read(registers, registers.len()).map_err(QueueError::Protocol)?;
         queue.start(POLLS)?;
         for (port, _) in ports {
             let status = queue.reset_usb2_port(port, POLLS)?;
-            if status.number != port || !status.enabled || queue.take_port_change(port) {
+            let speed = status
+                .speed_id
+                .and_then(|id| protocols.usb2_speed(port, id));
+            if status.number != port
+                || !status.enabled
+                || speed.is_none()
+                || queue.take_port_change(port)
+            {
                 return Err(QueueError::BadCompletion);
             }
         }

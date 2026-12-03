@@ -4312,8 +4312,10 @@ Formato:
 
 - **Feito** — codificação do Input Context de Address Device para
   portas raiz USB 2, com os campos iniciais do slot e do endpoint 0.
-- **Validação** — 36 testes do driver no host e em Miri, Clippy e
-  compilação freestanding. Os testes cobrem contextos de 32 e 64 bytes
+  A velocidade é resolvida pelo identificador padrão ou pelas entradas
+  PSI anunciadas pelo controlador.
+- **Validação** — 37 testes do driver no host e em Miri, Clippy e
+  arranque em QEMU BIOS e UEFI com teclado e rato emulados. Os testes cobrem contextos de 32 e 64 bytes
   e recusam portas, endereços DMA e buffers inválidos.
 - **Pendente** — associar o contexto de saída ao slot, submeter o
   comando e enumerar os periféricos.

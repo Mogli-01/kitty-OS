@@ -447,7 +447,9 @@ reset ou enquanto aguarda um comando. [Especificação xHCI, secções 4.3.1 e 4
 `write_usb2_address_context` prepara o Input Context de um dispositivo
 ligado diretamente a uma porta raiz USB 2. Usa o tamanho de contexto
 anunciado, o identificador de velocidade da porta e o endereço alinhado
-do anel de controlo. O endpoint 0 começa com pacotes de 8 bytes em baixa
+do anel de controlo. `PortProtocols::usb2_speed` interpreta o identificador
+pelas entradas PSI do protocolo ou pelos valores padrão quando não há
+entradas. O endpoint 0 começa com pacotes de 8 bytes em baixa
 e plena velocidade e 64 bytes em alta velocidade. A enumeração ainda tem
 de ler o tamanho real em plena velocidade, alocar o contexto de saída
 e submeter Address Device. [Especificação xHCI 1.2, secção 4.3.4](https://cdrdv2-public.intel.com/625472/625472_xHCI_Rev1_2b.pdf#page=76)
