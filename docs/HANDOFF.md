@@ -4275,3 +4275,13 @@ Formato:
 - **Validação** — o autoteste de arranque cobre a última geração,
   a invalidação e a recusa de reservas acima da capacidade. Passou em QEMU BIOS
   e UEFI release com quatro CPUs, assim como fmt e Clippy.
+
+### [2026-12-02] — CODEX (montagem AHCI opt-in)
+
+- **Feito** — a feature `ahci-disk-fs` permite a montagem só de
+  leitura em `/disk` quando não há dispositivo virtio. O autoteste
+  exercita o mesmo caminho do kernel.
+- **Validação** — Clippy para o kernel com ambas as features e
+  arranque release em QEMU BIOS e UEFI, com a montagem GPT/FAT32
+  verificada usando só a feature de produção.
+- **Pendente** — ensaio em hardware físico.

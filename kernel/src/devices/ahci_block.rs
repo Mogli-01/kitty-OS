@@ -1,4 +1,4 @@
-//! Retains the AHCI test disk for capability-based VFS reads.
+//! Retains an AHCI boot disk for capability-based VFS reads.
 
 use crate::arch::x86_64::pci::claim::{
     PciFunction,
@@ -101,7 +101,7 @@ static DEVICE: IrqSpinLock<Slot> = IrqSpinLock::new(Slot {
     retired: false,
 });
 
-/// Called once during boot. The test QEMU instance supplies the SATA disk.
+/// Called once during boot when no virtio block device is available.
 pub(super) fn install() -> Result<(), &'static str> {
     let mut device = DEVICE.lock();
     if device.retired || device.controller.is_some() {
@@ -124,6 +124,7 @@ pub(super) fn disk() -> Option<Disk> {
 }
 
 impl Disk {
+    #[cfg(feature = "selftest-disk-fs")]
     pub(super) fn shutdown(self) -> Result<(), ReadError> {
         let mut device = {
             let mut slot = DEVICE.lock();

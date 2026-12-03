@@ -428,6 +428,11 @@ jobs:
             ahci_initrd="$RUNNER_TEMP/kitty-ahci-initrd.tar"
             python3 tests/storage/make_fixture.py "$ahci_initrd"
             KITTY_QEMU="$ahci_qemu" KITTY_ATA_ALT_TOPOLOGY=1 KITTY_ATA_TEST_VFS=1 \
+              run_case ahci-disk-mount --features ahci-disk-fs --initrd "$ahci_initrd" \
+              --expect '[ahci] selected SATA port 3' \
+              --expect '[storage] AHCI read-only controller ready' \
+              --expect '[vfs] disk mounted read-only at /disk (Primary GPT)'
+            KITTY_QEMU="$ahci_qemu" KITTY_ATA_ALT_TOPOLOGY=1 KITTY_ATA_TEST_VFS=1 \
               run_case ahci-disk-handles --cpus 4 --features selftest-ahci-disk-fs --initrd "$ahci_initrd" \
               --expect '[ahci] selected SATA port 3' \
               --expect '[storage] AHCI read-only controller ready' \
