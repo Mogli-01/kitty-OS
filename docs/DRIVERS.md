@@ -314,7 +314,18 @@ produzem um erro com a posição. O resultado descreve o endereço lido
 e o atributo de prefetch quando presente. O tamanho e o acesso ao
 recurso dependem de descoberta e validação próprias.
 
-## Geometria dos namespaces NVMe
+## Registos e geometria NVMe
+
+`ControllerCapabilities::from_cap` descodifica o registo CAP para um
+controlador PCIe com páginas de 4 KiB e o conjunto de comandos NVM.
+Expõe o limite de entradas das filas de I/O e calcula o intervalo desde
+o início do BAR0 até ao último doorbell necessário. `doorbells` só
+devolve os dois offsets de uma fila se ambos os registos de 32 bits
+couberem na janela concedida. O núcleo continua responsável por validar
+o intervalo contra a tabela MSI-X e o PBA (#194).
+[Especificação NVMe Base 2.2, figura 36](https://nvmexpress.org/wp-content/uploads/NVM-Express-Base-Specification-Revision-2.2-2025.03.11-Ratified.pdf#page=75)
+
+### Geometria dos namespaces
 
 `kitty-nvme` interpreta a resposta Identify Namespace do conjunto de
 comandos NVM. Valida os 4096 bytes, a capacidade e o índice do formato
@@ -374,13 +385,18 @@ a ceder a posse, a exceder o tempo limite e a manter os SMIs ativos.
 
 ### Filas de comandos e eventos
 
-`CommandQueue` usa uma página DMA contígua abaixo de 4 GiB para as
-filas, a tabela de segmentos e o array de apontadores para contextos
-de dispositivo.
+`CommandQueue` usa uma concessão DMA contígua abaixo de 4 GiB. A
+primeira página contém as filas, a tabela de segmentos e o array de
+apontadores para contextos de dispositivo. Quando o controlador anuncia
+scratchpads, a concessão inclui páginas para o array de apontadores e
+uma página por scratchpad. `command_queue_dma_bytes` calcula o tamanho
+antes da alocação. Uma concessão insuficiente é recusada antes de
+escrever nos registos do controlador. O alocador PCI atual limita uma
+concessão a 64 páginas, o que permite até 62 scratchpads neste percurso.
 Prepara os endereços após reset com o bus mastering desligado. Publica
 o endereço da tabela de eventos depois de ativar o bus mastering, pois
 o controlador pode ler a tabela enquanto está parado. O controlador
-precisa de aceitar páginas de 4 KiB e de dispensar scratchpads.
+precisa de aceitar páginas de 4 KiB.
 
 A fila aceita um comando de cada vez e verifica o tipo, o endereço e
 o estado da conclusão. Além de No Op, atribui e liberta slots com
@@ -390,9 +406,11 @@ protocolo e mantém registo dos slots atribuídos. A falta de slots
 limite obriga a parar a fila.
 
 O autoteste executa 48 comandos No Op e verifica dois slots ativos e
-a reutilização de um deles. Só devolve a página depois da paragem,
+a reutilização de um deles. Só devolve a concessão depois da paragem,
 desativação do bus mastering, confirmação de ausência de transações
-e reset.
+e reset. Os testes no host cobrem contagens não nulas e os apontadores
+publicados. O controlador emulado usado no autoteste anuncia zero
+scratchpads. A validação com scratchpads físicos continua pendente.
 
 ### Estado das portas
 

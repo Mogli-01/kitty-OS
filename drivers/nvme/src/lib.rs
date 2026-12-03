@@ -1,7 +1,10 @@
-//! NVMe geometry for a read-only NVM namespace.
+//! NVMe controller layout and geometry for read-only NVM namespaces.
 
 #![no_std]
 #![forbid(unsafe_code)]
+
+mod controller;
+pub use controller::{ControllerCapabilities, ControllerError, QueueDoorbells};
 
 const IDENTIFY_BYTES: usize = 4096;
 const FORMAT_TABLE: usize = 128;

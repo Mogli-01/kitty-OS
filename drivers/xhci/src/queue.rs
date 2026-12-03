@@ -37,7 +37,30 @@ const PORT_STATUS_CHANGE: u32 = 34;
 const COMPLETION_SUCCESS: u32 = 1;
 const COMPLETION_NO_SLOTS: u32 = 9;
 const EVENT_HANDLER_BUSY: u64 = 1 << 3;
-const SCRATCHPAD_COUNT: u32 = (0x1f << 21) | (0x1f << 27);
+
+/// Bytes in one 4 KiB-aligned DMA grant for the rings, DCBAA,
+/// scratchpad pointer array and scratchpad buffers.
+pub fn command_queue_dma_bytes(
+    io: &impl RegisterBlock,
+    window_bytes: u64,
+) -> Result<u64, QueueError> {
+    let caps = Capabilities::read(io, window_bytes).map_err(QueueError::Capabilities)?;
+    Ok(dma_bytes(scratchpad_count(io, caps.operational.start)?))
+}
+
+fn scratchpad_count(io: &impl RegisterBlock, operational: u64) -> Result<u64, QueueError> {
+    const HCSPARAMS2: u64 = 0x08;
+    let limits = read(io, HCSPARAMS2)?;
+    if read(io, operational + PAGESIZE)? & 1 == 0 {
+        return Err(QueueError::Unsupported);
+    }
+    // Max Scratchpad Buffers is split into high and low five-bit fields.
+    Ok(u64::from(((limits >> 16) & 0x3e0) | (limits >> 27)))
+}
+
+fn dma_bytes(scratchpads: u64) -> u64 {
+    DMA_BYTES + (scratchpads * 8).next_multiple_of(DMA_BYTES) + scratchpads * DMA_BYTES
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QueueError {
@@ -121,8 +144,8 @@ pub struct CommandQueue<'a, R, M> {
 
 impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
     /// Configure an exclusively owned controller after full reset, with
-    /// bus mastering disabled. This first implementation requires a
-    /// contiguous 4 KiB DMA page below 4 GiB and no scratchpad buffers.
+    /// bus mastering disabled. Supply a contiguous, 4 KiB-aligned grant
+    /// below 4 GiB sized using [`command_queue_dma_bytes`].
     pub fn prepare(io: &'a R, window_bytes: u64, mut memory: M) -> Result<Self, (M, QueueError)> {
         let result = (|| {
             let caps = Capabilities::read(io, window_bytes).map_err(QueueError::Capabilities)?;
@@ -137,22 +160,28 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             {
                 return Err(QueueError::State);
             }
-            if read(io, 0x08)? & SCRATCHPAD_COUNT != 0 || read(io, operational + PAGESIZE)? & 1 == 0
-            {
-                return Err(QueueError::Unsupported);
-            }
-
+            let scratchpads = scratchpad_count(io, operational)?;
             let base = dma(memory.device_address(0))?;
-            if memory.len() < DMA_BYTES
+            let bytes = dma_bytes(scratchpads);
+            if memory.len() < bytes
                 || base == 0
                 || !base.is_multiple_of(DMA_BYTES)
-                || base > (1u64 << 32) - DMA_BYTES
-                || (0..DMA_BYTES).any(|offset| memory.device_address(offset) != Some(base + offset))
+                || base > (1u64 << 32) - bytes
+                || (0..bytes).any(|offset| memory.device_address(offset) != Some(base + offset))
             {
                 return Err(QueueError::DmaMemory);
             }
-            for offset in (0..DMA_BYTES).step_by(8) {
+            for offset in (0..bytes).step_by(8) {
                 dma(memory.write64(offset, 0))?;
+            }
+            if scratchpads != 0 {
+                let first_buffer = bytes - scratchpads * DMA_BYTES;
+                for index in 0..scratchpads {
+                    let buffer = base + first_buffer + index * DMA_BYTES;
+                    dma(memory.write64(DMA_BYTES + index * 8, buffer))?;
+                }
+                // DCBAA entry zero points to the scratchpad array.
+                dma(memory.write64(DEVICE_CONTEXTS, base + DMA_BYTES))?;
             }
             dma(memory.write64(LINK_INDEX * TRB_BYTES, base))?;
             dma(memory.write64(SEGMENT_TABLE, base + EVENT_RING))?;

@@ -4266,3 +4266,44 @@ Formato:
   a shell e DISPLAY. A CI verifica a revisão integrada em BIOS e UEFI.
 - **Pendências** — os ensaios físicos e o transporte de produção para
   NVMe e USB permanecem no roadmap.
+
+### [2026-12-02] — CODEX (invalidação permanente de handles)
+
+- **Feito** — ao fechar a última geração de uma posição, a tabela
+  retira-a de circulação. Inserção, reserva e capacidade usam a mesma
+  regra de reutilização. O formato dos handles mantém-se.
+- **Validação** — o autoteste de arranque cobre a última geração,
+  a invalidação e a recusa de reservas acima da capacidade. Passou em QEMU BIOS
+  e UEFI release com quatro CPUs, assim como fmt e Clippy.
+
+### [2026-12-02] — CODEX (montagem AHCI opt-in)
+
+- **Feito** — a feature `ahci-disk-fs` permite a montagem só de
+  leitura em `/disk` quando não há dispositivo virtio. O autoteste
+  exercita o mesmo caminho do kernel.
+- **Validação** — Clippy para o kernel com ambas as features e
+  arranque release em QEMU BIOS e UEFI, com a montagem GPT/FAT32
+  verificada usando só a feature de produção.
+- **Pendente** — ensaio em hardware físico.
+
+### [2026-12-02] — CODEX (scratchpads xHCI)
+
+- **Feito** — a fila dimensiona a concessão DMA a partir de HCSPARAMS2
+  e publica o array de scratchpads na entrada zero da DCBAA. A concessão
+  inteira permanece ligada ao ciclo de paragem e reset da fila.
+- **Validação** — 34 testes no host e em Miri, Clippy do driver e do
+  núcleo com o autoteste. QEMU BIOS e UEFI confirmam o percurso de zero
+  scratchpads. Os testes unitários cobrem as contagens não nulas.
+- **Pendente** — ensaio em hardware que anuncie scratchpads, concessões
+  maiores que o limite PCI atual, e endereçamento USB.
+
+### [2026-12-02] — CODEX (janela de registos NVMe)
+
+- **Feito** — o driver valida CAP para páginas de 4 KiB e o conjunto
+  NVM. Calcula o tamanho da janela BAR0 até ao doorbell de conclusão
+  e verifica que o par de registos cabe na concessão PCI.
+- **Validação** — oito testes no host e em Miri, Clippy e compilação
+  freestanding. Os testes cobrem o limite exato da janela e os maiores
+  índices e strides anunciáveis.
+- **Pendente** — API PCI para proteger MSI-X e PBA no BAR partilhado
+  (#194), inicialização das filas e leitura de setores em QEMU.
