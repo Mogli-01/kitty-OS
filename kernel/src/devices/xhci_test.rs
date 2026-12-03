@@ -165,8 +165,15 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
         let second = queue.enable_slot(second_type, POLLS)?;
         queue.wait_reset_recovery(10 * POLLS)?;
         let first_address = queue.address_usb2_device(first, ports[0].0, POLLS)?;
+        let first_descriptor = queue.device_descriptor_prefix(first, POLLS)?;
         queue.disable_slot(first, POLLS)?;
         let second_address = queue.address_usb2_device(second, ports[1].0, POLLS)?;
+        let second_descriptor = queue.device_descriptor_prefix(second, POLLS)?;
+        if !matches!(first_descriptor[7], 8 | 16 | 32 | 64)
+            || !matches!(second_descriptor[7], 8 | 16 | 32 | 64)
+        {
+            return Err(QueueError::BadCompletion);
+        }
         if first_address == 0 || second_address == 0 {
             return Err(QueueError::BadCompletion);
         }
@@ -197,6 +204,9 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
 
     assert_eq!(enabled, Ok(()), "xHCI could not enable DMA");
     assert_eq!(commands, Some(Ok(())), "xHCI command self-test failed");
+    crate::console::debug_print(format_args!(
+        "[xhci] USB device descriptor prefixes verified: keyboard and mouse, valid endpoint zero packet sizes\n"
+    ));
     crate::console::debug_print(format_args!(
         "[xhci] USB 2 addressing verified: keyboard and mouse have device addresses\n"
     ));

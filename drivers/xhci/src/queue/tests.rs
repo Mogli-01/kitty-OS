@@ -72,6 +72,7 @@ impl RegisterBlock for Controller {
 struct Memory {
     address: u64,
     words: Vec<u64>,
+    descriptor_response: Option<u64>,
 }
 
 impl Memory {
@@ -83,6 +84,7 @@ impl Memory {
         Self {
             address,
             words: vec![u64::MAX; (bytes / 8) as usize],
+            descriptor_response: None,
         }
     }
 }
@@ -110,6 +112,9 @@ impl DmaMemory for Memory {
     }
 
     fn read64(&self, offset: u64) -> Option<u64> {
+        if offset == DMA_BYTES + 6400 && self.descriptor_response.is_some() {
+            return self.descriptor_response;
+        }
         self.words.get((offset / 8) as usize).copied()
     }
 
@@ -311,6 +316,52 @@ fn slot_exhaustion_preserves_command_order() {
     assert_eq!(queue.enable_slot(0, 1), Err(QueueError::NoSlots));
     completion(&mut queue, 1, 1);
     assert_eq!(queue.enable_slot(0, 1), Ok(1));
+}
+
+#[test]
+fn descriptor_completion_must_match_the_status_trb_and_slot() {
+    let response = [18, 1, 0, 2, 0, 0, 0, 8];
+    for (slot, pointer_delta, descriptor_type, succeeds) in [
+        (1, 32, 1, true),
+        (2, 32, 1, false),
+        (1, 16, 1, false),
+        (1, 32, 2, false),
+    ] {
+        let controller = Controller::default();
+        let memory = Memory::with_len(BASE, DMA_BYTES + ADDRESS_DMA_BYTES);
+        let mut queue = match CommandQueue::prepare(&controller, WINDOW, memory) {
+            Ok(queue) => queue,
+            Err((_, error)) => panic!("queue setup failed: {error:?}"),
+        };
+        queue.start(1).unwrap();
+        queue.active_slots[1] = true;
+        queue.addressed_slot = Some(1);
+        let mut descriptor = response;
+        descriptor[1] = descriptor_type;
+        queue.memory.descriptor_response = Some(u64::from_le_bytes(descriptor));
+        queue
+            .memory
+            .write64(EVENT_RING, BASE + DMA_BYTES + 6144 + pointer_delta);
+        queue.memory.write32(EVENT_RING + 8, 1 << 24);
+        queue
+            .memory
+            .write32(EVENT_RING + 12, (slot << 24) | (1 << 16) | (32 << 10) | 1);
+        let result = queue.device_descriptor_prefix(1, 1);
+        if succeeds {
+            assert_eq!(result, Ok(response));
+            assert_eq!(
+                queue.memory.read64(DMA_BYTES + 6144),
+                Some(0x0008_0000_0100_0680)
+            );
+            assert_eq!(
+                queue.device_descriptor_prefix(1, 1),
+                Err(QueueError::InvalidSlot)
+            );
+        } else {
+            assert_eq!(result, Err(QueueError::BadCompletion));
+            assert_eq!(queue.no_op(1), Err(QueueError::State));
+        }
+    }
 }
 
 #[test]

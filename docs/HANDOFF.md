@@ -4330,3 +4330,13 @@ Formato:
   a recuperação de 10 ms após reset usando o contador de microframes.
 - **Pendente** — GET_DESCRIPTOR, configuração dos endpoints HID e
   entrega dos relatórios a INPUT. NVMe depende da API PCI #194.
+
+### [2026-12-03] — CODEX (GET_DESCRIPTOR inicial)
+
+- **Feito** — pedido de oito bytes do descritor Device através do
+  endpoint zero, com Setup, Data e Status TRBs e validação do evento
+  de conclusão e dos campos recebidos.
+- **Validação** — 40 testes no host e em Miri, Clippy do workspace e
+  leitura dos descritores do teclado e rato em QEMU BIOS e UEFI.
+- **Pendente** — atualizar o tamanho de pacote quando necessário,
+  ler os descritores completos e configurar as interfaces HID.
