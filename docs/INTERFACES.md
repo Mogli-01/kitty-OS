@@ -1498,6 +1498,38 @@ seleciona o CD do kitty-OS: o MBR protetor do disco de teste tem uma
 assinatura válida mas não contém um sistema arrancável. Estes ensaios
 não instalam um novo mount permanente na raiz VFS.
 
+### Fila administrativa NVMe — INSTÁVEL
+
+`kitty_nvme::AdminQueue<M: kitty_hal::DmaMemory>` recebe uma concessão
+por valor. `new` exige `ADMIN_DMA_BYTES` (12 KiB) contíguos e alinhados
+a 4 KiB, verifica todos os endereços e limpa a área. Devolve `(dma, erro)`
+se falhar. Usa três páginas separadas para SQ, CQ e Identify; oito entradas
+por anel e um comando pendente. Não cria filas de I/O nem envia escritas.
+
+O chamador reclama PCI com bus mastering desligado, chama
+`disable(registers, polls)`, prepara a concessão e chama
+`configure(registers, window_bytes)`. CAP tem de permitir NVM e páginas de
+4 KiB; os doorbells da fila 0 têm de caber na janela. A configuração recusa
+CC.EN, CSTS.RDY ou CSTS.CFS ativos antes de escrever registos. Mascara
+interrupções, programa AQA/ASQ/ACQ e seleciona entradas de 64/16 bytes.
+Só depois o chamador liga bus mastering e chama `start(registers, polls)`.
+
+`identify_controller` e `identify_namespace` exigem um destino de 4096 bytes;
+namespace 0 e 0xffffffff são recusados. Validam fase, CID, SQID=0,
+SQHD e estado da conclusão antes de confirmar CQ e publicar a resposta.
+As barreiras separam a publicação da SQ, o doorbell e a leitura da CQ.
+A fase muda ao dar a volta à CQ. Um erro após começar o comando inutiliza
+a fila; erros de argumentos antes da submissão permitem continuar.
+O destino fica intacto mesmo que um byte DMA não possa ser lido.
+Os valores `polls` são limites de iteração definidos pela plataforma para
+o orçamento de timeout do controlador; não representam milissegundos.
+
+`into_dma` só recupera a concessão: não pára DMA. Também em erro, confirmar
+`disable` e bus mastering desligado antes de `free_dma`; falha exige
+quarentena. A montagem NVMe e os BAR partilhados com MSI-X dependem de #194.
+O teste não contorna essa proteção: QEMU recente usa BAR exclusivo para
+Identify e confirma a recusa no modo partilhado; QEMU 8.2 só testa a recusa.
+
 ### Fila AHCI só de leitura — INSTÁVEL
 
 `kitty_ahci::first_ata_port` lê o mapa das portas implementadas, o estado

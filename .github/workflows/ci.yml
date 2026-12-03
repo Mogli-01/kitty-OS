@@ -142,14 +142,27 @@ jobs:
       - run: cargo miri test -p kitty-pci --locked
       - run: cargo build -p kitty-pci --target x86_64-unknown-none --release --locked
       - run: cargo build -p kitty-ahci --target x86_64-unknown-none --release --locked
-      - run: cargo clippy -p kitty-nvme --locked --all-targets -- -D warnings
-      - run: cargo test -p kitty-nvme --locked
-      - run: cargo miri test -p kitty-nvme --locked
-      - run: cargo build -p kitty-nvme --target x86_64-unknown-none --release --locked
       - run: cargo clippy -p kitty-xhci --locked --all-targets -- -D warnings
       - run: cargo test -p kitty-xhci --locked
       - run: cargo miri test -p kitty-xhci --locked
       - run: cargo build -p kitty-xhci --target x86_64-unknown-none --release --locked
+
+  nvme:
+    name: NVMe admin queue (host and Miri)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain and Miri
+        run: |
+          rustup toolchain install
+          rustup component add miri
+      - run: cargo clippy -p kitty-nvme --locked --all-targets -- -D warnings
+      - run: cargo test -p kitty-nvme --locked
+      - run: cargo miri test -p kitty-nvme --locked
+      - run: cargo build -p kitty-nvme --target x86_64-unknown-none --release --locked
 
   graphics:
     name: User-space graphics (host and Miri)
@@ -350,6 +363,8 @@ jobs:
               run_case xhci-protected-bar --features selftest-xhci-pci \
               --expect '[xhci] BAR0 refused because it contains MSI-X; bus mastering disabled'
           fi
+
+          cargo xtask test-nvme-admin "${flags[@]}"
 
           msix_disk="$RUNNER_TEMP/kitty-msix.img"
           python3 tests/storage/make_fixture.py --raw "$msix_disk"
@@ -699,6 +714,7 @@ jobs:
             build/shell-tests/*/serial.log
             build/serial-mouse.log
             build/serial-usb-hid.log
+            build/serial-nvme-*.log
             build/uart-tests/*/serial.log
             build/initrd-tests/*/*.log
             build/ipc-tests/*/serial.log

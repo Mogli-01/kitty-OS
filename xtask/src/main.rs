@@ -12,6 +12,7 @@
 //!   test-display [--release] [--bios]  exercise DISPLAY through a Ring 3 program
 //!   test-ipc [--release] [--bios]  exercise shared memory and channels in Ring 3
 //!   bench-boot [--release] [--bios]    sample time to the boot-complete serial line
+//!   test-nvme-admin [--release] [--bios] check admin Identify and protected MSI-X BARs
 //!   test-usb-hid [--release] [--bios] check xHCI interrupt HID reports in QEMU
 //!   test-keyboard [--release] [--bios] check PS/2 key events through IRQ1 in QEMU
 //!   test-mouse [--release] [--bios]    check PS/2 mouse reports through IRQ12 in QEMU
@@ -58,6 +59,7 @@ mod memory_tests;
 #[cfg(test)]
 #[path = "../../kernel/src/arch/x86_64/pci/claim/msix_layout.rs"]
 mod msix_layout_tests;
+mod nvme_tests;
 mod shell_tests;
 mod signing;
 mod uart_tests;
@@ -220,6 +222,7 @@ fn main() -> ExitCode {
         "bench-boot" => boot_bench::run(&opts),
         "test-keyboard" => input_tests::run(&opts, input_tests::KEYBOARD),
         "test-usb-hid" => usb_tests::run(&opts),
+        "test-nvme-admin" => nvme_tests::run(&opts),
         "test-mouse" => input_tests::run(&opts, input_tests::MOUSE),
         "bench-scheduler" => guest_bench::run(&opts, guest_bench::Measurement::Scheduler),
         "bench-syscall" => guest_bench::run(&opts, guest_bench::Measurement::Syscall),
@@ -240,7 +243,7 @@ fn main() -> ExitCode {
             eprintln!("       cargo xtask test-ipc [--release] [--bios] [--cpus N]");
             eprintln!("       cargo xtask bench-boot [--release] [--bios]");
             eprintln!(
-                "       cargo xtask <test-keyboard|test-mouse|test-usb-hid> [--release] [--bios] [--features a,b] [--expect text]"
+                "       cargo xtask <test-keyboard|test-mouse|test-usb-hid|test-nvme-admin> [--release] [--bios] [--features a,b] [--expect text]"
             );
             eprintln!(
                 "       cargo xtask <bench-scheduler|bench-syscall> [--release] [--bios] [--cpus N]"
