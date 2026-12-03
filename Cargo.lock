@@ -116,6 +116,9 @@ version = "0.1.0"
 [[package]]
 name = "kitty-syscall"
 version = "0.1.0"
+dependencies = [
+ "kitty-ps2",
+]
 
 [[package]]
 name = "kitty-uart"

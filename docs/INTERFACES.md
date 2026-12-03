@@ -1198,7 +1198,7 @@ pub fn input::push_key(event: InputEvent, text: &[u8]); // tecla + o texto do la
 pub fn input::dropped() -> u64;          // eventos descartados (diagnóstico)
 ```
 - **Driver (Codex):** converte cada `kitty_ps2::InputEvent` e chama `input::push_key`, para as teclas, ou `input::push`, para o rato. **Já não chama `console::input_push` diretamente.** O kernel encaminha o texto para a consola só enquanto ninguém estiver a ler o INPUT; depois da primeira `input_read` do dono, o texto deixa de chegar à consola (anti-keylogger).
-- **Conversão:** Uma tecla vira `kind=1`, `code=KeyCode` e `value` 0/1/2; o rato vira `kind=2`, com os botões em `value` e Y positivo para cima. Se um eixo PS/2 tiver overflow, o seu delta é zero e o outro eixo e os botões são preservados. Uma tecla momentânea (como Pause) publica pressão e libertação. O `time_ns` fica a 0 por agora; o kernel passa a preenchê-lo quando o relógio do #94 entrar.
+- **Conversão:** Uma tecla vira `kind=1`, `code=KeyCode` e `value` 0/1/2; o rato vira `kind=2`, com os botões em `value` e Y positivo para cima. Se um eixo PS/2 tiver overflow, o seu delta é zero e o outro eixo e os botões são preservados. Uma tecla momentânea (como Pause) publica pressão e libertação. Os drivers PS/2 e USB preenchem `time_ns` com o relógio monotónico em nanossegundos na publicação; usam 0 apenas se o relógio ainda não estiver disponível. Isto não garante ordenação temporal entre produtores concorrentes. Marcadores sintéticos de perda do núcleo podem continuar com timestamp 0.
 - **Leitor:** o handle INPUT tem `READ|TRANSFER`, **sem `DUP`**. O `/sbin/init` recebe-o como **handle 2** e passa-o ao compositor com `SPAWN_MOVE`. A syscall 13, `input_read(h, buf, max ≤ 32)`, bloqueia até haver pelo menos 1 evento.
 - **Perda:** a fila tem 256 eventos. Quando está cheia, os eventos novos são descartados. Depois de o leitor ter lido todos os eventos que estavam na fila, recebe um `KIND_LOST`, que serve para repor o estado das teclas e dos botões.
 - **Troca de dono:** a fila é esvaziada sempre que o handle é fechado, o dono morre ou o handle é movido. O dono seguinte nunca vê eventos do anterior.
@@ -1227,12 +1227,20 @@ conversão para códigos e coordenadas de INPUT pertence à integração.
 o vocabulário de posições físicas já usado por INPUT. `update(bytes, emit)`
 emite libertações antes de pressões, modificadores antes das restantes teclas,
 e funde usages que representam a mesma posição. Não repete eventos de teclas
-mantidas. Relatórios inválidos não emitem eventos nem alteram o estado.
+mantidas. Relatórios inválidos não emitem eventos nem alteram o estado físico.
+`update_at(bytes, now_ms, emit)` agenda repetição da última tecla elegível
+premida: atraso de 500 ms e intervalo mínimo de 33 ms. `repeat_at(now_ms, emit)`
+emite no máximo um `KeyEvent::Pressed`; o adaptador publica `value=2`. Ambos
+usam o mesmo relógio monotónico. Modificadores, locks, Pause, PrintScreen e
+Escape não repetem. Libertar a tecla alvo, `reset`, relatório inválido ou
+overflow do prazo cancela a repetição. Não retoma uma tecla anterior nem
+acumula eventos atrasados. O chamador deve chamar `repeat_at` periodicamente.
 `reset(emit)` liberta as teclas mapeadas. Usages sem código conhecido são ignorados.
 
 A feature `usb-hid-input` expõe `devices::usb_hid::Keyboard`: guardar uma
 instância por interface, entregar relatórios a `report` e chamar `disconnect`
-na perda do dispositivo. O adaptador usa o layout PT-PT e `input::push_key`;
+na perda do dispositivo; chamar `repeat` periodicamente após processar
+os relatórios. O adaptador usa o layout PT-PT e `input::push_key`;
 o texto segue a política do núcleo. A desconexão limpa também os acentos
 pendentes. `mouse_report` usa `input::push`, converte Y para positivo para cima
 e `mouse_disconnect` liberta os botões. A feature só fornece a integração;

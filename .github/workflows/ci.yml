@@ -352,6 +352,7 @@ jobs:
           fi
 
           cargo xtask test-usb-input "${flags[@]}"
+          cargo xtask test-usb-input-user "${flags[@]}"
           if [[ "$PROFILE" == release ]]; then
             cargo xtask test-usb-input "${flags[@]}" --cpus 4
           fi

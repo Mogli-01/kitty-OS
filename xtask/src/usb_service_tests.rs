@@ -1,21 +1,64 @@
 //! Exercises the persistent USB worker after boot, including hot unplug/replug.
 
 use crate::{Opts, Result, build_dir, build_kernel, input_tests::wait_for, qemu_command};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, Stdio};
 
 pub(super) fn run(opts: &Opts) -> Result<()> {
+    run_guest(opts, false)
+}
+pub(super) fn run_user(opts: &Opts) -> Result<()> {
+    run_guest(opts, true)
+}
+
+fn package_user() -> Result<Vec<u8>> {
+    let output = build_dir().join("usb-input-user");
+    let files = output.join("files");
+    fs::create_dir_all(files.join("sbin")).map_err(|e| format!("creating INPUT fixture: {e}"))?;
+    let program = crate::build_user_fixture("usb_input_test")?;
+    crate::initrd::stage_executable(&program, &files.join("sbin/init"))?;
+    let archive = output.join("input.tar");
+    crate::run_cmd(
+        Command::new("tar")
+            .args(["--format=ustar", "-cf"])
+            .arg(&archive)
+            .arg("-C")
+            .arg(&files)
+            .arg("sbin/init"),
+    )?;
+    crate::initrd::load(&archive)
+}
+
+fn run_guest(opts: &Opts, reader: bool) -> Result<()> {
     if opts.expect_panic || opts.initrd.is_some() {
         return Err("test-usb-input uses its own successful boot".into());
     }
     let mut guest = opts.clone();
-    guest.features.push("selftest-usb-input".into());
+    guest.features.push(
+        if reader {
+            "selftest-usb-input-user"
+        } else {
+            "selftest-usb-input"
+        }
+        .into(),
+    );
+    let archive = if reader { Some(package_user()?) } else { None };
     let kernel = build_kernel(&guest, false)?;
     let log = build_dir().join("serial-usb-input.log");
     File::create(&log).map_err(|e| format!("creating USB input log: {e}"))?;
-    let mut child = qemu_command(&guest, &kernel)?
+    let mut command = if let Some(archive) = archive.as_deref() {
+        crate::qemu_media_command(
+            &guest,
+            &kernel,
+            Some(archive),
+            &build_dir().join("usb-input-user"),
+        )?
+    } else {
+        qemu_command(&guest, &kernel)?
+    };
+    let mut child = command
         .args([
             "-display",
             "none",
@@ -39,7 +82,7 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
         ))
         .spawn()
         .map_err(|e| format!("starting QEMU: {e}"))?;
-    let result = exercise(&mut child, &log, opts);
+    let result = exercise(&mut child, &log, opts, reader);
     let _ = child.kill();
     let reaped = child.wait().map_err(|e| format!("reaping QEMU: {e}"));
     result.map_err(|e| format!("{e} (log: {})", log.display()))?;
@@ -50,12 +93,17 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
     Ok(())
 }
 
-fn exercise(child: &mut Child, log: &Path, opts: &Opts) -> Result<()> {
+fn exercise(child: &mut Child, log: &Path, opts: &Opts, reader: bool) -> Result<()> {
     let boot = wait_for(child, log, "USB worker ready", |serial| {
         serial.contains("[boot] boot complete,")
             && serial.contains("[usb] ready: 1 keyboard, 1 mouse")
     })?;
     let mut cursor = boot.len();
+    if reader {
+        wait_for(child, log, "Ring 3 INPUT reader ready", |serial| {
+            serial.contains("[usb-input-user] ready: reading INPUT handle 2")
+        })?;
+    }
     wait_usb_mouse_backend(child, log)?;
     for (command, markers) in [
         (
@@ -99,7 +147,14 @@ fn exercise(child: &mut Child, log: &Path, opts: &Opts) -> Result<()> {
                 "restart verified: DMA grant reused",
             ],
         ),
-        ("sendkey b", &["B Pressed text [62]", "B Released text []"]),
+        (
+            "sendkey b 800",
+            &[
+                "B Pressed text [62]",
+                "B Repeated text [62]",
+                "B Released text []",
+            ],
+        ),
         ("mouse_button 1", &["mouse buttons=1 dx=0 dy=0"]),
         (
             "device_del kitty-mouse",
@@ -117,10 +172,6 @@ fn exercise(child: &mut Child, log: &Path, opts: &Opts) -> Result<()> {
             ],
         ),
         ("mouse_move -9 -6", &["mouse buttons=0 dx=-9 dy=6"]),
-        (
-            "sendkey esc",
-            &["[usb-service-test] stopped: DMA freed after reset"],
-        ),
     ] {
         inject(child, log, &mut cursor, command, markers)?;
         if markers
@@ -130,6 +181,19 @@ fn exercise(child: &mut Child, log: &Path, opts: &Opts) -> Result<()> {
             wait_usb_mouse_backend(child, log)?;
         }
     }
+    if reader {
+        wait_for(child, log, "Ring 3 INPUT validation", |serial| {
+            serial
+                .contains("[usb-input-user] verified: keys, repeats, mouse, hotplug and timestamps")
+        })?;
+    }
+    inject(
+        child,
+        log,
+        &mut cursor,
+        "sendkey esc",
+        &["[usb-service-test] stopped: DMA freed after reset"],
+    )?;
     let serial = std::fs::read_to_string(log).map_err(|e| format!("reading USB log: {e}"))?;
     if serial
         .matches("[usb-service-test] restart verified:")

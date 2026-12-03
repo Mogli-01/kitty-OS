@@ -3,3 +3,6 @@ name = "kitty-syscall"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+
+[dev-dependencies]
+kitty-ps2 = { path = "../../drivers/ps2" }
