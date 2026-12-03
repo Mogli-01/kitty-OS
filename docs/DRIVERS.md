@@ -450,6 +450,14 @@ anunciado, o identificador de velocidade da porta e o endereço alinhado
 do anel de controlo. `PortProtocols::usb2_speed` interpreta o identificador
 pelas entradas PSI do protocolo ou pelos valores padrão quando não há
 entradas. O endpoint 0 começa com pacotes de 8 bytes em baixa
-e plena velocidade e 64 bytes em alta velocidade. A enumeração ainda tem
-de ler o tamanho real em plena velocidade, alocar o contexto de saída
-e submeter Address Device. [Especificação xHCI 1.2, secção 4.3.4](https://cdrdv2-public.intel.com/625472/625472_xHCI_Rev1_2b.pdf#page=76)
+e plena velocidade e 64 bytes em alta velocidade.
+
+`address_usb2_device` associa o contexto de saída à DCBAA, submete
+Address Device e verifica o estado e endereço publicados pelo controlador.
+Requer `ADDRESS_DMA_BYTES` adicionais na concessão da fila e retém um
+dispositivo de cada vez. A libertação do slot permite reutilizar os
+contextos. `wait_reset_recovery` espera pelo menos 80 microframes
+antes do comando. O autoteste endereça o teclado e o rato sucessivamente,
+em BIOS e UEFI. A leitura dos descritores e a atualização do tamanho
+de pacote em plena velocidade continuam pendentes.
+[Especificação xHCI 1.2, secção 4.3.4](https://cdrdv2-public.intel.com/625472/625472_xHCI_Rev1_2b.pdf#page=76)

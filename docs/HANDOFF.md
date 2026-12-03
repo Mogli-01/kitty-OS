@@ -4319,3 +4319,14 @@ Formato:
   e recusam portas, endereços DMA e buffers inválidos.
 - **Pendente** — associar o contexto de saída ao slot, submeter o
   comando e enumerar os periféricos.
+
+### [2026-12-03] — CODEX (Address Device em xHCI)
+
+- **Feito** — submissão de Address Device com contextos e anel do
+  endpoint zero retidos na concessão DMA. Um dispositivo de cada vez,
+  com reutilização depois de Disable Slot e validação do estado final.
+- **Validação** — 39 testes no host e em Miri, Clippy do workspace e
+  endereçamento do teclado e rato em QEMU BIOS e UEFI. O teste respeita
+  a recuperação de 10 ms após reset usando o contador de microframes.
+- **Pendente** — GET_DESCRIPTOR, configuração dos endpoints HID e
+  entrega dos relatórios a INPUT. NVMe depende da API PCI #194.

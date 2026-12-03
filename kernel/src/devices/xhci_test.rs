@@ -10,8 +10,8 @@ use crate::arch::x86_64::pci::{
 use crate::mm::vmm::MmioRegion;
 use kitty_hal::RegisterBlock;
 use kitty_xhci::{
-    Capabilities, CommandQueue, Handoff, PortProtocols, QueueError, command_queue_dma_bytes,
-    halt_and_reset, scan_ports, take_ownership,
+    ADDRESS_DMA_BYTES, Capabilities, CommandQueue, Handoff, PortProtocols, QueueError,
+    command_queue_dma_bytes, halt_and_reset, scan_ports, take_ownership,
 };
 
 const POLLS: u32 = 1_000_000;
@@ -126,7 +126,7 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
         Ok(bytes) => bytes,
         Err(error) => panic!("xHCI command queue sizing failed: {error:?}"),
     };
-    let Ok(buffer) = function.alloc_dma(bytes, DmaReach::Below4G) else {
+    let Ok(buffer) = function.alloc_dma(bytes + ADDRESS_DMA_BYTES, DmaReach::Below4G) else {
         panic!("xHCI self-test could not allocate command and scratchpad DMA");
     };
     let mut queue = match CommandQueue::prepare(registers, registers.len(), buffer) {
@@ -163,7 +163,13 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
         let [(_, first_type), (_, second_type)] = ports;
         let first = queue.enable_slot(first_type, POLLS)?;
         let second = queue.enable_slot(second_type, POLLS)?;
+        queue.wait_reset_recovery(10 * POLLS)?;
+        let first_address = queue.address_usb2_device(first, ports[0].0, POLLS)?;
         queue.disable_slot(first, POLLS)?;
+        let second_address = queue.address_usb2_device(second, ports[1].0, POLLS)?;
+        if first_address == 0 || second_address == 0 {
+            return Err(QueueError::BadCompletion);
+        }
         let reused = queue.enable_slot(first_type, POLLS)?;
         if reused != first {
             return Err(QueueError::BadCompletion);
@@ -191,6 +197,9 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
 
     assert_eq!(enabled, Ok(()), "xHCI could not enable DMA");
     assert_eq!(commands, Some(Ok(())), "xHCI command self-test failed");
+    crate::console::debug_print(format_args!(
+        "[xhci] USB 2 addressing verified: keyboard and mouse have device addresses\n"
+    ));
     crate::console::debug_print(format_args!(
         "[xhci] USB 2 resets verified: two enabled ports and matching status change events\n"
     ));
