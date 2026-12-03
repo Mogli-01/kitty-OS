@@ -10,8 +10,8 @@ use crate::arch::x86_64::pci::{
 use crate::mm::vmm::MmioRegion;
 use kitty_hal::RegisterBlock;
 use kitty_xhci::{
-    ADDRESS_DMA_BYTES, Capabilities, CommandQueue, Handoff, PortProtocols, QueueError,
-    command_queue_dma_bytes, halt_and_reset, scan_ports, take_ownership,
+    ADDRESS_DMA_BYTES, Capabilities, CommandQueue, Handoff, InterruptEndpoint, PortProtocols,
+    QueueError, command_queue_dma_bytes, halt_and_reset, scan_ports, take_ownership,
 };
 
 const POLLS: u32 = 1_000_000;
@@ -207,6 +207,9 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
     assert_eq!(enabled, Ok(()), "xHCI could not enable DMA");
     assert_eq!(commands, Some(Ok(())), "xHCI command self-test failed");
     crate::console::debug_print(format_args!(
+        "[xhci] USB interrupt endpoints verified: keyboard and mouse running\n"
+    ));
+    crate::console::debug_print(format_args!(
         "[xhci] USB HID selection verified: keyboard and mouse configuration and boot protocol\n"
     ));
     crate::console::debug_print(format_args!(
@@ -257,6 +260,20 @@ fn check_descriptors(
         if attempt == 5 {
             queue.select_configuration(slot, config.value(), POLLS)?;
             queue.select_boot_protocol(slot, interface.number, POLLS)?;
+            if interface.input.transactions != 1 {
+                return Err(QueueError::Unsupported);
+            }
+            queue.configure_interrupt_in(
+                slot,
+                InterruptEndpoint {
+                    address: interface.input.address,
+                    max_packet_bytes: interface.input.max_packet_bytes,
+                    interval: interface.input.interval,
+                },
+                POLLS,
+            )?;
+            #[cfg(feature = "selftest-usb-hid")]
+            check_reports(queue, slot, protocol)?;
         }
     }
     Ok(())
@@ -292,4 +309,79 @@ fn reset_check(registers: &MmioRegion) -> Capabilities {
         "xHCI reset left the configured slot enabled"
     );
     capabilities
+}
+
+#[cfg(feature = "selftest-usb-hid")]
+fn check_reports(
+    queue: &mut CommandQueue<'_, MmioRegion, crate::arch::x86_64::pci::claim::dma::DmaBuffer>,
+    slot: u8,
+    protocol: kitty_usb_hid::BootProtocol,
+) -> Result<(), QueueError> {
+    use kitty_usb_hid::{BootProtocol, Keyboard, MouseReport};
+    let mut buffer = [0; 64];
+    match protocol {
+        BootProtocol::Keyboard => {
+            let mut keyboard = Keyboard::default();
+            // Thirty-two transfers also exercise the Link TRB twice.
+            for round in 0..16 {
+                queue.submit_interrupt_read(slot)?;
+                crate::console::debug_print(format_args!(
+                    "[usb-hid-test] keyboard ready {round}\n"
+                ));
+                let bytes = wait_report(queue, slot, &mut buffer)?;
+                let changes = keyboard
+                    .update(&buffer[..bytes])
+                    .map_err(|_| QueueError::BadCompletion)?;
+                if !changes.pressed().eq([4]) || changes.released().next().is_some() {
+                    return Err(QueueError::BadCompletion);
+                }
+                queue.submit_interrupt_read(slot)?;
+                let bytes = wait_report(queue, slot, &mut buffer)?;
+                let changes = keyboard
+                    .update(&buffer[..bytes])
+                    .map_err(|_| QueueError::BadCompletion)?;
+                if !changes.released().eq([4]) || changes.pressed().next().is_some() {
+                    return Err(QueueError::BadCompletion);
+                }
+            }
+            crate::console::debug_print(format_args!(
+                "[usb-hid-test] keyboard verified: 16 presses and releases\n"
+            ));
+        }
+        BootProtocol::Mouse => {
+            for round in 0..6 {
+                for (step, expected) in [(0, (0, 7, 4)), (1, (1, 0, 0)), (2, (0, 0, 0))] {
+                    queue.submit_interrupt_read(slot)?;
+                    crate::console::debug_print(format_args!(
+                        "[usb-hid-test] mouse ready {round} {step}\n"
+                    ));
+                    let bytes = wait_report(queue, slot, &mut buffer)?;
+                    let report = MouseReport::decode(&buffer[..bytes])
+                        .map_err(|_| QueueError::BadCompletion)?;
+                    if (report.buttons, report.dx, report.dy) != expected {
+                        return Err(QueueError::BadCompletion);
+                    }
+                }
+            }
+            crate::console::debug_print(format_args!(
+                "[usb-hid-test] mouse verified: 6 moves, presses and releases\n"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "selftest-usb-hid")]
+fn wait_report(
+    queue: &mut CommandQueue<'_, MmioRegion, crate::arch::x86_64::pci::claim::dma::DmaBuffer>,
+    slot: u8,
+    buffer: &mut [u8],
+) -> Result<usize, QueueError> {
+    for _ in 0..50 * POLLS {
+        if let Some(bytes) = queue.poll_interrupt_read(slot, buffer)? {
+            return Ok(bytes);
+        }
+        core::hint::spin_loop();
+    }
+    Err(QueueError::CompletionTimeout)
 }

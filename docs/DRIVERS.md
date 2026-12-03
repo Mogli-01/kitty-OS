@@ -480,6 +480,29 @@ identificar teclado, rato e os endpoints interrupt IN.
 descritor e `select_boot_protocol` envia SET_PROTOCOL para a interface
 HID. Estes pedidos sem dados usam um estágio Status IN e verificam a
 conclusão do respetivo TRB. O teste QEMU seleciona a configuração e o
-protocolo boot do teclado e rato. A configuração dos endpoints interrupt
-e o início dos relatórios HID continuam pendentes.
+protocolo boot do teclado e rato.
 [Especificação xHCI 1.2, secção 4.3.4](https://cdrdv2-public.intel.com/625472/625472_xHCI_Rev1_2b.pdf#page=76)
+
+### Relatórios por interrupt IN
+
+`configure_interrupt_in` submete Configure Endpoint e verifica o estado
+Running publicado pelo controlador. Usa um anel de 16 entradas, uma das
+quais Link, e um buffer até 64 bytes dentro da concessão DMA existente.
+Intervalos de baixa/plena velocidade convertem frames para o expoente de
+microframes; alta velocidade usa bInterval − 1. Endpoints USB 3, hubs,
+pacotes maiores e transações múltiplas continuam sem suporte.
+
+`submit_interrupt_read` e `poll_interrupt_read` mantêm um único pedido
+pendente. NAK não é erro nem exige ressubmissão. Pacotes curtos devolvem
+só os bytes recebidos; conclusões que não correspondam ao pedido tornam
+a fila inutilizável até parar/resetar. Nenhum comando ou pedido de
+controlo pode consumir o evento enquanto o relatório está pendente.
+A memória só é recuperada após o teardown PCI existente.
+
+Com a fixture xHCI descrita acima, `cargo xtask test-usb-hid --release`
+(acrescentar `--bios` para BIOS) injeta 16 pressões e libertações de A e
+seis sequências de movimento e botão do rato pelo monitor QEMU.
+A feature `selftest-usb-hid` descodifica e valida os 50 relatórios no kernel,
+atravessa os limites dos anéis e verifica a libertação de DMA. O teste
+corre em BIOS e UEFI na CI release. A ligação permanente a INPUT e o
+ensaio em hardware físico continuam pendentes.

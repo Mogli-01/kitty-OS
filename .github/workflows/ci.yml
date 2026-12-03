@@ -337,9 +337,12 @@ jobs:
               --expect '[xhci] USB 2 addressing verified: keyboard and mouse have device addresses' \
               --expect '[xhci] USB device descriptor prefixes verified: keyboard and mouse, valid endpoint zero packet sizes' \
               --expect '[xhci] USB enumeration verified: complete device and HID configuration descriptors, control ring reused' \
+              --expect '[xhci] USB interrupt endpoints verified: keyboard and mouse running' \
               --expect '[xhci] USB HID selection verified: keyboard and mouse configuration and boot protocol' \
               --expect '[xhci] 48 No Op commands completed: command and event rings reused, DMA freed after reset' \
               --expect '[xhci] device slots verified: two enabled, one reused, both released'
+            KITTY_QEMU="$xhci_qemu" KITTY_XHCI_MSIX=off \
+              cargo xtask test-usb-hid "${flags[@]}"
             KITTY_QEMU="$xhci_qemu" KITTY_XHCI_MSIX=on \
               run_case xhci-protected-bar --features selftest-xhci-pci \
               --expect '[xhci] BAR0 refused because it contains MSI-X; bus mastering disabled'
@@ -692,6 +695,7 @@ jobs:
             build/serial-keyboard.log
             build/shell-tests/*/serial.log
             build/serial-mouse.log
+            build/serial-usb-hid.log
             build/uart-tests/*/serial.log
             build/initrd-tests/*/*.log
             build/ipc-tests/*/serial.log

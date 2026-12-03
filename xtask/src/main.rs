@@ -12,6 +12,7 @@
 //!   test-display [--release] [--bios]  exercise DISPLAY through a Ring 3 program
 //!   test-ipc [--release] [--bios]  exercise shared memory and channels in Ring 3
 //!   bench-boot [--release] [--bios]    sample time to the boot-complete serial line
+//!   test-usb-hid [--release] [--bios] check xHCI interrupt HID reports in QEMU
 //!   test-keyboard [--release] [--bios] check PS/2 key events through IRQ1 in QEMU
 //!   test-mouse [--release] [--bios]    check PS/2 mouse reports through IRQ12 in QEMU
 //!   bench-scheduler [--release] [--bios]   sample cooperative yield+switch TSC cycles
@@ -60,6 +61,7 @@ mod msix_layout_tests;
 mod shell_tests;
 mod signing;
 mod uart_tests;
+mod usb_tests;
 mod visual_test;
 
 /// Limine binary release we boot with. Pinned to an exact commit of the
@@ -217,6 +219,7 @@ fn main() -> ExitCode {
         "test-ipc" => ipc_tests::run(&opts),
         "bench-boot" => boot_bench::run(&opts),
         "test-keyboard" => input_tests::run(&opts, input_tests::KEYBOARD),
+        "test-usb-hid" => usb_tests::run(&opts),
         "test-mouse" => input_tests::run(&opts, input_tests::MOUSE),
         "bench-scheduler" => guest_bench::run(&opts, guest_bench::Measurement::Scheduler),
         "bench-syscall" => guest_bench::run(&opts, guest_bench::Measurement::Syscall),
@@ -237,7 +240,7 @@ fn main() -> ExitCode {
             eprintln!("       cargo xtask test-ipc [--release] [--bios] [--cpus N]");
             eprintln!("       cargo xtask bench-boot [--release] [--bios]");
             eprintln!(
-                "       cargo xtask <test-keyboard|test-mouse> [--release] [--bios] [--features a,b] [--expect text]"
+                "       cargo xtask <test-keyboard|test-mouse|test-usb-hid> [--release] [--bios] [--features a,b] [--expect text]"
             );
             eprintln!(
                 "       cargo xtask <bench-scheduler|bench-syscall> [--release] [--bios] [--cpus N]"

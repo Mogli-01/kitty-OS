@@ -1,6 +1,9 @@
 //! A single polled command and one event-ring segment.
 
 mod control;
+mod interrupt;
+
+pub use interrupt::InterruptEndpoint;
 
 use crate::reset::{
     CONTROLLER_FAULTS, HALTED, INTERRUPT_ENABLES, NOT_READY, RUN, halt, poll, read, write,
@@ -111,6 +114,7 @@ enum Command {
     DisableSlot(u8),
     AddressDevice { slot: u8, input: u64 },
     EvaluateContext { slot: u8, input: u64 },
+    ConfigureEndpoint { slot: u8, input: u64 },
 }
 
 impl Command {
@@ -119,6 +123,7 @@ impl Command {
             Self::NoOp => 23 << 10,
             Self::EnableSlot(slot_type) => (9 << 10) | (u32::from(slot_type) << 16),
             Self::DisableSlot(slot) => (10 << 10) | (u32::from(slot) << 24),
+            Self::ConfigureEndpoint { slot, .. } => (12 << 10) | (u32::from(slot) << 24),
             Self::EvaluateContext { slot, .. } => (13 << 10) | (u32::from(slot) << 24),
             Self::AddressDevice { slot, .. } => (11 << 10) | (u32::from(slot) << 24),
         }
@@ -149,6 +154,8 @@ pub struct CommandQueue<'a, R, M> {
     slot_limit: u8,
     active_slots: [bool; 256],
     addressed_slot: Option<u8>,
+    usb2_speed: Option<crate::Usb2Speed>,
+    interrupt: Option<interrupt::InterruptState>,
     descriptor_read: bool,
     packet_bytes: u16,
     descriptor_packet_bytes: u16,
@@ -236,6 +243,8 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             slot_limit: caps.max_slots,
             active_slots: [false; 256],
             addressed_slot: None,
+            usb2_speed: None,
+            interrupt: None,
             descriptor_read: false,
             packet_bytes: 0,
             descriptor_packet_bytes: 0,
@@ -302,7 +311,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
         port: u8,
         polls: u32,
     ) -> Result<u8, QueueError> {
-        if self.state != State::Running {
+        if self.state != State::Running || self.interrupt_pending() {
             return Err(QueueError::State);
         }
         if !self.active_slots[usize::from(slot)] || self.addressed_slot.is_some() {
@@ -383,6 +392,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             self.state = State::Unavailable;
             return Err(QueueError::BadCompletion);
         }
+        self.usb2_speed = Some(speed);
         self.packet_bytes = match speed {
             crate::Usb2Speed::High => 64,
             _ => 8,
@@ -394,7 +404,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
 
     /// Wait at least 10 ms after a USB 2 reset, measured in 125 us microframes.
     pub fn wait_reset_recovery(&self, polls: u32) -> Result<(), QueueError> {
-        if self.state != State::Running {
+        if self.state != State::Running || self.interrupt_pending() {
             return Err(QueueError::State);
         }
         let caps =
@@ -416,7 +426,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
     /// port. A successful reset still requires USB reset recovery time
     /// before the caller can address the device.
     pub fn reset_usb2_port(&mut self, port: u8, polls: u32) -> Result<PortStatus, QueueError> {
-        if self.state != State::Running {
+        if self.state != State::Running || self.interrupt_pending() {
             return Err(QueueError::State);
         }
         if !(1..=self.port_count).contains(&port) {
@@ -475,7 +485,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
     }
 
     fn submit(&mut self, request: Command, polls: u32) -> Result<u8, QueueError> {
-        if self.state != State::Running {
+        if self.state != State::Running || self.interrupt_pending() {
             return Err(QueueError::State);
         }
         self.state = State::Unavailable;
@@ -489,7 +499,9 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             fence(Ordering::Release);
         }
         let parameter = match request {
-            Command::AddressDevice { input, .. } | Command::EvaluateContext { input, .. } => input,
+            Command::AddressDevice { input, .. }
+            | Command::EvaluateContext { input, .. }
+            | Command::ConfigureEndpoint { input, .. } => input,
             _ => 0,
         };
         dma(self.memory.write64(command, parameter))?;
@@ -521,6 +533,8 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
                 if self.addressed_slot == Some(slot) {
                     self.addressed_slot = None;
                     self.descriptor_read = false;
+                    self.usb2_speed = None;
+                    self.interrupt = None;
                 }
                 dma(self
                     .memory
@@ -533,11 +547,11 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
                 self.addressed_slot = Some(slot);
                 Ok(slot)
             }
-            (Command::EvaluateContext { slot: expected, .. }, COMPLETION_SUCCESS)
-                if slot == expected && *active =>
-            {
-                Ok(slot)
-            }
+            (
+                Command::EvaluateContext { slot: expected, .. }
+                | Command::ConfigureEndpoint { slot: expected, .. },
+                COMPLETION_SUCCESS,
+            ) if slot == expected && *active => Ok(slot),
             _ => return Err(QueueError::BadCompletion),
         };
         self.state = State::Running;

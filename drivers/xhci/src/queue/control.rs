@@ -94,8 +94,8 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         self.control_request(slot, [0x21, 11, 0, 0, interface, 0, 0, 0], &mut [], polls)
     }
 
-    fn control_slot(&self, slot: u8) -> Result<(), QueueError> {
-        if self.state != State::Running {
+    pub(super) fn control_slot(&self, slot: u8) -> Result<(), QueueError> {
+        if self.state != State::Running || self.interrupt_pending() {
             return Err(QueueError::State);
         }
         if self.addressed_slot != Some(slot) {
