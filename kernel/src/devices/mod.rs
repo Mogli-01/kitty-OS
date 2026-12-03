@@ -34,6 +34,7 @@ mod splash;
 pub mod storage;
 #[cfg(any(
     feature = "selftest-ahci-storage",
+    feature = "selftest-nvme-storage",
     feature = "selftest-sector-storage",
     feature = "selftest-virtio-storage",
     feature = "selftest-virtio-persistent"

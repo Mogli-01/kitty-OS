@@ -74,8 +74,10 @@ fn run() -> Result<(), &'static str> {
     };
     #[cfg(feature = "selftest-nvme-read")]
     let mut read_queue = None;
-    #[cfg(feature = "selftest-nvme-read")]
+    #[cfg(all(feature = "selftest-nvme-read", not(feature = "selftest-nvme-storage")))]
     let mut native_bytes = 0;
+    #[cfg(feature = "selftest-nvme-storage")]
+    let mut header_copy = None;
     let tested = (|| {
         queue
             .configure(&registers, registers.len())
@@ -100,6 +102,11 @@ fn run() -> Result<(), &'static str> {
                     .identify_namespace(&registers, 1, &mut out, POLLS)
                     .map_err(|_| "Identify Namespace")?;
                 let geometry = Namespace::from_identify(&out).map_err(|_| "namespace geometry")?;
+                #[cfg(feature = "selftest-nvme-storage")]
+                if geometry.sector_bytes() != 512 {
+                    return Err("filesystem fixture geometry");
+                }
+                #[cfg(not(feature = "selftest-nvme-storage"))]
                 if !matches!(geometry.sector_bytes(), 512 | 4096)
                     || geometry.sector_count() * u64::from(geometry.sector_bytes())
                         != 2 * 1024 * 1024
@@ -111,7 +118,10 @@ fn run() -> Result<(), &'static str> {
         #[cfg(feature = "selftest-nvme-read")]
         {
             let geometry = Namespace::from_identify(&out).map_err(|_| "I/O geometry")?;
-            native_bytes = geometry.sector_bytes();
+            #[cfg(not(feature = "selftest-nvme-storage"))]
+            {
+                native_bytes = geometry.sector_bytes();
+            }
             let memory = read_memory.take().ok_or("I/O DMA missing")?;
             let data = match kitty_nvme::ReadQueue::new(memory, 1, geometry) {
                 Ok(data) => data,
@@ -125,7 +135,16 @@ fn run() -> Result<(), &'static str> {
             queue
                 .create_io_queues(&registers, data, POLLS)
                 .map_err(|_| "create I/O queues")?;
+            #[cfg(not(feature = "selftest-nvme-storage"))]
             verify_reads(data, &registers)?;
+            #[cfg(feature = "selftest-nvme-storage")]
+            {
+                header_copy = Some(super::storage_test::verify(SectorSource {
+                    queue: core::cell::RefCell::new(data),
+                    registers: &registers,
+                    geometry,
+                })?);
+            }
         }
         Ok(())
     })();
@@ -154,18 +173,30 @@ fn run() -> Result<(), &'static str> {
     {
         return Err("DMA teardown/retirement");
     }
+    #[cfg(feature = "selftest-nvme-storage")]
+    crate::console::debug_print(format_args!(
+        "[nvme] teardown verified: admin and I/O DMA freed\n"
+    ));
     tested?;
+    #[cfg(feature = "selftest-nvme-storage")]
+    if let Some(copy) = header_copy {
+        crate::console::debug_print(format_args!(
+            "[nvme] GPT/FAT32 read verified ({copy:?} GPT)\n"
+        ));
+    } else {
+        return Err("missing GPT verification");
+    }
     crate::console::debug_print(format_args!(
         "[nvme] admin verified: 40 Identify commands, SQ/CQ reused, namespace geometry, DMA freed after disable\n"
     ));
-    #[cfg(feature = "selftest-nvme-read")]
+    #[cfg(all(feature = "selftest-nvme-read", not(feature = "selftest-nvme-storage")))]
     crate::console::debug_print(format_args!(
         "[nvme] reads verified: 25 sectors, {native_bytes}-byte native LBA, rings reused, DMA freed after disable\n"
     ));
     Ok(())
 }
 
-#[cfg(feature = "selftest-nvme-read")]
+#[cfg(all(feature = "selftest-nvme-read", not(feature = "selftest-nvme-storage")))]
 fn verify_reads<M: kitty_hal::DmaMemory>(
     queue: &mut kitty_nvme::ReadQueue<M>,
     registers: &impl kitty_hal::RegisterBlock,
@@ -212,4 +243,43 @@ fn verify_reads<M: kitty_hal::DmaMemory>(
         return Err("last sector contents");
     }
     Ok(())
+}
+
+#[cfg(feature = "selftest-nvme-storage")]
+struct SectorSource<'a, M, R> {
+    queue: core::cell::RefCell<&'a mut kitty_nvme::ReadQueue<M>>,
+    registers: &'a R,
+    geometry: Namespace,
+}
+#[cfg(feature = "selftest-nvme-storage")]
+impl<M: kitty_hal::DmaMemory, R: kitty_hal::RegisterBlock> kitty_storage::ReadSectors
+    for SectorSource<'_, M, R>
+{
+    fn sector_bytes(&self) -> u32 {
+        self.geometry.sector_bytes()
+    }
+    fn sector_count(&self) -> u64 {
+        self.geometry.sector_count()
+    }
+    fn read_sectors(&self, first: u64, out: &mut [u8]) -> Result<(), kitty_storage::ReadError> {
+        let mut queue = self
+            .queue
+            .try_borrow_mut()
+            .map_err(|_| kitty_storage::ReadError)?;
+        let geometry = queue.geometry();
+        let bytes = geometry.sector_bytes() as usize;
+        if !out.len().is_multiple_of(bytes)
+            || first
+                .checked_add((out.len() / bytes) as u64)
+                .is_none_or(|end| end > geometry.sector_count())
+        {
+            return Err(kitty_storage::ReadError);
+        }
+        for (index, sector) in out.chunks_exact_mut(bytes).enumerate() {
+            queue
+                .read_sector(self.registers, first + index as u64, sector, POLLS)
+                .map_err(|_| kitty_storage::ReadError)?;
+        }
+        Ok(())
+    }
 }

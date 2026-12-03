@@ -366,6 +366,7 @@ jobs:
 
           cargo xtask test-nvme-admin "${flags[@]}"
           cargo xtask test-nvme-read "${flags[@]}"
+          cargo xtask test-nvme-storage "${flags[@]}"
 
           msix_disk="$RUNNER_TEMP/kitty-msix.img"
           python3 tests/storage/make_fixture.py --raw "$msix_disk"

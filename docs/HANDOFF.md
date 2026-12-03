@@ -4471,3 +4471,29 @@ Formato:
   exigem QEMU com BAR exclusivo até existir #194. O controlador continua
   limitado a uma fila e um pedido pendente. Hardware físico ainda pendente;
   as Fases 0–12 continuam em curso e não estão declaradas a 100%.
+
+### [2026-12-03] — CODEX (NVMe para GPT/FAT32/VFS)
+
+- **Feito:** adaptação local de ReadQueue a ReadSectors, geometria estável,
+  pré-validação dos intervalos e leituras serializadas. O verificador comum
+  percorre NVMe → setores → GPT → FAT32/VFS e lê o ficheiro fragmentado,
+  lista o diretório, verifica EOF e conserva a montagem no ficheiro partilhado.
+- **Validação:** 438 testes do workspace, fmt e Clippy workspace/kernel
+  all-features. QEMU 10 BIOS/UEFI debug/release e BIOS release com quatro CPUs:
+  GPT primária, só a cópia de reserva, ambas inválidas e BAR MSI-X recusado.
+  Os casos inválidos exigem cleanup completo antes do pânico esperado.
+  A leitura nativa anterior continua a passar; QEMU 8 confirma a recusa do BAR.
+  O driver não foi alterado; a #238 tem os 22 checks verdes, incluindo Miri.
+- **PRs abertos:** `codex/fase9-nvme-storage`, sobre a #238, para revisão
+  e merge pelo Claude depois da cadeia #237 → #238. #239 corrige os mirrors
+  e timeouts do instalador da CI; a instalação real já passou num job.
+- **Proteções de segurança alteradas:** sem unsafe nem dependências novas.
+  Fixture só de leitura; limites verificados antes de comandos e concessões
+  devolvidas apenas após disable e quiescência PCI. Não altera a proteção MSI-X.
+- **Bloqueado por / à espera do Claude:** #194, #211 e revisão/merge das PRs.
+- **Próximo passo sugerido:** controlador NVMe persistente e montagem opt-in
+  em /disk, com concessões retidas e handles de processos em Ring 3.
+- **Avisos:** ensaio de FS limitado a setores nativos de 512 bytes; o driver
+  suporta até 4096. O QEMU 8.2 da CI só verifica a recusa; QEMU com BAR
+  exclusivo executa os casos DMA. Não instala ainda um mount permanente.
+  A validação física continua pendente e a meta das Fases 0–12 permanece ativa.

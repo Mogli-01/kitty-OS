@@ -1563,6 +1563,23 @@ libertar **ambas** as concessões; manter em quarentena se isso falhar.
 Ainda não há montagem NVMe permanente. #194 continua necessário para
 BAR partilhado com MSI-X; o runner conserva o teste dessa recusa.
 
+### NVMe para GPT/FAT32 — INSTÁVEL
+
+`selftest-nvme-storage` inclui a fila de leitura e adapta-a a
+`kitty_storage::ReadSectors` através de um empréstimo exclusivo local.
+O adaptador guarda a geometria validada, pré-valida todo o intervalo com
+adição verificada e serializa os comandos com `try_borrow_mut`. Emite
+uma leitura por setor nativo. Leituras de vários setores podem ter saída
+parcial em erro, conforme ReadSectors; erros de tamanho/intervalo não emitem
+comandos. `SectorReader` fornece a vista de bytes para GPT/FAT32 e VFS.
+
+O autoteste usa o verificador comum dos discos virtio/AHCI: diretório,
+ficheiro fragmentado, leituras entre clusters, EOF e ficheiro partilhado
+que retém a montagem. O runner `test-nvme-storage` verifica as GPT primária
+e de reserva e recusa ambas inválidas, exigindo cleanup completo antes
+do pânico esperado. A fixture NVMe é só de leitura, com setores de 512 bytes.
+A integração ainda não cria um mount permanente nem handles em Ring 3.
+
 ### Fila AHCI só de leitura — INSTÁVEL
 
 `kitty_ahci::first_ata_port` lê o mapa das portas implementadas, o estado
