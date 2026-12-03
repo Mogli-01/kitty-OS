@@ -10,12 +10,14 @@
 use core::ops::Range;
 use kitty_hal::RegisterBlock;
 
+mod address;
 mod extended;
 mod legacy;
 mod ports;
 mod protocols;
 mod queue;
 mod reset;
+pub use address::{AddressContextError, Usb2Speed, write_usb2_address_context};
 pub use extended::ExtendedError;
 pub use legacy::{Handoff, HandoffError, take_ownership};
 pub use ports::{PortError, PortStatus, scan_ports};

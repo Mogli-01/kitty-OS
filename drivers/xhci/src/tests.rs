@@ -1,4 +1,6 @@
-use super::{Capabilities, Error};
+use super::{
+    AddressContextError, Capabilities, Error, PortStatus, Usb2Speed, write_usb2_address_context,
+};
 use kitty_hal::RegisterBlock;
 
 struct Header([u32; 8]);
@@ -34,6 +36,92 @@ fn header() -> Header {
         0x1000,      // Runtime registers.
         0,
     ])
+}
+
+#[test]
+fn encodes_an_address_context_and_preserves_bytes_outside_it() {
+    let mut caps = Capabilities::read(&header(), 0x2104).unwrap();
+    let port = PortStatus {
+        number: 7,
+        connected: true,
+        enabled: true,
+        speed_id: Some(5),
+    };
+    let mut context = [0xff; 2113];
+    assert_eq!(
+        write_usb2_address_context(&caps, port, Usb2Speed::Full, 0x0010_0200, &mut context),
+        Ok(1056)
+    );
+    let mut expected = [0; 1056];
+    expected[4] = 3;
+    expected[34..36].copy_from_slice(&[0x50, 0x08]);
+    expected[38] = 7;
+    expected[68..72].copy_from_slice(&[0x26, 0, 8, 0]);
+    expected[72..80].copy_from_slice(&0x0010_0201u64.to_le_bytes());
+    expected[80] = 8;
+    assert_eq!(context[..1056], expected);
+    assert!(context[1056..].iter().all(|&byte| byte == 0xff));
+
+    caps.context_bytes = 64;
+    assert_eq!(
+        write_usb2_address_context(&caps, port, Usb2Speed::High, 0x1_0010_0200, &mut context),
+        Ok(2112)
+    );
+    assert_eq!(&context[66..68], &[0x50, 0x08]);
+    assert_eq!(context[70], 7);
+    assert_eq!(&context[132..136], &[0x26, 0, 64, 0]);
+    assert_eq!(&context[136..144], &0x1_0010_0201u64.to_le_bytes());
+    assert_eq!(context[144], 8);
+    assert_eq!(context[2112], 0xff);
+}
+
+#[test]
+fn refuses_an_unusable_port_or_dma_range_before_changing_the_buffer() {
+    let mut caps = Capabilities::read(&header(), 0x2104).unwrap();
+    caps.supports_64_bit_addresses = false;
+    let port = PortStatus {
+        number: 1,
+        connected: true,
+        enabled: true,
+        speed_id: Some(2),
+    };
+    let mut context = [0xff; 1056];
+    for (port, ring, bytes, error) in [
+        (
+            PortStatus {
+                enabled: false,
+                ..port
+            },
+            0x1000,
+            1056,
+            AddressContextError::Port,
+        ),
+        (
+            PortStatus { number: 9, ..port },
+            0x1000,
+            1056,
+            AddressContextError::Port,
+        ),
+        (
+            PortStatus {
+                speed_id: Some(16),
+                ..port
+            },
+            0x1000,
+            1056,
+            AddressContextError::Port,
+        ),
+        (port, 0, 1056, AddressContextError::RingAddress),
+        (port, 0x1008, 1056, AddressContextError::RingAddress),
+        (port, 1 << 32, 1056, AddressContextError::RingAddress),
+        (port, 0x1000, 1055, AddressContextError::BufferTooSmall),
+    ] {
+        assert_eq!(
+            write_usb2_address_context(&caps, port, Usb2Speed::Low, ring, &mut context[..bytes]),
+            Err(error)
+        );
+        assert_eq!(context, [0xff; 1056]);
+    }
 }
 
 #[test]
