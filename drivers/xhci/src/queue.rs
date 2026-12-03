@@ -1,5 +1,7 @@
 //! A single polled command and one event-ring segment.
 
+mod control;
+
 use crate::reset::{
     CONTROLLER_FAULTS, HALTED, INTERRUPT_ENABLES, NOT_READY, RUN, halt, poll, read, write,
 };
@@ -108,6 +110,7 @@ enum Command {
     EnableSlot(u8),
     DisableSlot(u8),
     AddressDevice { slot: u8, input: u64 },
+    EvaluateContext { slot: u8, input: u64 },
 }
 
 impl Command {
@@ -116,6 +119,7 @@ impl Command {
             Self::NoOp => 23 << 10,
             Self::EnableSlot(slot_type) => (9 << 10) | (u32::from(slot_type) << 16),
             Self::DisableSlot(slot) => (10 << 10) | (u32::from(slot) << 24),
+            Self::EvaluateContext { slot, .. } => (13 << 10) | (u32::from(slot) << 24),
             Self::AddressDevice { slot, .. } => (11 << 10) | (u32::from(slot) << 24),
         }
     }
@@ -146,6 +150,10 @@ pub struct CommandQueue<'a, R, M> {
     active_slots: [bool; 256],
     addressed_slot: Option<u8>,
     descriptor_read: bool,
+    packet_bytes: u16,
+    descriptor_packet_bytes: u16,
+    transfer_index: u64,
+    transfer_cycle: u32,
     state: State,
 }
 
@@ -229,6 +237,10 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             active_slots: [false; 256],
             addressed_slot: None,
             descriptor_read: false,
+            packet_bytes: 0,
+            descriptor_packet_bytes: 0,
+            transfer_index: 0,
+            transfer_cycle: CYCLE,
             state: State::Prepared,
         })
     }
@@ -371,6 +383,12 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             self.state = State::Unavailable;
             return Err(QueueError::BadCompletion);
         }
+        self.packet_bytes = match speed {
+            crate::Usb2Speed::High => 64,
+            _ => 8,
+        };
+        self.transfer_index = 0;
+        self.transfer_cycle = CYCLE;
         Ok(address)
     }
 
@@ -391,84 +409,6 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             core::hint::spin_loop();
         }
         Err(QueueError::PortResetTimeout)
-    }
-
-    /// Fetch the initial eight bytes of the device descriptor over endpoint
-    /// zero. One request per addressed slot is supported by this initial ring.
-    pub fn device_descriptor_prefix(
-        &mut self,
-        slot: u8,
-        polls: u32,
-    ) -> Result<[u8; 8], QueueError> {
-        if self.state != State::Running {
-            return Err(QueueError::State);
-        }
-        if self.addressed_slot != Some(slot) || self.descriptor_read {
-            return Err(QueueError::InvalidSlot);
-        }
-        let input = command_queue_dma_bytes(self.io, self.window_bytes)?;
-        let ring = input + 6144;
-        let data = ring + 256;
-        self.state = State::Unavailable;
-        dma(self.memory.write64(data, 0))?;
-        // GET_DESCRIPTOR(Device), wLength=8, with immediate setup data.
-        dma(self
-            .memory
-            .write64(ring, u64::from_le_bytes([0x80, 6, 0, 1, 0, 0, 8, 0])))?;
-        dma(self.memory.write32(ring + 8, 8))?;
-        // Leave the first cycle clear until the whole request is published.
-        dma(self
-            .memory
-            .write32(ring + 12, (2 << 10) | (1 << 6) | (3 << 16)))?;
-        dma(self.memory.write64(ring + 16, self.device_base + data))?;
-        dma(self.memory.write32(ring + 24, 8))?;
-        dma(self
-            .memory
-            .write32(ring + 28, (3 << 10) | (1 << 16) | CYCLE))?;
-        dma(self.memory.write64(ring + 32, 0))?;
-        dma(self.memory.write32(ring + 40, 0))?;
-        // Status stage is OUT for an IN data request; request its completion.
-        dma(self.memory.write32(ring + 44, (4 << 10) | (1 << 5) | CYCLE))?;
-        fence(Ordering::Release);
-        dma(self
-            .memory
-            .write32(ring + 12, (2 << 10) | (1 << 6) | (3 << 16) | CYCLE))?;
-        fence(Ordering::SeqCst);
-        write(self.io, self.doorbell + u64::from(slot) * 4, 1)?;
-        for _ in 0..polls {
-            self.check_running()?;
-            let event = EVENT_RING + self.event_index * TRB_BYTES;
-            let control = dma(self.memory.read32(event + 12))?;
-            if control & CYCLE != self.event_cycle {
-                core::hint::spin_loop();
-                continue;
-            }
-            fence(Ordering::Acquire);
-            if (control >> 10) & 0x3f == 32 {
-                let result = dma(self.memory.read32(event + 8))?;
-                let pointer = dma(self.memory.read64(event))?;
-                if (control >> 24) as u8 != slot
-                    || (control >> 16) & 0x1f != 1
-                    || result != COMPLETION_SUCCESS << 24
-                    || pointer != self.device_base + ring + 32
-                {
-                    return Err(QueueError::BadCompletion);
-                }
-                self.consume_event()?;
-                let bytes = dma(self.memory.read64(data))?.to_le_bytes();
-                if bytes[0] != 18 || bytes[1] != 1 || !matches!(bytes[7], 8 | 16 | 32 | 64) {
-                    return Err(QueueError::BadCompletion);
-                }
-                self.descriptor_read = true;
-                self.state = State::Running;
-                return Ok(bytes);
-            }
-            match self.peek_event()? {
-                Some(Event::PortChange(port)) => self.save_port_change(port)?,
-                _ => return Err(QueueError::BadCompletion),
-            }
-        }
-        Err(QueueError::CompletionTimeout)
     }
 
     /// Reset a USB 2 root port whose connection has completed debounce.
@@ -549,7 +489,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             fence(Ordering::Release);
         }
         let parameter = match request {
-            Command::AddressDevice { input, .. } => input,
+            Command::AddressDevice { input, .. } | Command::EvaluateContext { input, .. } => input,
             _ => 0,
         };
         dma(self.memory.write64(command, parameter))?;
@@ -591,6 +531,11 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
                 if slot == expected && *active =>
             {
                 self.addressed_slot = Some(slot);
+                Ok(slot)
+            }
+            (Command::EvaluateContext { slot: expected, .. }, COMPLETION_SUCCESS)
+                if slot == expected && *active =>
+            {
                 Ok(slot)
             }
             _ => return Err(QueueError::BadCompletion),

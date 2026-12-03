@@ -66,6 +66,7 @@ dependencies = [
  "kitty-ps2",
  "kitty-storage",
  "kitty-uart",
+ "kitty-usb-hid",
  "kitty-vfs",
  "kitty-xhci",
  "limine",

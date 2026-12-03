@@ -4340,3 +4340,14 @@ Formato:
   leitura dos descritores do teclado e rato em QEMU BIOS e UEFI.
 - **Pendente** — atualizar o tamanho de pacote quando necessário,
   ler os descritores completos e configurar as interfaces HID.
+
+### [2026-12-03] — CODEX (descritores completos USB 2)
+
+- **Feito** — Evaluate Context para atualizar o tamanho de pacote,
+  descritores Device completos e conjuntos Configuration até 1024 bytes.
+  O anel reutiliza as entradas com ciclos e conserva a interface inicial.
+- **Validação** — testes host e Miri cobrem limites, erros e reutilização
+  dos anéis de transferência e eventos. QEMU BIOS e UEFI leem seis vezes
+  a configuração do teclado e rato e confirmam as interfaces HID.
+- **Pendente** — selecionar a configuração e o protocolo boot, configurar
+  os endpoints interrupt e entregar os relatórios ao INPUT.

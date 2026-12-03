@@ -73,6 +73,7 @@ struct Memory {
     address: u64,
     words: Vec<u64>,
     descriptor_response: Option<u64>,
+    descriptor_tail: Option<u64>,
 }
 
 impl Memory {
@@ -85,6 +86,7 @@ impl Memory {
             address,
             words: vec![u64::MAX; (bytes / 8) as usize],
             descriptor_response: None,
+            descriptor_tail: None,
         }
     }
 }
@@ -114,6 +116,9 @@ impl DmaMemory for Memory {
     fn read64(&self, offset: u64) -> Option<u64> {
         if offset == DMA_BYTES + 6400 && self.descriptor_response.is_some() {
             return self.descriptor_response;
+        }
+        if offset == DMA_BYTES + 6416 && self.descriptor_tail.is_some() {
+            return self.descriptor_tail;
         }
         self.words.get((offset / 8) as usize).copied()
     }
@@ -316,6 +321,107 @@ fn slot_exhaustion_preserves_command_order() {
     assert_eq!(queue.enable_slot(0, 1), Err(QueueError::NoSlots));
     completion(&mut queue, 1, 1);
     assert_eq!(queue.enable_slot(0, 1), Ok(1));
+}
+
+fn descriptor_completion(queue: &mut CommandQueue<'_, Controller, Memory>) {
+    let event = EVENT_RING + queue.event_index * TRB_BYTES;
+    let pointer = BASE + DMA_BYTES + 6144 + queue.transfer_index * TRB_BYTES + 32;
+    queue.memory.write64(event, pointer);
+    queue.memory.write32(event + 8, 1 << 24);
+    queue.memory.write32(
+        event + 12,
+        (1 << 24) | (1 << 16) | (32 << 10) | queue.event_cycle,
+    );
+}
+
+#[test]
+fn repeated_descriptors_cross_the_transfer_and_event_ring_boundaries() {
+    let controller = Controller::default();
+    let memory = Memory::with_len(BASE, DMA_BYTES + ADDRESS_DMA_BYTES);
+    let mut queue = match CommandQueue::prepare(&controller, WINDOW, memory) {
+        Ok(queue) => queue,
+        Err((_, error)) => panic!("queue setup failed: {error:?}"),
+    };
+    queue.start(1).unwrap();
+    queue.active_slots[1] = true;
+    queue.addressed_slot = Some(1);
+    queue.descriptor_read = true;
+    queue.packet_bytes = 8;
+    queue.descriptor_packet_bytes = 8;
+    queue.memory.descriptor_response = Some(u64::from_le_bytes([18, 1, 0, 2, 0, 0, 0, 8]));
+    queue.memory.descriptor_tail = Some(1 << 8);
+    for _ in 0..21 {
+        descriptor_completion(&mut queue);
+        assert_eq!(queue.device_descriptor(1, 1).unwrap()[17], 1);
+    }
+    assert_eq!(queue.transfer_index, 3);
+    assert_eq!(queue.transfer_cycle, 1);
+    assert_eq!(queue.event_index, 5);
+    assert_eq!(queue.event_cycle, 0);
+}
+
+#[test]
+fn evaluates_the_new_packet_size_before_fetching_a_complete_descriptor() {
+    let controller = Controller::default();
+    let memory = Memory::with_len(BASE, DMA_BYTES + ADDRESS_DMA_BYTES);
+    let mut queue = match CommandQueue::prepare(&controller, WINDOW, memory) {
+        Ok(queue) => queue,
+        Err((_, error)) => panic!("queue setup failed: {error:?}"),
+    };
+    queue.start(1).unwrap();
+    queue.active_slots[1] = true;
+    queue.addressed_slot = Some(1);
+    queue.descriptor_read = true;
+    queue.packet_bytes = 8;
+    queue.descriptor_packet_bytes = 64;
+    queue.memory.descriptor_response = Some(u64::from_le_bytes([18, 1, 0, 2, 0, 0, 0, 64]));
+    queue.memory.descriptor_tail = Some(1 << 8);
+    // Simulate the controller publishing the output endpoint's new size.
+    queue.memory.write32(DMA_BYTES + 4096 + 32 + 4, 64 << 16);
+    completion(&mut queue, 1, 1);
+    let event = EVENT_RING + TRB_BYTES;
+    queue.memory.write64(event, BASE + DMA_BYTES + 6144 + 32);
+    queue.memory.write32(event + 8, 1 << 24);
+    queue
+        .memory
+        .write32(event + 12, (1 << 24) | (1 << 16) | (32 << 10) | 1);
+    assert_eq!(queue.device_descriptor(1, 1).unwrap()[7], 64);
+    assert_eq!(queue.packet_bytes, 64);
+    assert_eq!(queue.memory.read32(DMA_BYTES + 4), Some(2));
+    assert_eq!(queue.memory.read32(DMA_BYTES + 64 + 4), Some(64 << 16));
+    assert_eq!(queue.memory.read32(12), Some((1 << 24) | (13 << 10) | 1));
+}
+
+#[test]
+fn a_short_configuration_buffer_does_not_receive_a_partial_descriptor_set() {
+    let controller = Controller::default();
+    let memory = Memory::with_len(BASE, DMA_BYTES + ADDRESS_DMA_BYTES);
+    let mut queue = match CommandQueue::prepare(&controller, WINDOW, memory) {
+        Ok(queue) => queue,
+        Err((_, error)) => panic!("queue setup failed: {error:?}"),
+    };
+    queue.start(1).unwrap();
+    queue.active_slots[1] = true;
+    queue.addressed_slot = Some(1);
+    queue.descriptor_read = true;
+    queue.packet_bytes = 8;
+    queue.descriptor_packet_bytes = 8;
+    queue.memory.descriptor_response = Some(u64::from_le_bytes([9, 2, 100, 0, 1, 1, 0, 0x80]));
+    descriptor_completion(&mut queue);
+    let mut output = [0xff; 99];
+    assert_eq!(
+        queue.configuration_descriptor(1, 0, &mut output, 1),
+        Err(QueueError::DmaMemory)
+    );
+    assert_eq!(output, [0xff; 99]);
+    assert!(matches!(queue.state, State::Running));
+    queue.memory.descriptor_response = Some(u64::from_le_bytes([9, 2, 1, 4, 1, 1, 0, 0x80]));
+    descriptor_completion(&mut queue);
+    assert_eq!(
+        queue.configuration_descriptor(1, 0, &mut output, 1),
+        Err(QueueError::BadCompletion)
+    );
+    assert!(matches!(queue.state, State::Unavailable));
 }
 
 #[test]

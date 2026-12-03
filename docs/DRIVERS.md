@@ -464,8 +464,16 @@ em BIOS e UEFI.
 de resposta através do endpoint zero. Publica os três estágios de
 controlo e só aceita o evento do estágio final para o slot e endpoint
 pedidos. Valida o tipo e comprimento do descritor e o tamanho de pacote.
-Este percurso permite um pedido por dispositivo endereçado. O teste
-em QEMU lê o teclado e o rato antes de libertar os slots. A atualização
-do tamanho de pacote e a leitura dos restantes descritores ficam para
-os passos seguintes.
+O primeiro pedido é feito uma vez por dispositivo endereçado.
+`device_descriptor` atualiza o tamanho de pacote com Evaluate Context
+quando necessário e lê os 18 bytes do descritor. `configuration_descriptor`
+lê o cabeçalho, verifica o comprimento anunciado e recebe o conjunto
+completo, até 1024 bytes. Uma janela de receção curta deixa o endpoint
+disponível para um novo pedido. Um resultado inválido exige teardown.
+
+O anel de controlo reutiliza as entradas e alterna o ciclo após o Link
+TRB. O teste QEMU repete seis vezes a leitura da configuração de cada
+periférico e entrega os bytes a `kitty_usb_hid::Configuration` para
+identificar teclado, rato e os endpoints interrupt IN. A seleção da
+configuração e o início dos relatórios HID continuam pendentes.
 [Especificação xHCI 1.2, secção 4.3.4](https://cdrdv2-public.intel.com/625472/625472_xHCI_Rev1_2b.pdf#page=76)
