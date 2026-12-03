@@ -454,9 +454,9 @@ e plena velocidade e 64 bytes em alta velocidade.
 
 `address_usb2_device` associa o contexto de saída à DCBAA, submete
 Address Device e verifica o estado e endereço publicados pelo controlador.
-Requer `ADDRESS_DMA_BYTES` adicionais na concessão da fila e retém um
-dispositivo de cada vez. A libertação do slot permite reutilizar os
-contextos. `wait_reset_recovery` espera pelo menos 80 microframes
+Retém até dois dispositivos. Cada um usa `ADDRESS_DMA_BYTES` adicionais e a
+libertação de um slot permite reutilizar só a sua região.
+`wait_reset_recovery` espera pelo menos 80 microframes
 antes do comando. O autoteste endereça o teclado e o rato sucessivamente,
 em BIOS e UEFI.
 
@@ -492,8 +492,8 @@ Intervalos de baixa/plena velocidade convertem frames para o expoente de
 microframes; alta velocidade usa bInterval − 1. Endpoints USB 3, hubs,
 pacotes maiores e transações múltiplas continuam sem suporte.
 
-`submit_interrupt_read` e `poll_interrupt_read` mantêm um único pedido
-pendente. NAK não é erro nem exige ressubmissão. Pacotes curtos devolvem
+`submit_interrupt_read` e `poll_interrupt_read` mantêm um pedido
+pendente por dispositivo. NAK não é erro nem exige ressubmissão. Pacotes curtos devolvem
 só os bytes recebidos; conclusões que não correspondam ao pedido tornam
 a fila inutilizável até parar/resetar. Nenhum comando ou pedido de
 controlo pode consumir o evento enquanto o relatório está pendente.
@@ -524,5 +524,23 @@ O ensaio QEMU passa os 50 relatórios pela integração, incluindo uma tecla mor
 seguida de E (`é`) e a cedilha (`ç`). Um grant INPUT temporário modela um leitor
 ativo; verifica eventos pendentes, ausência de perdas, consola isolada e limpeza
 quando o grant é largado. Não substitui o ensaio de leitura dos eventos USB em
-Ring 3 nem o serviço permanente. A fila ainda retém apenas um dispositivo de
-cada vez, e a receção simultânea de teclado e rato continua pendente.
+Ring 3 nem o serviço permanente. O transporte retém agora dois dispositivos e permite um pedido pendente
+por dispositivo. O serviço permanente continua pendente.
+
+### Dois dispositivos no mesmo xHCI
+
+A fila mantém estado de enumeração, contexto, anéis e dados separados para
+dois slots. A concessão mínima é `command_queue_dma_bytes + 2 * ADDRESS_DMA_BYTES`
+quando ambos forem usados. A capacidade esgotada e uma região DMA incompleta
+são recusadas antes de alterar o estado dos dispositivos existentes.
+
+Cada slot pode ter um pedido interrupt pendente, mas comandos e controlo
+continuam a exigir que todos os relatórios tenham terminado. O chamador deve
+percorrer os slots pendentes: um evento válido de outro slot fica no anel e
+faz `poll_interrupt_read` devolver `None`. Um evento que aponta para a região
+errada é sempre recusado. Disable Slot limpa apenas o estado desse dispositivo.
+
+O QEMU retém teclado e rato ao mesmo tempo, enumera ambos antes dos relatórios
+e mantém o pedido do rato pendente durante as 32 transferências do teclado.
+Os testes host/Miri alternam a ordem de conclusão durante 100 relatórios,
+com eventos e ciclos independentes, e verificam a recusa de DMA insuficiente.

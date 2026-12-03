@@ -14,7 +14,7 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         polls: u32,
     ) -> Result<[u8; 8], QueueError> {
         self.control_slot(slot)?;
-        if self.descriptor_read {
+        if self.device(slot)?.descriptor_read {
             return Err(QueueError::InvalidSlot);
         }
         let mut bytes = [0; 8];
@@ -23,8 +23,8 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
             self.state = State::Unavailable;
             return Err(QueueError::BadCompletion);
         }
-        self.descriptor_packet_bytes = u16::from(bytes[7]);
-        self.descriptor_read = true;
+        self.device_mut(slot)?.descriptor_packet_bytes = u16::from(bytes[7]);
+        self.device_mut(slot)?.descriptor_read = true;
         Ok(bytes)
     }
 
@@ -35,7 +35,7 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         self.get_descriptor(slot, 1, 0, &mut bytes, polls)?;
         if bytes[0] != 18
             || bytes[1] != 1
-            || u16::from(bytes[7]) != self.packet_bytes
+            || u16::from(bytes[7]) != self.device(slot)?.packet_bytes
             || bytes[17] == 0
         {
             self.state = State::Unavailable;
@@ -98,7 +98,7 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         if self.state != State::Running || self.interrupt_pending() {
             return Err(QueueError::State);
         }
-        if self.addressed_slot != Some(slot) {
+        if self.device(slot).is_err() {
             return Err(QueueError::InvalidSlot);
         }
         Ok(())
@@ -106,15 +106,15 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
 
     fn update_packet_size(&mut self, slot: u8, polls: u32) -> Result<(), QueueError> {
         self.control_slot(slot)?;
-        if !self.descriptor_read {
+        if !self.device(slot)?.descriptor_read {
             return Err(QueueError::State);
         }
-        if self.packet_bytes == self.descriptor_packet_bytes {
+        if self.device(slot)?.packet_bytes == self.device(slot)?.descriptor_packet_bytes {
             return Ok(());
         }
         let caps =
             Capabilities::read(self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
-        let input = command_queue_dma_bytes(self.io, self.window_bytes)?;
+        let input = self.device(slot)?.input;
         self.state = State::Unavailable;
         // Evaluate Context uses only Endpoint 0's Max Packet Size here.
         for offset in (0..33 * u64::from(caps.context_bytes)).step_by(8) {
@@ -123,7 +123,7 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         dma(self.memory.write32(input + 4, 2))?;
         dma(self.memory.write32(
             input + 2 * u64::from(caps.context_bytes) + 4,
-            u32::from(self.descriptor_packet_bytes) << 16,
+            u32::from(self.device(slot)?.descriptor_packet_bytes) << 16,
         ))?;
         fence(Ordering::Release);
         self.state = State::Running;
@@ -134,13 +134,15 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
             },
             polls,
         )?;
+        self.state = State::Unavailable;
         let output_endpoint = input + 4096 + u64::from(caps.context_bytes);
         let packet = dma(self.memory.read32(output_endpoint + 4))? >> 16;
-        if packet != u32::from(self.descriptor_packet_bytes) {
+        if packet != u32::from(self.device(slot)?.descriptor_packet_bytes) {
             self.state = State::Unavailable;
             return Err(QueueError::BadCompletion);
         }
-        self.packet_bytes = self.descriptor_packet_bytes;
+        self.device_mut(slot)?.packet_bytes = self.device(slot)?.descriptor_packet_bytes;
+        self.state = State::Running;
         Ok(())
     }
 
@@ -167,11 +169,11 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         if output.len() > MAX_DESCRIPTOR_BYTES {
             return Err(QueueError::DmaMemory);
         }
-        let input = command_queue_dma_bytes(self.io, self.window_bytes)?;
+        let input = self.device(slot)?.input;
         let ring_base = input + TRANSFER_RING_OFFSET;
-        let ring = ring_base + self.transfer_index * TRB_BYTES;
+        let ring = ring_base + self.device(slot)?.transfer_index * TRB_BYTES;
         let data = input + DATA_OFFSET;
-        let cycle = self.transfer_cycle;
+        let cycle = self.device(slot)?.transfer_cycle;
         self.state = State::Unavailable;
         for offset in (0..output.len().next_multiple_of(8)).step_by(8) {
             dma(self.memory.write64(data + offset as u64, 0))?;
@@ -201,7 +203,7 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         dma(self
             .memory
             .write32(status + 12, (4 << 10) | (1 << 5) | direction | cycle))?;
-        if self.transfer_index + 3 == LINK_INDEX {
+        if self.device(slot)?.transfer_index + 3 == LINK_INDEX {
             dma(self.memory.write32(
                 ring_base + LINK_INDEX * TRB_BYTES + 12,
                 LINK | TOGGLE_CYCLE | cycle,
@@ -235,10 +237,10 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
                     let word = dma(self.memory.read64(data + index as u64 * 8))?.to_le_bytes();
                     chunk.copy_from_slice(&word[..chunk.len()]);
                 }
-                self.transfer_index += 3;
-                if self.transfer_index == LINK_INDEX {
-                    self.transfer_index = 0;
-                    self.transfer_cycle ^= CYCLE;
+                self.device_mut(slot)?.transfer_index += 3;
+                if self.device(slot)?.transfer_index == LINK_INDEX {
+                    self.device_mut(slot)?.transfer_index = 0;
+                    self.device_mut(slot)?.transfer_cycle ^= CYCLE;
                 }
                 self.state = State::Running;
                 return Ok(());
