@@ -504,5 +504,25 @@ Com a fixture xHCI descrita acima, `cargo xtask test-usb-hid --release`
 seis sequências de movimento e botão do rato pelo monitor QEMU.
 A feature `selftest-usb-hid` descodifica e valida os 50 relatórios no kernel,
 atravessa os limites dos anéis e verifica a libertação de DMA. O teste
-corre em BIOS e UEFI na CI release. A ligação permanente a INPUT e o
+corre em BIOS e UEFI na CI release. O serviço permanente e o
 ensaio em hardware físico continuam pendentes.
+
+### Entrega USB HID a INPUT
+
+`KeyboardInput` traduz os usages para os mesmos `KeyCode` de INPUT, definidos
+no crate interno `kitty-ps2`. Modificadores são entregues antes das teclas,
+libertações antes de novas pressões. Usages ANSI/ISO que representam a mesma
+posição não provocam libertações falsas ou pressões duplicadas. O adaptador
+não cria repetições; o serviço terá de implementar a repetição por temporizador.
+
+`devices::usb_hid` (`usb-hid-input`) mantém o layout PT-PT por teclado, envia
+teclas e texto com `input::push_key`, e movimento/botões com `input::push`.
+Na desconexão liberta teclas e botões e limpa o estado do layout. Não escreve
+diretamente na consola. Y é alargado antes da inversão de sinal, incluindo -128.
+
+O ensaio QEMU passa os 50 relatórios pela integração, incluindo uma tecla morta
+seguida de E (`é`) e a cedilha (`ç`). Um grant INPUT temporário modela um leitor
+ativo; verifica eventos pendentes, ausência de perdas, consola isolada e limpeza
+quando o grant é largado. Não substitui o ensaio de leitura dos eventos USB em
+Ring 3 nem o serviço permanente. A fila ainda retém apenas um dispositivo de
+cada vez, e a receção simultânea de teclado e rato continua pendente.

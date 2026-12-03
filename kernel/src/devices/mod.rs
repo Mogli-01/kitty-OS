@@ -43,6 +43,8 @@ mod storage_test;
 ))]
 mod timer_probe;
 pub mod uart;
+#[cfg(feature = "usb-hid-input")]
+pub mod usb_hid;
 #[cfg(feature = "virtio-block")]
 pub mod virtio_block;
 #[cfg(all(

@@ -1218,6 +1218,21 @@ continuam marcadas como premidas.
 relativos nos primeiros três bytes de um relatório boot do rato. A
 conversão para códigos e coordenadas de INPUT pertence à integração.
 
+`kitty_usb_hid::KeyboardInput` converte os relatórios para `kitty_ps2::KeyEvent`,
+o vocabulário de posições físicas já usado por INPUT. `update(bytes, emit)`
+emite libertações antes de pressões, modificadores antes das restantes teclas,
+e funde usages que representam a mesma posição. Não repete eventos de teclas
+mantidas. Relatórios inválidos não emitem eventos nem alteram o estado.
+`reset(emit)` liberta as teclas mapeadas. Usages sem código conhecido são ignorados.
+
+A feature `usb-hid-input` expõe `devices::usb_hid::Keyboard`: guardar uma
+instância por interface, entregar relatórios a `report` e chamar `disconnect`
+na perda do dispositivo. O adaptador usa o layout PT-PT e `input::push_key`;
+o texto segue a política do núcleo. A desconexão limpa também os acentos
+pendentes. `mouse_report` usa `input::push`, converte Y para positivo para cima
+e `mouse_disconnect` liberta os botões. A feature só fornece a integração;
+a enumeração e o serviço permanente pertencem ao transporte.
+
 [Descritores HID 1.11, apêndice E](https://www.usb.org/sites/default/files/hid1_11.pdf#page=80).
 
 ### Enumeração USB 2 por xHCI (Fase 11) — INSTÁVEL
