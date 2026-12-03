@@ -335,8 +335,23 @@ em NSZE dá o limite dos endereços, também quando o aprovisionamento
 São aceites setores de 512, 1024, 2048 e 4096 bytes sem
 metadados nem informação de proteção. [Especificação NVM Command Set, figuras 114 e 176](https://nvmexpress.org/wp-content/uploads/NVM-Express-NVM-Command-Set-Specification-Revision-1.2-2025.08.01-Ratified.pdf)
 
-Os testes usam respostas sintéticas. A comunicação com o controlador
-depende do acesso aos seus registos através da posse PCI (#194).
+A fila administrativa possui SQ/CQ de oito entradas e uma página de
+Identify numa concessão de 12 KiB. Só há um comando pendente. Verifica
+fase, CID, SQID, SQHD e estado antes de copiar os 4096 bytes para o destino.
+Timeout, erro de DMA/MMIO ou conclusão inválida exige teardown; não se
+reutiliza uma fila com um comando possivelmente pendente. A saída fica
+intacta em erro. As filas de I/O e as leituras de setores continuam pendentes.
+
+`cargo xtask test-nvme-admin [--release] [--bios]` cria um disco sintético
+só de leitura de 2 MiB. Em QEMU com `msix-exclusive-bar`, executa quarenta
+Identify Controller/Namespace, confirma a geometria e reutilização dos
+anéis, desativa o controlador, devolve DMA e confirma a retirada PCI.
+Verifica separadamente a recusa do BAR partilhado, com bus mastering
+desligado. QEMU 8.2 não permite separar o BAR: o runner anuncia o caso
+DMA indisponível e verifica a recusa; os testes host/Miri correm na CI.
+Os quatro modos BIOS/UEFI debug/release são exercitados localmente em QEMU 10.
+Não contorna a proteção MSI-X; a integração do caso partilhado depende de #194.
+O teste é opt-in (`selftest-nvme-admin` e `qemu-exit`), sem alterar o arranque normal.
 
 ```sh
 cargo test -p kitty-nvme --locked

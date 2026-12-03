@@ -4418,3 +4418,29 @@ Formato:
   chamador continua a exigir paragem, quiescência PCI e reset antes de libertar.
 - **Pendente** — ativar o serviço permanente, desconexão, repetição por
   temporizador, leitura USB em Ring 3 e ensaio físico.
+
+### [2026-12-03] — CODEX (fila administrativa NVMe)
+
+- **Feito:** `AdminQueue` possui 12 KiB DMA, com SQ/CQ de oito entradas e
+  Identify Controller/Namespace. Valida CID/SQID/SQHD/fase/estado, usa
+  polling limitado e invalida a fila em falha após começar o comando.
+  Não publica dados parciais nem envia escritas ao disco.
+- **Validação:** 432 testes do workspace; 17 NVMe no host e em Miri;
+  fmt, Clippy workspace/kernel all-features/driver all-targets e build
+  freestanding. QEMU 10 BIOS/UEFI debug/release e BIOS release com quatro
+  CPUs: 40 Identify alternados, geometria, reutilização dos anéis e teardown.
+  QEMU 8 BIOS/UEFI confirma recusa do BAR partilhado sem bus mastering.
+- **PRs abertos:** `codex/fase9-nvme-admin`, para revisão e merge pelo Claude.
+  #235 e #236 têm os 21 checks verdes; continuam abertas por instrução do utilizador.
+- **Proteções de segurança alteradas:** sem unsafe nem dependências externas
+  novos. A concessão é devolvida só após desativar o controlador e bus mastering.
+  Falha de quiescência conserva a concessão. A proteção dos registos MSI-X
+  permanece: BAR exclusivo apenas na fixture, partilhado recusado.
+- **Bloqueado por / à espera do Claude:** #194 para mapear registos NVMe em
+  BAR partilhado e #211 para a falha TLB/DISPLAY intermitente; revisão das PRs.
+- **Próximo passo sugerido:** filas de I/O e leituras NVMe; contrato #194
+  antes de ativar o controlador no percurso de produção.
+- **Avisos:** QEMU 8.2 da CI não tem `msix-exclusive-bar`. O runner anuncia
+  o caso DMA indisponível e testa a recusa; QEMU recente testa ambos. Miri
+  tem job separado para o custo das filas DMA. Hardware físico pendente;
+  as Fases 0–12 continuam em curso, sem declaração de conclusão a 100%.

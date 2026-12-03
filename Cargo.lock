@@ -60,6 +60,7 @@ dependencies = [
  "kitty-crypto",
  "kitty-fat32",
  "kitty-hal",
+ "kitty-nvme",
  "kitty-pantufa",
  "kitty-pci",
  "kitty-pit",
@@ -75,6 +76,9 @@ dependencies = [
 [[package]]
 name = "kitty-nvme"
 version = "0.1.0"
+dependencies = [
+ "kitty-hal",
+]
 
 [[package]]
 name = "kitty-pantufa"

@@ -22,6 +22,8 @@ mod ahci_test;
 #[cfg(feature = "xapic")]
 mod apic;
 mod initrd;
+#[cfg(all(feature = "qemu-exit", feature = "selftest-nvme-admin"))]
+mod nvme_test;
 #[cfg(feature = "pantufa")]
 mod pantufa;
 mod pit;
@@ -110,6 +112,8 @@ pub fn init(_platform: &Platform<'_>) {
         };
         apic::init(madt);
     }
+    #[cfg(all(feature = "qemu-exit", feature = "selftest-nvme-admin"))]
+    nvme_test::check();
     init_scheduler_timer();
     ps2::init();
     uart::init();

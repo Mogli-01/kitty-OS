@@ -92,6 +92,7 @@ selftest-usb-hid = ["selftest-xhci-pci", "usb-hid-input"]
 selftest-xhci-pci = ["dep:kitty-xhci", "dep:kitty-usb-hid"]
 selftest-ahci-identify = ["selftest-pci-claim", "dep:kitty-ahci"]
 selftest-ahci-read = ["dep:kitty-ahci"]
+selftest-nvme-admin = ["dep:kitty-nvme"]
 selftest-ahci-storage = ["selftest-ahci-read", "dep:kitty-storage", "dep:kitty-fat32"]
 # Reads a GPT/FAT32 image from the initrd through logical sectors.
 selftest-sector-storage = ["dep:kitty-fat32", "dep:kitty-storage"]
@@ -125,3 +126,4 @@ kitty-usb-hid = { path = "../drivers/usb-hid", optional = true }
 kitty-vfs = { path = "../fs/vfs" }
 kitty-fat32 = { path = "../fs/fat32", optional = true }
 kitty-storage = { path = "../fs/storage", optional = true }
+kitty-nvme = { path = "../drivers/nvme", optional = true }

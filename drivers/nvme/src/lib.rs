@@ -5,6 +5,8 @@
 
 mod controller;
 pub use controller::{ControllerCapabilities, ControllerError, QueueDoorbells};
+mod admin;
+pub use admin::{ADMIN_DMA_BYTES, ADMIN_QUEUE_ENTRIES, AdminError, AdminQueue, disable};
 
 const IDENTIFY_BYTES: usize = 4096;
 const FORMAT_TABLE: usize = 128;
