@@ -340,7 +340,12 @@ Identify numa concessão de 12 KiB. Só há um comando pendente. Verifica
 fase, CID, SQID, SQHD e estado antes de copiar os 4096 bytes para o destino.
 Timeout, erro de DMA/MMIO ou conclusão inválida exige teardown; não se
 reutiliza uma fila com um comando possivelmente pendente. A saída fica
-intacta em erro. As filas de I/O e as leituras de setores continuam pendentes.
+intacta em erro. `create_io_queues` negoceia um par e cria CQ 1/SQ 1, com duas a oito
+entradas conforme CAP. `ReadQueue` possui outra concessão de 12 KiB e
+lê um setor nativo de cada vez, entre 512 e 4096 bytes. As duas filas
+usam o mesmo transporte de comandos e validação das conclusões. Erros
+parciais de criação exigem desativar o controlador e recuperar ambas as
+concessões. Ainda não há controlador NVMe persistente nem montagem VFS.
 
 `cargo xtask test-nvme-admin [--release] [--bios]` cria um disco sintético
 só de leitura de 2 MiB. Em QEMU com `msix-exclusive-bar`, executa quarenta
@@ -350,6 +355,13 @@ Verifica separadamente a recusa do BAR partilhado, com bus mastering
 desligado. QEMU 8.2 não permite separar o BAR: o runner anuncia o caso
 DMA indisponível e verifica a recusa; os testes host/Miri correm na CI.
 Os quatro modos BIOS/UEFI debug/release são exercitados localmente em QEMU 10.
+`cargo xtask test-nvme-read [--release] [--bios]` executa ainda leituras
+em fixtures de 512 e 4096 bytes por setor. Lê doze setores duas vezes,
+o último setor vazio e testa LBA/tamanho inválidos sem alterar a saída.
+Confirma a libertação das duas concessões após disable. Os testes host/Miri
+incluem LBA acima de 32 bits, capacidade mínima das filas, todos os quatro
+tamanhos nativos, falha de criação de CQ/SQ e recusa de conclusões da fila errada.
+
 Não contorna a proteção MSI-X; a integração do caso partilhado depende de #194.
 O teste é opt-in (`selftest-nvme-admin` e `qemu-exit`), sem alterar o arranque normal.
 
