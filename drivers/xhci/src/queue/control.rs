@@ -71,6 +71,29 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         Ok(bytes)
     }
 
+    /// Select a nonzero configuration value after inspecting its descriptors.
+    pub fn select_configuration(
+        &mut self,
+        slot: u8,
+        value: u8,
+        polls: u32,
+    ) -> Result<(), QueueError> {
+        if value == 0 {
+            return Err(QueueError::Unsupported);
+        }
+        self.control_request(slot, [0, 9, value, 0, 0, 0, 0, 0], &mut [], polls)
+    }
+
+    /// Select the HID boot protocol for a previously validated boot interface.
+    pub fn select_boot_protocol(
+        &mut self,
+        slot: u8,
+        interface: u8,
+        polls: u32,
+    ) -> Result<(), QueueError> {
+        self.control_request(slot, [0x21, 11, 0, 0, interface, 0, 0, 0], &mut [], polls)
+    }
+
     fn control_slot(&self, slot: u8) -> Result<(), QueueError> {
         if self.state != State::Running {
             return Err(QueueError::State);
@@ -129,8 +152,19 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         output: &mut [u8],
         polls: u32,
     ) -> Result<(), QueueError> {
+        let [low, high] = (output.len() as u16).to_le_bytes();
+        self.control_request(slot, [0x80, 6, index, kind, 0, 0, low, high], output, polls)
+    }
+
+    fn control_request(
+        &mut self,
+        slot: u8,
+        request: [u8; 8],
+        output: &mut [u8],
+        polls: u32,
+    ) -> Result<(), QueueError> {
         self.control_slot(slot)?;
-        if output.is_empty() || output.len() > MAX_DESCRIPTOR_BYTES {
+        if output.len() > MAX_DESCRIPTOR_BYTES {
             return Err(QueueError::DmaMemory);
         }
         let input = command_queue_dma_bytes(self.io, self.window_bytes)?;
@@ -142,22 +176,31 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         for offset in (0..output.len().next_multiple_of(8)).step_by(8) {
             dma(self.memory.write64(data + offset as u64, 0))?;
         }
-        let [low, high] = (output.len() as u16).to_le_bytes();
-        dma(self.memory.write64(
-            ring,
-            u64::from_le_bytes([0x80, 6, index, kind, 0, 0, low, high]),
-        ))?;
+        let has_data = !output.is_empty();
+        dma(self.memory.write64(ring, u64::from_le_bytes(request)))?;
         dma(self.memory.write32(ring + 8, 8))?;
-        let setup = (2 << 10) | (1 << 6) | (3 << 16);
+        let setup = (2 << 10) | (1 << 6) | if has_data { 3 << 16 } else { 0 };
         dma(self.memory.write32(ring + 12, setup | (cycle ^ CYCLE)))?;
-        dma(self.memory.write64(ring + 16, self.device_base + data))?;
-        dma(self.memory.write32(ring + 24, output.len() as u32))?;
+        let status_offset = if has_data { 32 } else { 16 };
+        if has_data {
+            dma(self.memory.write64(ring + 16, self.device_base + data))?;
+            dma(self.memory.write32(ring + 24, output.len() as u32))?;
+            dma(self
+                .memory
+                .write32(ring + 28, (3 << 10) | (1 << 16) | cycle))?;
+        } else {
+            // Pad the fixed three-entry reservation with a No Op Transfer TRB.
+            dma(self.memory.write64(ring + 32, 0))?;
+            dma(self.memory.write32(ring + 40, 0))?;
+            dma(self.memory.write32(ring + 44, (8 << 10) | cycle))?;
+        }
+        let status = ring + status_offset;
+        dma(self.memory.write64(status, 0))?;
+        dma(self.memory.write32(status + 8, 0))?;
+        let direction = if has_data { 0 } else { 1 << 16 };
         dma(self
             .memory
-            .write32(ring + 28, (3 << 10) | (1 << 16) | cycle))?;
-        dma(self.memory.write64(ring + 32, 0))?;
-        dma(self.memory.write32(ring + 40, 0))?;
-        dma(self.memory.write32(ring + 44, (4 << 10) | (1 << 5) | cycle))?;
+            .write32(status + 12, (4 << 10) | (1 << 5) | direction | cycle))?;
         if self.transfer_index + 3 == LINK_INDEX {
             dma(self.memory.write32(
                 ring_base + LINK_INDEX * TRB_BYTES + 12,
@@ -183,7 +226,7 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
                 if (control >> 24) as u8 != slot
                     || (control >> 16) & 0x1f != 1
                     || result != COMPLETION_SUCCESS << 24
-                    || pointer != self.device_base + ring + 32
+                    || pointer != self.device_base + status
                 {
                     return Err(QueueError::BadCompletion);
                 }

@@ -474,6 +474,12 @@ disponível para um novo pedido. Um resultado inválido exige teardown.
 O anel de controlo reutiliza as entradas e alterna o ciclo após o Link
 TRB. O teste QEMU repete seis vezes a leitura da configuração de cada
 periférico e entrega os bytes a `kitty_usb_hid::Configuration` para
-identificar teclado, rato e os endpoints interrupt IN. A seleção da
-configuração e o início dos relatórios HID continuam pendentes.
+identificar teclado, rato e os endpoints interrupt IN.
+
+`select_configuration` envia SET_CONFIGURATION com o valor validado no
+descritor e `select_boot_protocol` envia SET_PROTOCOL para a interface
+HID. Estes pedidos sem dados usam um estágio Status IN e verificam a
+conclusão do respetivo TRB. O teste QEMU seleciona a configuração e o
+protocolo boot do teclado e rato. A configuração dos endpoints interrupt
+e o início dos relatórios HID continuam pendentes.
 [Especificação xHCI 1.2, secção 4.3.4](https://cdrdv2-public.intel.com/625472/625472_xHCI_Rev1_2b.pdf#page=76)

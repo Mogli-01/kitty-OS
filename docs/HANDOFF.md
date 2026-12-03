@@ -4351,3 +4351,13 @@ Formato:
   a configuração do teclado e rato e confirmam as interfaces HID.
 - **Pendente** — selecionar a configuração e o protocolo boot, configurar
   os endpoints interrupt e entregar os relatórios ao INPUT.
+
+### [2026-12-03] — CODEX (seleção de configuração e protocolo HID)
+
+- **Feito** — SET_CONFIGURATION e SET_PROTOCOL boot sobre o anel de
+  controlo existente. Os pedidos sem dados usam Status IN e verificam
+  a conclusão antes de reutilizar as entradas.
+- **Validação** — 44 testes no host e em Miri, Clippy do workspace e
+  seleção da configuração e protocolo do teclado e rato em BIOS/UEFI.
+- **Pendente** — configurar endpoints interrupt, receber relatórios e
+  entregar eventos a INPUT.
