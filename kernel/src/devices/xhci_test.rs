@@ -166,9 +166,11 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
         queue.wait_reset_recovery(10 * POLLS)?;
         let first_address = queue.address_usb2_device(first, ports[0].0, POLLS)?;
         let first_descriptor = queue.device_descriptor_prefix(first, POLLS)?;
+        check_descriptors(&mut queue, first, kitty_usb_hid::BootProtocol::Keyboard)?;
         queue.disable_slot(first, POLLS)?;
         let second_address = queue.address_usb2_device(second, ports[1].0, POLLS)?;
         let second_descriptor = queue.device_descriptor_prefix(second, POLLS)?;
+        check_descriptors(&mut queue, second, kitty_usb_hid::BootProtocol::Mouse)?;
         if !matches!(first_descriptor[7], 8 | 16 | 32 | 64)
             || !matches!(second_descriptor[7], 8 | 16 | 32 | 64)
         {
@@ -205,6 +207,9 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
     assert_eq!(enabled, Ok(()), "xHCI could not enable DMA");
     assert_eq!(commands, Some(Ok(())), "xHCI command self-test failed");
     crate::console::debug_print(format_args!(
+        "[xhci] USB enumeration verified: complete device and HID configuration descriptors, control ring reused\n"
+    ));
+    crate::console::debug_print(format_args!(
         "[xhci] USB device descriptor prefixes verified: keyboard and mouse, valid endpoint zero packet sizes\n"
     ));
     crate::console::debug_print(format_args!(
@@ -219,6 +224,35 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
     crate::console::debug_print(format_args!(
         "[xhci] device slots verified: two enabled, one reused, both released\n"
     ));
+}
+
+fn check_descriptors(
+    queue: &mut CommandQueue<'_, MmioRegion, crate::arch::x86_64::pci::claim::dma::DmaBuffer>,
+    slot: u8,
+    protocol: kitty_usb_hid::BootProtocol,
+) -> Result<(), QueueError> {
+    let device = queue.device_descriptor(slot, POLLS)?;
+    if device[17] != 1 {
+        return Err(QueueError::BadCompletion);
+    }
+    let mut buffer = [0; 1024];
+    for _ in 0..6 {
+        let bytes = queue.configuration_descriptor(slot, 0, &mut buffer, POLLS)?;
+        let config = kitty_usb_hid::Configuration::parse(&buffer[..bytes])
+            .map_err(|_| QueueError::BadCompletion)?;
+        let interface = config
+            .boot_interfaces()
+            .next()
+            .ok_or(QueueError::BadCompletion)?
+            .map_err(|_| QueueError::BadCompletion)?;
+        if interface.protocol != protocol
+            || interface.alternate_setting != 0
+            || interface.input.address & 0x80 == 0
+        {
+            return Err(QueueError::BadCompletion);
+        }
+    }
+    Ok(())
 }
 
 fn reset_check(registers: &MmioRegion) -> Capabilities {

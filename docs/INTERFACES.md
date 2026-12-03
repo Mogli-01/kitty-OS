@@ -1220,6 +1220,19 @@ conversão para códigos e coordenadas de INPUT pertence à integração.
 
 [Descritores HID 1.11, apêndice E](https://www.usb.org/sites/default/files/hid1_11.pdf#page=80).
 
+### Enumeração USB 2 por xHCI (Fase 11) — INSTÁVEL
+
+Depois de Address Device, `device_descriptor_prefix` recebe oito bytes
+e guarda o tamanho anunciado pelo endpoint zero. `device_descriptor`
+aplica o tamanho através de Evaluate Context e lê o descritor completo.
+`configuration_descriptor(slot, index, buffer, polls)` recebe o conjunto
+de descritores da configuração indicada, até 1024 bytes, e devolve o
+comprimento. O chamador passa esses bytes ao parser HID. As operações
+usam a mesma concessão DMA e verificam slot, endpoint e TRB da conclusão.
+Uma falha de protocolo exige parar e reiniciar a fila antes de reutilizar
+a memória. Buffer de configuração curto devolve erro antes do pedido
+completo e conserva a fila utilizável.
+
 ### Ficheiros, ELF e `process_spawn` (Fase 6d) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/proc/{elf,fs,spawn}.rs`, D-064). Usa: CODEX (`/sbin/init`, shell, biblioteca de syscalls).
 - **O `/sbin/init`** é lido do initrd e arranca com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`), o handle `1` = DIR da raiz (`READ|EXEC|DUP|TRANSFER`) e o handle `2` = INPUT (`READ|TRANSFER`).
