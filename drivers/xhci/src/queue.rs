@@ -79,6 +79,8 @@ pub enum QueueError {
     InvalidSlotType,
     InvalidSlot,
     NoSlots,
+    DeviceCapacity,
+    PortInUse,
     Port(PortError),
     Protocol(ProtocolError),
     PortResetTimeout,
@@ -153,18 +155,62 @@ pub struct CommandQueue<'a, R, M> {
     port_changes: [bool; 256],
     slot_limit: u8,
     active_slots: [bool; 256],
-    addressed_slot: Option<u8>,
-    usb2_speed: Option<crate::Usb2Speed>,
+    devices: [Option<DeviceState>; 2],
+    state: State,
+}
+
+#[derive(Clone, Copy)]
+struct DeviceState {
+    slot: u8,
+    port: u8,
+    input: u64,
+    speed: crate::Usb2Speed,
     interrupt: Option<interrupt::InterruptState>,
     descriptor_read: bool,
     packet_bytes: u16,
     descriptor_packet_bytes: u16,
     transfer_index: u64,
     transfer_cycle: u32,
-    state: State,
+}
+
+impl DeviceState {
+    fn new(slot: u8, input: u64, speed: crate::Usb2Speed, port: u8) -> Self {
+        Self {
+            slot,
+            port,
+            input,
+            speed,
+            interrupt: None,
+            descriptor_read: false,
+            packet_bytes: if speed == crate::Usb2Speed::High {
+                64
+            } else {
+                8
+            },
+            descriptor_packet_bytes: 0,
+            transfer_index: 0,
+            transfer_cycle: CYCLE,
+        }
+    }
 }
 
 impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
+    fn device(&self, slot: u8) -> Result<&DeviceState, QueueError> {
+        self.devices
+            .iter()
+            .flatten()
+            .find(|device| device.slot == slot)
+            .ok_or(QueueError::InvalidSlot)
+    }
+
+    fn device_mut(&mut self, slot: u8) -> Result<&mut DeviceState, QueueError> {
+        self.devices
+            .iter_mut()
+            .flatten()
+            .find(|device| device.slot == slot)
+            .ok_or(QueueError::InvalidSlot)
+    }
+
     /// Configure an exclusively owned controller after full reset, with
     /// bus mastering disabled. Supply a contiguous, 4 KiB-aligned grant
     /// below 4 GiB sized using [`command_queue_dma_bytes`].
@@ -242,14 +288,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             port_changes: [false; 256],
             slot_limit: caps.max_slots,
             active_slots: [false; 256],
-            addressed_slot: None,
-            usb2_speed: None,
-            interrupt: None,
-            descriptor_read: false,
-            packet_bytes: 0,
-            descriptor_packet_bytes: 0,
-            transfer_index: 0,
-            transfer_cycle: CYCLE,
+            devices: [None; 2],
             state: State::Prepared,
         })
     }
@@ -303,8 +342,8 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
 
     /// Address one directly connected USB 2 device after reset recovery.
     /// Append ADDRESS_DMA_BYTES to the grant sized by command_queue_dma_bytes.
-    /// Only one device context can be retained at a time. Disable its slot
-    /// before addressing another device. A command failure requires teardown.
+    /// Up to two devices can be retained, each requiring ADDRESS_DMA_BYTES
+    /// after the command grant. A command failure requires teardown.
     pub fn address_usb2_device(
         &mut self,
         slot: u8,
@@ -314,11 +353,19 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
         if self.state != State::Running || self.interrupt_pending() {
             return Err(QueueError::State);
         }
-        if !self.active_slots[usize::from(slot)] || self.addressed_slot.is_some() {
+        if !self.active_slots[usize::from(slot)] || self.device(slot).is_ok() {
             return Err(QueueError::InvalidSlot);
         }
         if !(1..=self.port_count).contains(&port) {
             return Err(PortError::InvalidNumber.into());
+        }
+        if self
+            .devices
+            .iter()
+            .flatten()
+            .any(|device| device.port == port)
+        {
+            return Err(QueueError::PortInUse);
         }
         let protocols =
             PortProtocols::read(self.io, self.window_bytes).map_err(QueueError::Protocol)?;
@@ -335,7 +382,13 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             .ok_or(PortError::UnsupportedProtocol)?;
         let caps =
             Capabilities::read(self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
-        let input = command_queue_dma_bytes(self.io, self.window_bytes)?;
+        let index = self
+            .devices
+            .iter()
+            .position(Option::is_none)
+            .ok_or(QueueError::DeviceCapacity)?;
+        let input =
+            command_queue_dma_bytes(self.io, self.window_bytes)? + index as u64 * ADDRESS_DMA_BYTES;
         let end = input + ADDRESS_DMA_BYTES;
         if self.memory.len() < end
             || self.device_base > (1u64 << 32) - end
@@ -386,19 +439,15 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             polls,
         )?;
         // The controller writes the output slot context before completion.
+        self.state = State::Unavailable;
         let state = dma(self.memory.read32(output + 12))?;
         let address = (state & 0xff) as u8;
         if (state >> 27) & 0x1f != 2 || !(1..=127).contains(&address) {
             self.state = State::Unavailable;
             return Err(QueueError::BadCompletion);
         }
-        self.usb2_speed = Some(speed);
-        self.packet_bytes = match speed {
-            crate::Usb2Speed::High => 64,
-            _ => 8,
-        };
-        self.transfer_index = 0;
-        self.transfer_cycle = CYCLE;
+        self.devices[index] = Some(DeviceState::new(slot, input, speed, port));
+        self.state = State::Running;
         Ok(address)
     }
 
@@ -431,6 +480,14 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
         }
         if !(1..=self.port_count).contains(&port) {
             return Err(PortError::InvalidNumber.into());
+        }
+        if self
+            .devices
+            .iter()
+            .flatten()
+            .any(|device| device.port == port)
+        {
+            return Err(QueueError::PortInUse);
         }
         let protocols =
             PortProtocols::read(self.io, self.window_bytes).map_err(QueueError::Protocol)?;
@@ -530,11 +587,10 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             (Command::EnableSlot(_), COMPLETION_NO_SLOTS) if slot == 0 => Err(QueueError::NoSlots),
             (Command::DisableSlot(expected), COMPLETION_SUCCESS) if slot == expected => {
                 *active = false;
-                if self.addressed_slot == Some(slot) {
-                    self.addressed_slot = None;
-                    self.descriptor_read = false;
-                    self.usb2_speed = None;
-                    self.interrupt = None;
+                for device in &mut self.devices {
+                    if device.as_ref().is_some_and(|device| device.slot == slot) {
+                        *device = None;
+                    }
                 }
                 dma(self
                     .memory
@@ -544,7 +600,6 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             (Command::AddressDevice { slot: expected, .. }, COMPLETION_SUCCESS)
                 if slot == expected && *active =>
             {
-                self.addressed_slot = Some(slot);
                 Ok(slot)
             }
             (

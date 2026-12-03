@@ -4391,3 +4391,17 @@ Formato:
 - **Pendente** — serviço permanente, vários dispositivos simultâneos,
   leitura USB em Ring 3, repetição por temporizador e ensaio físico.
   #194 e #211 continuam em áreas do núcleo.
+
+### [2026-12-03] — CODEX (dois dispositivos e pedidos interrupt simultâneos)
+
+- **Feito** — até dois contextos USB 2, com estado, anéis e dados separados.
+  Um pedido interrupt por dispositivo pode estar pendente. Eventos válidos
+  de outro slot são preservados e verificados; comandos continuam serializados.
+- **Validação** — QEMU BIOS/UEFI retém teclado e rato e recebe os relatórios
+  do teclado enquanto o pedido do rato está pendente. Testes host/Miri
+  alternam 100 conclusões e recusam cruzamento de ponteiros e DMA insuficiente.
+- **Proteções** — região completa exigida antes do endereçamento, contexto
+  devolvido apenas após Disable Slot e erro de leitura de contexto torna
+  a fila inutilizável até teardown. Sem unsafe nem dependências novos.
+- **Pendente** — serviço permanente com polling de todos os slots,
+  desconexão, repetição por temporizador, Ring 3 USB e ensaio físico.

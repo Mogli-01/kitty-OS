@@ -16,6 +16,7 @@ pub struct InterruptEndpoint {
     pub interval: u8,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct InterruptState {
     pub(super) endpoint: u8,
     packet_bytes: u16,
@@ -51,7 +52,10 @@ impl InterruptEndpoint {
 
 impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
     pub(super) fn interrupt_pending(&self) -> bool {
-        self.interrupt.as_ref().is_some_and(|state| state.pending)
+        self.devices
+            .iter()
+            .flatten()
+            .any(|device| device.interrupt.is_some_and(|state| state.pending))
     }
 
     /// Add one interrupt IN endpoint after SET_CONFIGURATION and SET_PROTOCOL.
@@ -64,15 +68,15 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         polls: u32,
     ) -> Result<(), QueueError> {
         self.control_slot(slot)?;
-        if self.interrupt.is_some() {
+        if self.device(slot)?.interrupt.is_some() {
             return Err(QueueError::State);
         }
-        let speed = self.usb2_speed.ok_or(QueueError::State)?;
+        let speed = self.device(slot)?.speed;
         let (endpoint, interval) = descriptor.context(speed)?;
         let caps =
             Capabilities::read(self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
         let stride = u64::from(caps.context_bytes);
-        let input = command_queue_dma_bytes(self.io, self.window_bytes)?;
+        let input = self.device(slot)?.input;
         let output = input + 4096;
         let ring = input + RING_OFFSET;
         self.state = State::Unavailable;
@@ -124,7 +128,7 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
             return Err(QueueError::BadCompletion);
         }
         self.state = State::Running;
-        self.interrupt = Some(InterruptState {
+        self.device_mut(slot)?.interrupt = Some(InterruptState {
             endpoint,
             packet_bytes: descriptor.max_packet_bytes,
             index: 0,
@@ -135,14 +139,22 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
     }
 
     /// Queue one report of up to the configured endpoint's maximum packet size.
-    /// Poll it to completion before commands, control requests or another read.
+    /// One read per device may be pending. Complete all reads before commands
+    /// or control requests; another device may submit a read concurrently.
     /// A device NAK leaves the request pending. Stop/reset also cancels it safely.
     pub fn submit_interrupt_read(&mut self, slot: u8) -> Result<(), QueueError> {
-        self.control_slot(slot)?;
-        let state = self.interrupt.as_ref().ok_or(QueueError::State)?;
+        if self.state != State::Running {
+            return Err(QueueError::State);
+        }
+        let state = self
+            .device(slot)?
+            .interrupt
+            .as_ref()
+            .filter(|state| !state.pending)
+            .ok_or(QueueError::State)?;
         let (index, cycle, packet, endpoint) =
             (state.index, state.cycle, state.packet_bytes, state.endpoint);
-        let input = command_queue_dma_bytes(self.io, self.window_bytes)?;
+        let input = self.device(slot)?.input;
         let ring_base = input + RING_OFFSET;
         let trb = ring_base + index * TRB_BYTES;
         self.state = State::Unavailable;
@@ -170,14 +182,15 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
             self.doorbell + u64::from(slot) * 4,
             u32::from(endpoint),
         )?;
-        if let Some(state) = self.interrupt.as_mut() {
+        if let Some(state) = self.device_mut(slot)?.interrupt.as_mut() {
             state.pending = true;
         }
         self.state = State::Running;
         Ok(())
     }
 
-    /// Return None while the device has no report. The output buffer must fit
+    /// Poll every pending slot: None also leaves another slot's valid event
+    /// queued for its caller. The output buffer must fit
     /// max_packet_bytes. Only the completed bytes are copied, including short
     /// packets; invalid completions make the queue unavailable until teardown.
     pub fn poll_interrupt_read(
@@ -188,15 +201,13 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         if self.state != State::Running {
             return Err(QueueError::State);
         }
-        if self.addressed_slot != Some(slot) {
-            return Err(QueueError::InvalidSlot);
-        }
         let state = self
+            .device(slot)?
             .interrupt
             .as_ref()
             .filter(|state| state.pending)
             .ok_or(QueueError::State)?;
-        let (index, endpoint, packet) = (state.index, state.endpoint, state.packet_bytes);
+        let packet = state.packet_bytes;
         if output.len() < usize::from(packet) {
             return Err(QueueError::DmaMemory);
         }
@@ -219,29 +230,44 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
                     _ => return Err(QueueError::BadCompletion),
                 }
             }
-            let input = command_queue_dma_bytes(self.io, self.window_bytes)?;
-            let expected = self.device_base + input + RING_OFFSET + index * TRB_BYTES;
+            let event_slot = (control >> 24) as u8;
+            let device = self
+                .device(event_slot)
+                .map_err(|_| QueueError::BadCompletion)?;
+            let pending = device
+                .interrupt
+                .as_ref()
+                .filter(|state| state.pending)
+                .ok_or(QueueError::BadCompletion)?;
+            let expected =
+                self.device_base + device.input + RING_OFFSET + pending.index * TRB_BYTES;
             let result = dma(self.memory.read32(event + 8))?;
             let residual = result & 0xff_ffff;
             let code = result >> 24;
-            if (control >> 24) as u8 != slot
-                || (control >> 16) & 0x1f != u32::from(endpoint)
+            if (control >> 16) & 0x1f != u32::from(pending.endpoint)
                 || control & (1 << 2) != 0
                 || dma(self.memory.read64(event))? != expected
-                || residual > u32::from(packet)
+                || residual > u32::from(pending.packet_bytes)
                 || !matches!(code, 1 | 13)
                 || (code == 1 && residual != 0)
             {
                 return Err(QueueError::BadCompletion);
             }
-            let bytes = usize::from(packet) - residual as usize;
+            // Leave a valid completion for the other pending device at the
+            // head of the event ring. The caller polls each pending slot.
+            if event_slot != slot {
+                self.state = State::Running;
+                return Ok(None);
+            }
+            let input = device.input;
+            let bytes = usize::from(pending.packet_bytes) - residual as usize;
             for (index, chunk) in output[..bytes].chunks_mut(8).enumerate() {
                 let word =
                     dma(self.memory.read64(input + DATA_OFFSET + index as u64 * 8))?.to_le_bytes();
                 chunk.copy_from_slice(&word[..chunk.len()]);
             }
             self.consume_event()?;
-            if let Some(state) = self.interrupt.as_mut() {
+            if let Some(state) = self.device_mut(slot)?.interrupt.as_mut() {
                 state.pending = false;
                 state.index += 1;
                 if state.index == LINK_INDEX {

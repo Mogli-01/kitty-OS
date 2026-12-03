@@ -335,14 +335,14 @@ fn configuration_and_boot_protocol_use_status_only_control_requests() {
     };
     queue.start(1).unwrap();
     queue.active_slots[1] = true;
-    queue.addressed_slot = Some(1);
+    queue.devices[0] = Some(DeviceState::new(1, DMA_BYTES, crate::Usb2Speed::Full, 1));
     assert_eq!(
         queue.select_configuration(1, 0, 1),
         Err(QueueError::Unsupported)
     );
     for (request, expected) in [(0, 0x0000_0000_0003_0900u64), (1, 0x0000_0007_0000_0b21)] {
         let event = EVENT_RING + queue.event_index * TRB_BYTES;
-        let ring = DMA_BYTES + 6144 + queue.transfer_index * TRB_BYTES;
+        let ring = DMA_BYTES + 6144 + queue.device_mut(1).unwrap().transfer_index * TRB_BYTES;
         queue.memory.write64(event, BASE + ring + 16);
         queue.memory.write32(event + 8, 1 << 24);
         queue.memory.write32(
@@ -370,7 +370,8 @@ fn configuration_and_boot_protocol_use_status_only_control_requests() {
 
 fn descriptor_completion(queue: &mut CommandQueue<'_, Controller, Memory>) {
     let event = EVENT_RING + queue.event_index * TRB_BYTES;
-    let pointer = BASE + DMA_BYTES + 6144 + queue.transfer_index * TRB_BYTES + 32;
+    let pointer =
+        BASE + DMA_BYTES + 6144 + queue.device_mut(1).unwrap().transfer_index * TRB_BYTES + 32;
     queue.memory.write64(event, pointer);
     queue.memory.write32(event + 8, 1 << 24);
     queue.memory.write32(
@@ -389,18 +390,18 @@ fn repeated_descriptors_cross_the_transfer_and_event_ring_boundaries() {
     };
     queue.start(1).unwrap();
     queue.active_slots[1] = true;
-    queue.addressed_slot = Some(1);
-    queue.descriptor_read = true;
-    queue.packet_bytes = 8;
-    queue.descriptor_packet_bytes = 8;
+    queue.devices[0] = Some(DeviceState::new(1, DMA_BYTES, crate::Usb2Speed::Full, 1));
+    queue.device_mut(1).unwrap().descriptor_read = true;
+    queue.device_mut(1).unwrap().packet_bytes = 8;
+    queue.device_mut(1).unwrap().descriptor_packet_bytes = 8;
     queue.memory.descriptor_response = Some(u64::from_le_bytes([18, 1, 0, 2, 0, 0, 0, 8]));
     queue.memory.descriptor_tail = Some(1 << 8);
     for _ in 0..21 {
         descriptor_completion(&mut queue);
         assert_eq!(queue.device_descriptor(1, 1).unwrap()[17], 1);
     }
-    assert_eq!(queue.transfer_index, 3);
-    assert_eq!(queue.transfer_cycle, 1);
+    assert_eq!(queue.device_mut(1).unwrap().transfer_index, 3);
+    assert_eq!(queue.device_mut(1).unwrap().transfer_cycle, 1);
     assert_eq!(queue.event_index, 5);
     assert_eq!(queue.event_cycle, 0);
 }
@@ -415,10 +416,10 @@ fn evaluates_the_new_packet_size_before_fetching_a_complete_descriptor() {
     };
     queue.start(1).unwrap();
     queue.active_slots[1] = true;
-    queue.addressed_slot = Some(1);
-    queue.descriptor_read = true;
-    queue.packet_bytes = 8;
-    queue.descriptor_packet_bytes = 64;
+    queue.devices[0] = Some(DeviceState::new(1, DMA_BYTES, crate::Usb2Speed::Full, 1));
+    queue.device_mut(1).unwrap().descriptor_read = true;
+    queue.device_mut(1).unwrap().packet_bytes = 8;
+    queue.device_mut(1).unwrap().descriptor_packet_bytes = 64;
     queue.memory.descriptor_response = Some(u64::from_le_bytes([18, 1, 0, 2, 0, 0, 0, 64]));
     queue.memory.descriptor_tail = Some(1 << 8);
     // Simulate the controller publishing the output endpoint's new size.
@@ -431,7 +432,7 @@ fn evaluates_the_new_packet_size_before_fetching_a_complete_descriptor() {
         .memory
         .write32(event + 12, (1 << 24) | (1 << 16) | (32 << 10) | 1);
     assert_eq!(queue.device_descriptor(1, 1).unwrap()[7], 64);
-    assert_eq!(queue.packet_bytes, 64);
+    assert_eq!(queue.device_mut(1).unwrap().packet_bytes, 64);
     assert_eq!(queue.memory.read32(DMA_BYTES + 4), Some(2));
     assert_eq!(queue.memory.read32(DMA_BYTES + 64 + 4), Some(64 << 16));
     assert_eq!(queue.memory.read32(12), Some((1 << 24) | (13 << 10) | 1));
@@ -447,10 +448,10 @@ fn a_short_configuration_buffer_does_not_receive_a_partial_descriptor_set() {
     };
     queue.start(1).unwrap();
     queue.active_slots[1] = true;
-    queue.addressed_slot = Some(1);
-    queue.descriptor_read = true;
-    queue.packet_bytes = 8;
-    queue.descriptor_packet_bytes = 8;
+    queue.devices[0] = Some(DeviceState::new(1, DMA_BYTES, crate::Usb2Speed::Full, 1));
+    queue.device_mut(1).unwrap().descriptor_read = true;
+    queue.device_mut(1).unwrap().packet_bytes = 8;
+    queue.device_mut(1).unwrap().descriptor_packet_bytes = 8;
     queue.memory.descriptor_response = Some(u64::from_le_bytes([9, 2, 100, 0, 1, 1, 0, 0x80]));
     descriptor_completion(&mut queue);
     let mut output = [0xff; 99];
@@ -486,7 +487,7 @@ fn descriptor_completion_must_match_the_status_trb_and_slot() {
         };
         queue.start(1).unwrap();
         queue.active_slots[1] = true;
-        queue.addressed_slot = Some(1);
+        queue.devices[0] = Some(DeviceState::new(1, DMA_BYTES, crate::Usb2Speed::Full, 1));
         let mut descriptor = response;
         descriptor[1] = descriptor_type;
         queue.memory.descriptor_response = Some(u64::from_le_bytes(descriptor));
@@ -535,11 +536,11 @@ fn address_command_parameters_and_slot_lifetime_are_preserved() {
     );
     assert_eq!(queue.memory.read64(16), Some(BASE + 4096));
     assert_eq!(queue.memory.read32(28), Some((3 << 24) | (11 << 10) | 1));
-    assert_eq!(queue.addressed_slot, Some(3));
+    queue.devices[0] = Some(DeviceState::new(3, DMA_BYTES, crate::Usb2Speed::Full, 3));
     completion(&mut queue, 1, 3);
     assert_eq!(queue.disable_slot(3, 1), Ok(()));
     assert_eq!(queue.memory.read64(32), Some(0));
-    assert_eq!(queue.addressed_slot, None);
+    assert!(queue.devices.iter().all(Option::is_none));
     assert_eq!(queue.memory.read64(DEVICE_CONTEXTS + 3 * 8), Some(0));
 }
 
@@ -566,10 +567,18 @@ fn address_refuses_short_grants_and_busy_contexts_without_a_doorbell() {
         queue.address_usb2_device(1, 1, 1),
         Err(QueueError::DmaMemory)
     );
-    queue.addressed_slot = Some(2);
+    queue.devices = [
+        Some(DeviceState::new(2, DMA_BYTES, crate::Usb2Speed::Full, 2)),
+        Some(DeviceState::new(
+            3,
+            DMA_BYTES + ADDRESS_DMA_BYTES,
+            crate::Usb2Speed::Full,
+            3,
+        )),
+    ];
     assert_eq!(
         queue.address_usb2_device(1, 1, 1),
-        Err(QueueError::InvalidSlot)
+        Err(QueueError::DeviceCapacity)
     );
     assert_eq!(controller.doorbells.get(), 1);
     assert!(matches!(queue.state, State::Running));
@@ -658,8 +667,8 @@ fn configure_interrupt<'a>(
     };
     queue.start(1).unwrap();
     queue.active_slots[1] = true;
-    queue.addressed_slot = Some(1);
-    queue.usb2_speed = Some(crate::Usb2Speed::Full);
+    queue.devices[0] = Some(DeviceState::new(1, DMA_BYTES, crate::Usb2Speed::Full, 1));
+    queue.device_mut(1).unwrap().speed = crate::Usb2Speed::Full;
     let stride = if controller.context64 { 64 } else { 32 };
     let dci = u64::from((address & 15) * 2 + 1);
     queue
@@ -715,8 +724,14 @@ fn configures_interrupt_contexts_for_both_strides_and_last_endpoint() {
             assert_eq!(queue.memory.read64(0), Some(BASE + DMA_BYTES));
             completion(&mut queue, 1, 1);
             queue.disable_slot(1, 1).unwrap();
-            assert!(queue.interrupt.is_none());
-            assert_eq!(queue.usb2_speed, None);
+            assert!(
+                queue
+                    .devices
+                    .iter()
+                    .flatten()
+                    .all(|device| device.interrupt.is_none())
+            );
+            assert!(queue.device(1).is_err());
         }
     }
 }
@@ -751,8 +766,8 @@ fn interrupt_descriptors_are_rejected_before_hardware_writes() {
         if expected.is_none() {
             let controller = Controller::default();
             let mut queue = configure_interrupt(&controller, 0x81, 8);
-            queue.interrupt = None;
-            queue.usb2_speed = Some(speed);
+            queue.device_mut(1).unwrap().interrupt = None;
+            queue.device_mut(1).unwrap().speed = speed;
             let writes = controller.writes.get();
             assert_eq!(
                 queue.configure_interrupt_in(1, descriptor, 1),
@@ -769,15 +784,28 @@ fn interrupt_completion(
     code: u32,
     residual: u32,
 ) {
-    let state = queue.interrupt.as_ref().unwrap();
+    interrupt_completion_for(queue, 1, code, residual);
+}
+
+fn interrupt_completion_for(
+    queue: &mut CommandQueue<'_, Controller, Memory>,
+    slot: u8,
+    code: u32,
+    residual: u32,
+) {
+    let device = *queue.device(slot).unwrap();
+    let state = device.interrupt.unwrap();
     let event = EVENT_RING + queue.event_index * TRB_BYTES;
     queue
         .memory
-        .write64(event, BASE + DMA_BYTES + 7424 + state.index * TRB_BYTES);
+        .write64(event, BASE + device.input + 7424 + state.index * TRB_BYTES);
     queue.memory.write32(event + 8, (code << 24) | residual);
     queue.memory.write32(
         event + 12,
-        (1 << 24) | (u32::from(state.endpoint) << 16) | (32 << 10) | queue.event_cycle,
+        (u32::from(slot) << 24)
+            | (u32::from(state.endpoint) << 16)
+            | (32 << 10)
+            | queue.event_cycle,
     );
 }
 
@@ -872,8 +900,8 @@ fn configure_endpoint_failure_requires_teardown() {
         };
         queue.start(1).unwrap();
         queue.active_slots[1] = true;
-        queue.addressed_slot = Some(1);
-        queue.usb2_speed = Some(crate::Usb2Speed::Full);
+        queue.devices[0] = Some(DeviceState::new(1, DMA_BYTES, crate::Usb2Speed::Full, 1));
+        queue.device_mut(1).unwrap().speed = crate::Usb2Speed::Full;
         queue
             .memory
             .write32(DMA_BYTES + 4096 + 3 * 32, endpoint_state);
@@ -891,7 +919,13 @@ fn configure_endpoint_failure_requires_teardown() {
             Err(QueueError::BadCompletion)
         );
         assert_eq!(queue.no_op(1), Err(QueueError::State));
-        assert!(queue.interrupt.is_none());
+        assert!(
+            queue
+                .devices
+                .iter()
+                .flatten()
+                .all(|device| device.interrupt.is_none())
+        );
         queue.stop(1).unwrap();
     }
 }
@@ -922,4 +956,151 @@ fn maximum_packet_fits_the_grant_and_a_pending_read_can_be_stopped() {
         queue.poll_interrupt_read(1, &mut output),
         Err(QueueError::State)
     );
+}
+
+fn two_devices(controller: &Controller) -> CommandQueue<'_, Controller, Memory> {
+    let memory = Memory::with_len(BASE, DMA_BYTES + 2 * ADDRESS_DMA_BYTES);
+    let mut queue = match CommandQueue::prepare(controller, WINDOW, memory) {
+        Ok(queue) => queue,
+        Err((_, error)) => panic!("queue setup failed: {error:?}"),
+    };
+    queue.start(1).unwrap();
+    for slot in 1..=2 {
+        let input = DMA_BYTES + u64::from(slot - 1) * ADDRESS_DMA_BYTES;
+        queue.active_slots[usize::from(slot)] = true;
+        queue.devices[usize::from(slot - 1)] =
+            Some(DeviceState::new(slot, input, crate::Usb2Speed::Full, slot));
+        queue.memory.write32(input + 4096, (1 << 27) | (1 << 20));
+        queue
+            .memory
+            .write32(input + 4096 + 4, u32::from(slot) << 16);
+        queue.memory.write32(input + 4096 + 3 * 32, 1);
+        completion(&mut queue, 1, slot);
+        queue
+            .configure_interrupt_in(
+                slot,
+                InterruptEndpoint {
+                    address: 0x81,
+                    max_packet_bytes: 8,
+                    interval: 10,
+                },
+                1,
+            )
+            .unwrap();
+    }
+    queue
+}
+
+#[test]
+fn concurrent_devices_keep_data_and_cycles_independent() {
+    let controller = Controller::default();
+    let mut queue = two_devices(&controller);
+    for round in 0..50 {
+        queue.submit_interrupt_read(1).unwrap();
+        queue.submit_interrupt_read(2).unwrap();
+        assert_eq!(queue.no_op(1), Err(QueueError::State));
+        // Alternate completion order and poll the other device first.
+        for (position, slot) in (if round % 2 == 0 { [2, 1] } else { [1, 2] })
+            .into_iter()
+            .enumerate()
+        {
+            let input = queue.device(slot).unwrap().input;
+            queue
+                .memory
+                .write64(input + 7680, u64::from(slot) * 0x0101_0101_0101_0101);
+            interrupt_completion_for(&mut queue, slot, 1, 0);
+            let other = 3 - slot;
+            if position == 0 {
+                let before = queue.event_index;
+                let mut untouched = [0xff; 8];
+                assert_eq!(queue.poll_interrupt_read(other, &mut untouched), Ok(None));
+                assert_eq!(untouched, [0xff; 8]);
+                assert_eq!(before, queue.event_index);
+            }
+            let mut output = [0xff; 8];
+            assert_eq!(queue.poll_interrupt_read(slot, &mut output), Ok(Some(8)));
+            assert_eq!(output, [slot; 8]);
+        }
+    }
+    completion(&mut queue, 1, 1);
+    queue.disable_slot(1, 1).unwrap();
+    assert!(queue.device(1).is_err());
+    assert!(queue.device(2).is_ok());
+    completion(&mut queue, 1, 2);
+    queue.disable_slot(2, 1).unwrap();
+    assert!(queue.devices.iter().all(Option::is_none));
+}
+
+#[test]
+fn a_foreign_completion_is_validated_before_returning_none() {
+    let controller = Controller::default();
+    let mut queue = two_devices(&controller);
+    queue.submit_interrupt_read(1).unwrap();
+    queue.submit_interrupt_read(2).unwrap();
+    interrupt_completion_for(&mut queue, 2, 1, 0);
+    let event = EVENT_RING + queue.event_index * TRB_BYTES;
+    queue.memory.write64(event, BASE + DMA_BYTES + 7424); // Points into slot 1's ring.
+    assert_eq!(
+        queue.poll_interrupt_read(1, &mut [0; 8]),
+        Err(QueueError::BadCompletion)
+    );
+    assert_eq!(
+        queue.poll_interrupt_read(2, &mut [0; 8]),
+        Err(QueueError::State)
+    );
+}
+
+#[test]
+fn a_second_device_requires_its_own_complete_dma_region() {
+    let controller = Controller {
+        usb2: true,
+        ..Controller::default()
+    };
+    let memory = Memory::with_len(BASE, DMA_BYTES + ADDRESS_DMA_BYTES);
+    let mut queue = match CommandQueue::prepare(&controller, WINDOW, memory) {
+        Ok(queue) => queue,
+        Err((_, error)) => panic!("queue setup failed: {error:?}"),
+    };
+    queue.start(1).unwrap();
+    queue.active_slots[1] = true;
+    queue.active_slots[2] = true;
+    queue.devices[0] = Some(DeviceState::new(1, DMA_BYTES, crate::Usb2Speed::Full, 1));
+    queue.device_mut(1).unwrap().port = 2;
+    queue.device_mut(1).unwrap().descriptor_read = true;
+    queue.memory.write64(DMA_BYTES + 7680, 0x1234);
+    let writes = controller.writes.get();
+    assert_eq!(
+        queue.address_usb2_device(2, 1, 1),
+        Err(QueueError::DmaMemory)
+    );
+    assert_eq!(queue.memory.read64(DMA_BYTES + 7680), Some(0x1234));
+    assert!(queue.device(1).unwrap().descriptor_read);
+    assert_eq!(writes, controller.writes.get());
+    assert!(queue.device(2).is_err());
+    assert!(matches!(queue.state, State::Running));
+}
+
+#[test]
+fn a_retained_root_port_cannot_be_addressed_or_reset_twice() {
+    let controller = Controller {
+        usb2: true,
+        ..Controller::default()
+    };
+    let memory = Memory::with_len(BASE, DMA_BYTES + 2 * ADDRESS_DMA_BYTES);
+    let mut queue = match CommandQueue::prepare(&controller, WINDOW, memory) {
+        Ok(queue) => queue,
+        Err((_, error)) => panic!("queue setup failed: {error:?}"),
+    };
+    queue.start(1).unwrap();
+    queue.active_slots[1] = true;
+    queue.active_slots[2] = true;
+    queue.devices[0] = Some(DeviceState::new(1, DMA_BYTES, crate::Usb2Speed::Full, 1));
+    let writes = controller.writes.get();
+    assert_eq!(
+        queue.address_usb2_device(2, 1, 1),
+        Err(QueueError::PortInUse)
+    );
+    assert_eq!(queue.reset_usb2_port(1, 1), Err(QueueError::PortInUse));
+    assert_eq!(controller.writes.get(), writes);
+    assert!(matches!(queue.state, State::Running));
 }

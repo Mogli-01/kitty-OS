@@ -98,6 +98,7 @@ fn exercise(child: &mut Child, log: &Path, opts: &Opts) -> Result<()> {
     for marker in [
         "[usb-hid-test] keyboard verified: 16 presses and releases",
         "[usb-hid-test] mouse verified: 6 moves, presses and releases",
+        "[xhci] concurrent interrupt requests verified: keyboard reports while mouse pending",
         "[xhci] USB interrupt endpoints verified: keyboard and mouse running",
         "DMA freed after reset",
         "[boot] boot complete,",

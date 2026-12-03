@@ -126,7 +126,7 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
         Ok(bytes) => bytes,
         Err(error) => panic!("xHCI command queue sizing failed: {error:?}"),
     };
-    let Ok(buffer) = function.alloc_dma(bytes + ADDRESS_DMA_BYTES, DmaReach::Below4G) else {
+    let Ok(buffer) = function.alloc_dma(bytes + 2 * ADDRESS_DMA_BYTES, DmaReach::Below4G) else {
         panic!("xHCI self-test could not allocate command and scratchpad DMA");
     };
     let mut queue = match CommandQueue::prepare(registers, registers.len(), buffer) {
@@ -167,16 +167,23 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
         let first_address = queue.address_usb2_device(first, ports[0].0, POLLS)?;
         let first_descriptor = queue.device_descriptor_prefix(first, POLLS)?;
         check_descriptors(&mut queue, first, kitty_usb_hid::BootProtocol::Keyboard)?;
-        queue.disable_slot(first, POLLS)?;
         let second_address = queue.address_usb2_device(second, ports[1].0, POLLS)?;
         let second_descriptor = queue.device_descriptor_prefix(second, POLLS)?;
         check_descriptors(&mut queue, second, kitty_usb_hid::BootProtocol::Mouse)?;
+        #[cfg(feature = "selftest-usb-hid")]
+        {
+            queue.submit_interrupt_read(second)?;
+            check_reports(&mut queue, first, kitty_usb_hid::BootProtocol::Keyboard)?;
+            check_reports(&mut queue, second, kitty_usb_hid::BootProtocol::Mouse)?;
+            crate::console::debug_print(format_args!("[xhci] concurrent interrupt requests verified: keyboard reports while mouse pending\n"));
+        }
+        queue.disable_slot(first, POLLS)?;
         if !matches!(first_descriptor[7], 8 | 16 | 32 | 64)
             || !matches!(second_descriptor[7], 8 | 16 | 32 | 64)
         {
             return Err(QueueError::BadCompletion);
         }
-        if first_address == 0 || second_address == 0 {
+        if first_address == 0 || second_address == 0 || first_address == second_address {
             return Err(QueueError::BadCompletion);
         }
         let reused = queue.enable_slot(first_type, POLLS)?;
@@ -272,8 +279,6 @@ fn check_descriptors(
                 },
                 POLLS,
             )?;
-            #[cfg(feature = "selftest-usb-hid")]
-            check_reports(queue, slot, protocol)?;
         }
     }
     Ok(())
@@ -372,7 +377,9 @@ fn check_reports(
         BootProtocol::Mouse => {
             for round in 0..6 {
                 for (step, expected) in [(0, (0, 7, 4)), (1, (1, 0, 0)), (2, (0, 0, 0))] {
-                    queue.submit_interrupt_read(slot)?;
+                    if round != 0 || step != 0 {
+                        queue.submit_interrupt_read(slot)?;
+                    }
                     crate::console::debug_print(format_args!(
                         "[usb-hid-test] mouse ready {round} {step}\n"
                     ));

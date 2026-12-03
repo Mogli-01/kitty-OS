@@ -1258,13 +1258,26 @@ interrupt IN ao contexto xHCI. Suporta USB 2 direto, pacotes de 1–64 bytes
 (até 8 em baixa velocidade) e uma transação por intervalo. O chamador já
 validou os descritores e selecionou configuração e protocolo boot.
 `submit_interrupt_read(slot)` publica um pedido. Até à conclusão, a fila
-recusa novos pedidos, comandos e resets de portas; `stop` continua disponível.
+recusa outro pedido nesse dispositivo, comandos e resets de portas; `stop` continua disponível.
 `poll_interrupt_read(slot, output)` exige um buffer com capacidade para o
 pacote máximo, devolve `None` durante NAK e `Some(bytes)` após conclusão.
 Só copia os bytes recebidos; aceita Short Packet com residual válido e
 verifica slot, endpoint e ponteiro do TRB. Conclusões inválidas exigem
 teardown. Disable Slot liberta o endpoint; os anéis e dados continuam na
 concessão `ADDRESS_DMA_BYTES`, sem aumentar o seu tamanho.
+
+A fila retém até dois dispositivos USB 2. Reservar `ADDRESS_DMA_BYTES`
+por dispositivo após os bytes de `command_queue_dma_bytes`; o segundo
+endereçamento recusa uma concessão incompleta antes de escrever contextos.
+Estado de enumeração, contextos, anéis e dados são independentes por slot.
+Cada dispositivo pode ter um pedido interrupt pendente. Comandos e pedidos
+de controlo continuam serializados e só são aceites sem pedidos pendentes.
+O chamador deve percorrer todos os slots pendentes: `poll_interrupt_read`
+devolve `None` se o próximo evento válido for de outro dispositivo, sem o
+consumir. Mesmo nesse caso verifica slot, endpoint, ponteiro e residual.
+`DeviceCapacity` indica que ambos os contextos estão ocupados. Disable Slot
+liberta apenas o contexto correspondente e permite reutilizar a região.
+`PortInUse` recusa endereçamento ou reset de uma porta com dispositivo retido.
 
 ### Ficheiros, ELF e `process_spawn` (Fase 6d) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/proc/{elf,fs,spawn}.rs`, D-064). Usa: CODEX (`/sbin/init`, shell, biblioteca de syscalls).
