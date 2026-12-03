@@ -334,6 +334,7 @@ jobs:
               --expect '[xhci] root hub scan verified: 2 of 5 ports connected' \
               --expect '[xhci] port protocols verified: 3 USB 2 ports, 2 USB 3 ports' \
               --expect '[xhci] USB 2 resets verified: two enabled ports and matching status change events' \
+              --expect '[xhci] USB 2 addressing verified: keyboard and mouse have device addresses' \
               --expect '[xhci] 48 No Op commands completed: command and event rings reused, DMA freed after reset' \
               --expect '[xhci] device slots verified: two enabled, one reused, both released'
             KITTY_QEMU="$xhci_qemu" KITTY_XHCI_MSIX=on \

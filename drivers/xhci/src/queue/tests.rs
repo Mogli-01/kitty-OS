@@ -13,6 +13,7 @@ const WINDOW: u64 = 0x4000;
 struct Controller {
     scratchpads: u32,
     no_4k_pages: bool,
+    usb2: bool,
     command: Cell<u32>,
     writes: Cell<usize>,
     table: Cell<u32>,
@@ -26,6 +27,7 @@ impl RegisterBlock for Controller {
             0x00 => 0x0100_0040,
             0x04 => 0x0500_1040,
             0x08 => self.scratchpads,
+            0x10 if self.usb2 => 0x0008_0001,
             0x10 => 1,
             0x14 => 0x2000,
             0x18 => 0x1000,
@@ -38,6 +40,10 @@ impl RegisterBlock for Controller {
                     1
                 }
             }
+            0x20 if self.usb2 => 0x0200_0002,
+            0x24 if self.usb2 => u32::from_le_bytes(*b"USB "),
+            0x28 if self.usb2 => 0x0501,
+            0x440 if self.usb2 => (2 << 10) | (1 << 9) | 3,
             _ => 0,
         })
     }
@@ -305,6 +311,70 @@ fn slot_exhaustion_preserves_command_order() {
     assert_eq!(queue.enable_slot(0, 1), Err(QueueError::NoSlots));
     completion(&mut queue, 1, 1);
     assert_eq!(queue.enable_slot(0, 1), Ok(1));
+}
+
+#[test]
+fn address_command_parameters_and_slot_lifetime_are_preserved() {
+    let controller = Controller::default();
+    let mut queue = prepare(&controller);
+    queue.start(1).unwrap();
+    completion(&mut queue, 1, 3);
+    assert_eq!(queue.enable_slot(0, 1), Ok(3));
+    completion(&mut queue, 1, 3);
+    assert_eq!(
+        queue.submit(
+            Command::AddressDevice {
+                slot: 3,
+                input: BASE + 4096
+            },
+            1
+        ),
+        Ok(3)
+    );
+    assert_eq!(queue.memory.read64(16), Some(BASE + 4096));
+    assert_eq!(queue.memory.read32(28), Some((3 << 24) | (11 << 10) | 1));
+    assert_eq!(queue.addressed_slot, Some(3));
+    completion(&mut queue, 1, 3);
+    assert_eq!(queue.disable_slot(3, 1), Ok(()));
+    assert_eq!(queue.memory.read64(32), Some(0));
+    assert_eq!(queue.addressed_slot, None);
+    assert_eq!(queue.memory.read64(DEVICE_CONTEXTS + 3 * 8), Some(0));
+}
+
+#[test]
+fn address_refuses_short_grants_and_busy_contexts_without_a_doorbell() {
+    let controller = Controller {
+        usb2: true,
+        ..Controller::default()
+    };
+    let mut queue = prepare(&controller);
+    assert_eq!(queue.address_usb2_device(1, 1, 1), Err(QueueError::State));
+    queue.start(1).unwrap();
+    completion(&mut queue, 1, 1);
+    assert_eq!(queue.enable_slot(0, 1), Ok(1));
+    assert_eq!(
+        queue.address_usb2_device(2, 1, 1),
+        Err(QueueError::InvalidSlot)
+    );
+    assert_eq!(
+        queue.address_usb2_device(1, 0, 1),
+        Err(PortError::InvalidNumber.into())
+    );
+    assert_eq!(
+        queue.address_usb2_device(1, 1, 1),
+        Err(QueueError::DmaMemory)
+    );
+    queue.addressed_slot = Some(2);
+    assert_eq!(
+        queue.address_usb2_device(1, 1, 1),
+        Err(QueueError::InvalidSlot)
+    );
+    assert_eq!(controller.doorbells.get(), 1);
+    assert!(matches!(queue.state, State::Running));
+    assert_eq!(
+        queue.wait_reset_recovery(1),
+        Err(QueueError::PortResetTimeout)
+    );
 }
 
 #[test]

@@ -10,6 +10,8 @@ use core::sync::atomic::{Ordering, fence};
 use kitty_hal::{DmaMemory, RegisterBlock};
 
 pub const DMA_BYTES: u64 = 4096;
+/// Extra memory appended to the command queue grant to address one device.
+pub const ADDRESS_DMA_BYTES: u64 = 8192;
 const TRB_BYTES: u64 = 16;
 const RING_ENTRIES: u64 = 16;
 const LINK_INDEX: u64 = RING_ENTRIES - 1;
@@ -78,6 +80,7 @@ pub enum QueueError {
     StartTimeout,
     CompletionTimeout,
     BadCompletion,
+    AddressContext(crate::AddressContextError),
 }
 
 impl From<ResetError> for QueueError {
@@ -104,6 +107,7 @@ enum Command {
     NoOp,
     EnableSlot(u8),
     DisableSlot(u8),
+    AddressDevice { slot: u8, input: u64 },
 }
 
 impl Command {
@@ -112,6 +116,7 @@ impl Command {
             Self::NoOp => 23 << 10,
             Self::EnableSlot(slot_type) => (9 << 10) | (u32::from(slot_type) << 16),
             Self::DisableSlot(slot) => (10 << 10) | (u32::from(slot) << 24),
+            Self::AddressDevice { slot, .. } => (11 << 10) | (u32::from(slot) << 24),
         }
     }
 }
@@ -139,6 +144,7 @@ pub struct CommandQueue<'a, R, M> {
     port_changes: [bool; 256],
     slot_limit: u8,
     active_slots: [bool; 256],
+    addressed_slot: Option<u8>,
     state: State,
 }
 
@@ -220,6 +226,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             port_changes: [false; 256],
             slot_limit: caps.max_slots,
             active_slots: [false; 256],
+            addressed_slot: None,
             state: State::Prepared,
         })
     }
@@ -269,6 +276,119 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             return Err(QueueError::InvalidSlot);
         }
         self.submit(Command::DisableSlot(slot), polls).map(|_| ())
+    }
+
+    /// Address one directly connected USB 2 device after reset recovery.
+    /// Append ADDRESS_DMA_BYTES to the grant sized by command_queue_dma_bytes.
+    /// Only one device context can be retained at a time. Disable its slot
+    /// before addressing another device. A command failure requires teardown.
+    pub fn address_usb2_device(
+        &mut self,
+        slot: u8,
+        port: u8,
+        polls: u32,
+    ) -> Result<u8, QueueError> {
+        if self.state != State::Running {
+            return Err(QueueError::State);
+        }
+        if !self.active_slots[usize::from(slot)] || self.addressed_slot.is_some() {
+            return Err(QueueError::InvalidSlot);
+        }
+        if !(1..=self.port_count).contains(&port) {
+            return Err(PortError::InvalidNumber.into());
+        }
+        let protocols =
+            PortProtocols::read(self.io, self.window_bytes).map_err(QueueError::Protocol)?;
+        let mut status = None;
+        ports::scan_ports(self.io, self.window_bytes, |sample| {
+            if sample.number == port {
+                status = Some(sample);
+            }
+        })?;
+        let status = status.ok_or(PortError::InvalidNumber)?;
+        let speed = status
+            .speed_id
+            .and_then(|id| protocols.usb2_speed(port, id))
+            .ok_or(PortError::UnsupportedProtocol)?;
+        let caps =
+            Capabilities::read(self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
+        let input = command_queue_dma_bytes(self.io, self.window_bytes)?;
+        let end = input + ADDRESS_DMA_BYTES;
+        if self.memory.len() < end
+            || self.device_base > (1u64 << 32) - end
+            || (input..end)
+                .any(|offset| self.memory.device_address(offset) != Some(self.device_base + offset))
+        {
+            return Err(QueueError::DmaMemory);
+        }
+        let output = input + 4096;
+        let ring = output + 2048;
+        let mut context = [0; 2112];
+        let bytes = crate::write_usb2_address_context(
+            &caps,
+            status,
+            speed,
+            self.device_base + ring,
+            &mut context,
+        )
+        .map_err(QueueError::AddressContext)?;
+        self.state = State::Unavailable;
+        for offset in (input..end).step_by(8) {
+            dma(self.memory.write64(offset, 0))?;
+        }
+        for (index, word) in context[..bytes].as_chunks::<8>().0.iter().enumerate() {
+            dma(self
+                .memory
+                .write64(input + index as u64 * 8, u64::from_le_bytes(*word)))?;
+        }
+        // A 16-entry ring ends with a Link TRB pointing back to its start.
+        dma(self
+            .memory
+            .write64(ring + LINK_INDEX * TRB_BYTES, self.device_base + ring))?;
+        dma(self.memory.write32(
+            ring + LINK_INDEX * TRB_BYTES + 12,
+            LINK | TOGGLE_CYCLE | CYCLE,
+        ))?;
+        dma(self.memory.write64(
+            DEVICE_CONTEXTS + u64::from(slot) * 8,
+            self.device_base + output,
+        ))?;
+        fence(Ordering::Release);
+        self.state = State::Running;
+        self.submit(
+            Command::AddressDevice {
+                slot,
+                input: self.device_base + input,
+            },
+            polls,
+        )?;
+        // The controller writes the output slot context before completion.
+        let state = dma(self.memory.read32(output + 12))?;
+        let address = (state & 0xff) as u8;
+        if (state >> 27) & 0x1f != 2 || !(1..=127).contains(&address) {
+            self.state = State::Unavailable;
+            return Err(QueueError::BadCompletion);
+        }
+        Ok(address)
+    }
+
+    /// Wait at least 10 ms after a USB 2 reset, measured in 125 us microframes.
+    pub fn wait_reset_recovery(&self, polls: u32) -> Result<(), QueueError> {
+        if self.state != State::Running {
+            return Err(QueueError::State);
+        }
+        let caps =
+            Capabilities::read(self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
+        let start = read(self.io, caps.runtime.start)? & 0x3fff;
+        for _ in 0..polls {
+            self.check_running()?;
+            let now = read(self.io, caps.runtime.start)? & 0x3fff;
+            if now.wrapping_sub(start) & 0x3fff >= 80 {
+                return Ok(());
+            }
+            core::hint::spin_loop();
+        }
+        Err(QueueError::PortResetTimeout)
     }
 
     /// Reset a USB 2 root port whose connection has completed debounce.
@@ -348,6 +468,12 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             ))?;
             fence(Ordering::Release);
         }
+        let parameter = match request {
+            Command::AddressDevice { input, .. } => input,
+            _ => 0,
+        };
+        dma(self.memory.write64(command, parameter))?;
+        dma(self.memory.write32(command + 8, 0))?;
         dma(self
             .memory
             .write32(command + 12, request.control() | self.command_cycle))?;
@@ -372,6 +498,18 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             (Command::EnableSlot(_), COMPLETION_NO_SLOTS) if slot == 0 => Err(QueueError::NoSlots),
             (Command::DisableSlot(expected), COMPLETION_SUCCESS) if slot == expected => {
                 *active = false;
+                if self.addressed_slot == Some(slot) {
+                    self.addressed_slot = None;
+                }
+                dma(self
+                    .memory
+                    .write64(DEVICE_CONTEXTS + u64::from(slot) * 8, 0))?;
+                Ok(slot)
+            }
+            (Command::AddressDevice { slot: expected, .. }, COMPLETION_SUCCESS)
+                if slot == expected && *active =>
+            {
+                self.addressed_slot = Some(slot);
                 Ok(slot)
             }
             _ => return Err(QueueError::BadCompletion),
