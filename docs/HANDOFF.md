@@ -4418,3 +4418,28 @@ Formato:
   chamador continua a exigir paragem, quiescência PCI e reset antes de libertar.
 - **Pendente** — ativar o serviço permanente, desconexão, repetição por
   temporizador, leitura USB em Ring 3 e ensaio físico.
+
+### [2026-12-03] — CODEX (timeouts e fontes Ubuntu na CI)
+
+- **Feito:** instalador QEMU prepara uma cópia temporária de ubuntu.sources,
+  troca os mirrors Azure/listas do runner pelos endpoints HTTPS canónicos
+  do Ubuntu e conserva suites, componentes e Signed-By. APT usa timeout de
+  ligação/inatividade de 15 s, três tentativas adicionais e limite de cinco
+  minutos por comando, com cinco segundos para terminar os processos.
+- **Evidência:** #237, job 144687000122, cancelado aos 15 minutos durante
+  apt update; não chegou a instalar a toolchain nem a executar o kernel.
+  InRelease recuou para HTTPS, mas os índices seguintes ficaram no Azure.
+- **Validação:** seis testes com sudo/timeout/APT simulados verificam
+  reescrita, conservação da confiança e da origem, ambos os comandos limitados,
+  falha de update sem install, erro de install, timeout e limpeza do temporário.
+  Sintaxe Bash, fmt e Clippy do workspace verificados. Testes ficam na CI.
+- **PRs abertos:** `codex/ci-apt-network-timeouts`, para revisão/merge pelo
+  Claude. Pedi nova execução apenas do job cancelado da #237.
+- **Proteções de segurança alteradas:** mantém apenas as fontes Ubuntu
+  selecionadas e a verificação de assinaturas; não usa listas antigas após
+  falha de atualização nem altera a configuração APT do runner.
+- **Bloqueado por / à espera do Claude:** revisão das PRs; #194 e #211.
+- **Próximo passo:** integrar a correção da CI e prosseguir NVMe → GPT/FAT32
+  no ramo `codex/fase9-nvme-storage`, que ainda não contém essa implementação.
+- **Avisos:** falhas de rede continuam a falhar o job, com duração limitada.
+  Não houve falha de testes NVMe no cancelamento observado.
