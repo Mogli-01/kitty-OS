@@ -50,7 +50,7 @@ impl InterruptEndpoint {
     }
 }
 
-impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
+impl<R: RegisterBlock, M: DmaMemory> OwnedCommandQueue<R, M> {
     pub(super) fn interrupt_pending(&self) -> bool {
         self.devices
             .iter()
@@ -74,7 +74,7 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         let speed = self.device(slot)?.speed;
         let (endpoint, interval) = descriptor.context(speed)?;
         let caps =
-            Capabilities::read(self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
+            Capabilities::read(&self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
         let stride = u64::from(caps.context_bytes);
         let input = self.device(slot)?.input;
         let output = input + 4096;
@@ -178,7 +178,7 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
             .write32(trb + 12, (1 << 10) | (1 << 5) | (1 << 2) | cycle))?;
         fence(Ordering::SeqCst);
         write(
-            self.io,
+            &self.io,
             self.doorbell + u64::from(slot) * 4,
             u32::from(endpoint),
         )?;

@@ -278,7 +278,7 @@ fn missing_or_mismatched_completions_prevent_further_submission() {
     }
 }
 
-fn completion(queue: &mut CommandQueue<'_, Controller, Memory>, code: u32, slot: u8) {
+fn completion<R: RegisterBlock>(queue: &mut OwnedCommandQueue<R, Memory>, code: u32, slot: u8) {
     let event = EVENT_RING + queue.event_index * TRB_BYTES;
     let command = BASE + queue.command_index * TRB_BYTES;
     assert_eq!(queue.memory.write64(event, command), Some(()));
@@ -1103,4 +1103,76 @@ fn a_retained_root_port_cannot_be_addressed_or_reset_twice() {
     assert_eq!(queue.reset_usb2_port(1, 1), Err(QueueError::PortInUse));
     assert_eq!(controller.writes.get(), writes);
     assert!(matches!(queue.state, State::Running));
+}
+
+struct OwnedController {
+    inner: Controller,
+    drops: std::rc::Rc<Cell<u32>>,
+}
+
+impl Drop for OwnedController {
+    fn drop(&mut self) {
+        self.drops.set(self.drops.get() + 1);
+    }
+}
+
+impl RegisterBlock for OwnedController {
+    fn read32(&self, offset: u64) -> Option<u32> {
+        self.inner.read32(offset)
+    }
+    fn write32(&self, offset: u64, value: u32) -> Option<()> {
+        self.inner.write32(offset, value)
+    }
+    fn read64(&self, offset: u64) -> Option<u64> {
+        self.inner.read64(offset)
+    }
+    fn write64(&self, offset: u64, value: u64) -> Option<()> {
+        self.inner.write64(offset, value)
+    }
+}
+
+#[test]
+fn owned_registers_survive_queue_moves_and_are_recovered_with_dma() {
+    let drops = std::rc::Rc::new(Cell::new(0));
+    let registers = OwnedController {
+        inner: Controller::default(),
+        drops: drops.clone(),
+    };
+    let mut queue = match OwnedCommandQueue::prepare_owned(registers, WINDOW, Memory::new(BASE)) {
+        Ok(queue) => queue,
+        Err((_, _, error)) => panic!("queue setup failed: {error:?}"),
+    };
+    queue.start(1).unwrap();
+    completion(&mut queue, 1, 0);
+    queue.no_op(1).unwrap();
+    queue.stop(1).unwrap();
+    assert_eq!(drops.get(), 0);
+    assert_eq!(queue.registers().inner.command.get() & RUN, 0);
+    let (registers, memory) = queue.into_parts();
+    assert_eq!(drops.get(), 0);
+    assert_eq!(memory.device_address(0), Some(BASE));
+    assert_eq!(registers.inner.doorbells.get(), 1);
+    drop(registers);
+    assert_eq!(drops.get(), 1);
+}
+
+#[test]
+fn owned_prepare_failure_returns_both_capabilities_without_dropping_them() {
+    let drops = std::rc::Rc::new(Cell::new(0));
+    let registers = OwnedController {
+        inner: Controller::default(),
+        drops: drops.clone(),
+    };
+    let (registers, memory, error) =
+        match OwnedCommandQueue::prepare_owned(registers, WINDOW, Memory::new(BASE + 1)) {
+            Ok(_) => panic!("invalid DMA accepted"),
+            Err(parts) => parts,
+        };
+    assert_eq!(error, QueueError::DmaMemory);
+    assert_eq!(drops.get(), 0);
+    assert_eq!(registers.inner.writes.get(), 0);
+    assert_eq!(memory.device_address(0), Some(BASE + 1));
+    assert_eq!(memory.read64(0), Some(u64::MAX));
+    drop(registers);
+    assert_eq!(drops.get(), 1);
 }

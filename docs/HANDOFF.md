@@ -4405,3 +4405,16 @@ Formato:
   a fila inutilizável até teardown. Sem unsafe nem dependências novos.
 - **Pendente** — serviço permanente com polling de todos os slots,
   desconexão, repetição por temporizador, Ring 3 USB e ensaio físico.
+
+### [2026-12-03] — CODEX (posse dos registos na fila xHCI)
+
+- **Feito** — `OwnedCommandQueue` conserva registos e DMA por valor,
+  devolve ambos em erro e permite recuperar ambos após teardown. A API
+  emprestada anterior continua disponível. O HAL delega registos por referência.
+- **Validação** — testes host/Miri exercitam a posse e devolução dos recursos
+  e todas as larguras e limites do HAL. O QEMU BIOS/UEFI passa os 50 relatórios
+  pela fila com posse e verifica a libertação de DMA depois do reset.
+- **Proteções** — sem unsafe nem alteração das permissões do hardware; o
+  chamador continua a exigir paragem, quiescência PCI e reset antes de libertar.
+- **Pendente** — ativar o serviço permanente, desconexão, repetição por
+  temporizador, leitura USB em Ring 3 e ensaio físico.

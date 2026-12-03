@@ -23,7 +23,7 @@ pub use legacy::{Handoff, HandoffError, take_ownership};
 pub use ports::{PortError, PortStatus, scan_ports};
 pub use protocols::{PortProtocol, PortProtocols, ProtocolError};
 pub use queue::{
-    ADDRESS_DMA_BYTES, CommandQueue, DMA_BYTES, InterruptEndpoint, QueueError,
+    ADDRESS_DMA_BYTES, CommandQueue, DMA_BYTES, InterruptEndpoint, OwnedCommandQueue, QueueError,
     command_queue_dma_bytes,
 };
 pub use reset::{ResetError, halt_and_reset};

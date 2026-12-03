@@ -51,6 +51,34 @@ pub trait RegisterBlock {
     fn write64(&self, offset: u64, value: u64) -> Option<()>;
 }
 
+/// Borrowed register windows preserve the original capability's bounds and widths.
+impl<T: RegisterBlock + ?Sized> RegisterBlock for &T {
+    fn read8(&self, offset: u64) -> Option<u8> {
+        (**self).read8(offset)
+    }
+    fn write8(&self, offset: u64, value: u8) -> Option<()> {
+        (**self).write8(offset, value)
+    }
+    fn read16(&self, offset: u64) -> Option<u16> {
+        (**self).read16(offset)
+    }
+    fn write16(&self, offset: u64, value: u16) -> Option<()> {
+        (**self).write16(offset, value)
+    }
+    fn read32(&self, offset: u64) -> Option<u32> {
+        (**self).read32(offset)
+    }
+    fn write32(&self, offset: u64, value: u32) -> Option<()> {
+        (**self).write32(offset, value)
+    }
+    fn read64(&self, offset: u64) -> Option<u64> {
+        (**self).read64(offset)
+    }
+    fn write64(&self, offset: u64, value: u64) -> Option<()> {
+        (**self).write64(offset, value)
+    }
+}
+
 /// Memory shared with a device that does DMA (bus mastering), granted to
 /// one driver by the kernel (D-072). Addressed by byte offset; accesses
 /// are volatile and naturally aligned, and `None` means out of range or
@@ -119,5 +147,68 @@ impl<M: DmaMemory + ?Sized> DmaMemory for &mut M {
     }
     fn write64(&mut self, offset: u64, value: u64) -> Option<()> {
         (**self).write64(offset, value)
+    }
+}
+
+#[cfg(test)]
+mod register_reference_tests {
+    use super::RegisterBlock;
+    use core::cell::Cell;
+
+    struct Window(Cell<u64>);
+    impl RegisterBlock for Window {
+        fn read8(&self, offset: u64) -> Option<u8> {
+            (offset == 0).then_some(self.0.get() as u8)
+        }
+        fn write8(&self, offset: u64, value: u8) -> Option<()> {
+            (offset == 0).then(|| self.0.set(u64::from(value)))
+        }
+        fn read16(&self, offset: u64) -> Option<u16> {
+            (offset == 0).then_some(self.0.get() as u16)
+        }
+        fn write16(&self, offset: u64, value: u16) -> Option<()> {
+            (offset == 0).then(|| self.0.set(u64::from(value)))
+        }
+        fn read32(&self, offset: u64) -> Option<u32> {
+            (offset == 0).then_some(self.0.get() as u32)
+        }
+        fn write32(&self, offset: u64, value: u32) -> Option<()> {
+            (offset == 0).then(|| self.0.set(u64::from(value)))
+        }
+        fn read64(&self, offset: u64) -> Option<u64> {
+            (offset == 0).then_some(self.0.get())
+        }
+        fn write64(&self, offset: u64, value: u64) -> Option<()> {
+            (offset == 0).then(|| self.0.set(value))
+        }
+    }
+
+    #[test]
+    fn borrowed_windows_forward_all_widths_and_preserve_bounds() {
+        let window = Window(Cell::new(0));
+        let capability: &dyn RegisterBlock = &window;
+        let nested = &capability;
+        fn exercise(nested: impl RegisterBlock) {
+            assert_eq!(nested.write8(0, 0x12), Some(()));
+            assert_eq!(nested.read8(0), Some(0x12));
+            assert_eq!(nested.write16(0, 0x1234), Some(()));
+            assert_eq!(nested.read16(0), Some(0x1234));
+            assert_eq!(nested.write32(0, 0x1234_5678), Some(()));
+            assert_eq!(nested.read32(0), Some(0x1234_5678));
+            assert_eq!(nested.write64(0, 0x1234_5678_9abc_def0), Some(()));
+            assert_eq!(nested.read64(0), Some(0x1234_5678_9abc_def0));
+            for offset in [1, 8, u64::MAX] {
+                assert_eq!(nested.read8(offset), None);
+                assert_eq!(nested.read16(offset), None);
+                assert_eq!(nested.read32(offset), None);
+                assert_eq!(nested.read64(offset), None);
+                assert_eq!(nested.write8(offset, 0), None);
+                assert_eq!(nested.write16(offset, 0), None);
+                assert_eq!(nested.write32(offset, 0), None);
+                assert_eq!(nested.write64(offset, 0), None);
+            }
+        }
+        exercise(nested);
+        assert_eq!(window.0.get(), 0x1234_5678_9abc_def0);
     }
 }

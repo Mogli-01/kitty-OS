@@ -544,3 +544,19 @@ O QEMU retém teclado e rato ao mesmo tempo, enumera ambos antes dos relatórios
 e mantém o pedido do rato pendente durante as 32 transferências do teclado.
 Os testes host/Miri alternam a ordem de conclusão durante 100 relatórios,
 com eventos e ciclos independentes, e verificam a recusa de DMA insuficiente.
+
+### Posse dos registos pela fila xHCI
+
+`OwnedCommandQueue<R, M>` conserva registos e DMA no próprio valor, sem
+referências para campos temporários. O controlador pode assim mover a fila
+para o serviço permanente. `prepare_owned` devolve ambos os recursos em erro;
+`registers` permite parar/resetar e `into_parts` recupera ambos depois de
+quiescência PCI. O chamador continua responsável pelo teardown do dispositivo
+antes de libertar a memória. Não há unsafe nem conversão de lifetimes.
+
+A API `CommandQueue` mantém a forma emprestada existente. O HAL delega
+`RegisterBlock` para referências, preservando larguras e limites, incluindo
+traits dinâmicos. Os testes cobrem o retorno e o ciclo de vida dos recursos,
+a ausência de escritas num erro inicial e os limites das referências.
+O QEMU usa a forma com posse para enumerar ambos os dispositivos, receber
+os relatórios e recuperar registos e DMA no teardown, em BIOS e UEFI.

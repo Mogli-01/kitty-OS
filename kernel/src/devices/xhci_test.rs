@@ -10,7 +10,7 @@ use crate::arch::x86_64::pci::{
 use crate::mm::vmm::MmioRegion;
 use kitty_hal::RegisterBlock;
 use kitty_xhci::{
-    ADDRESS_DMA_BYTES, Capabilities, CommandQueue, Handoff, InterruptEndpoint, PortProtocols,
+    ADDRESS_DMA_BYTES, Capabilities, Handoff, InterruptEndpoint, OwnedCommandQueue, PortProtocols,
     QueueError, command_queue_dma_bytes, halt_and_reset, scan_ports, take_ownership,
 };
 
@@ -48,7 +48,7 @@ pub(super) fn check() {
             let caps = reset_check(&registers);
             assert_eq!(function.bus_master_enabled(), Ok(false));
             let ports = check_root_ports(&registers, caps.max_ports);
-            check_command_queue(&registers, &mut function, ports);
+            check_command_queue(registers, &mut function, ports);
             Some(caps)
         }
         Err(BarError::Interrupts) => None,
@@ -120,19 +120,20 @@ fn check_root_ports(registers: &MmioRegion, ports: u8) -> [(u8, u8); 2] {
     connected_ports
 }
 
-fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports: [(u8, u8); 2]) {
+fn check_command_queue(registers: MmioRegion, function: &mut PciFunction, ports: [(u8, u8); 2]) {
     let dma_before = stats();
-    let bytes = match command_queue_dma_bytes(registers, registers.len()) {
+    let window = registers.len();
+    let bytes = match command_queue_dma_bytes(&registers, window) {
         Ok(bytes) => bytes,
         Err(error) => panic!("xHCI command queue sizing failed: {error:?}"),
     };
     let Ok(buffer) = function.alloc_dma(bytes + 2 * ADDRESS_DMA_BYTES, DmaReach::Below4G) else {
         panic!("xHCI self-test could not allocate command and scratchpad DMA");
     };
-    let mut queue = match CommandQueue::prepare(registers, registers.len(), buffer) {
+    let mut queue = match OwnedCommandQueue::prepare_owned(registers, window, buffer) {
         Ok(queue) => queue,
-        Err((buffer, error)) => {
-            if halt_and_reset(registers, registers.len(), POLLS).is_ok() {
+        Err((registers, buffer, error)) => {
+            if halt_and_reset(&registers, window, POLLS).is_ok() {
                 assert!(function.free_dma(buffer).is_ok());
             }
             panic!("xHCI self-test queue setup failed: {error:?}");
@@ -142,7 +143,7 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
     let enabled = function.enable_bus_master();
     let commands = enabled.is_ok().then(|| -> Result<(), QueueError> {
         let protocols =
-            PortProtocols::read(registers, registers.len()).map_err(QueueError::Protocol)?;
+            PortProtocols::read(queue.registers(), window).map_err(QueueError::Protocol)?;
         queue.start(POLLS)?;
         for (port, _) in ports {
             let status = queue.reset_usb2_port(port, POLLS)?;
@@ -201,13 +202,12 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
     let disabled = function.disable_bus_master();
     assert_eq!(stopped, Ok(()), "xHCI queue did not halt");
     assert_eq!(disabled, Ok(()), "xHCI DMA did not quiesce");
-    if let Err(error) = halt_and_reset(registers, registers.len(), POLLS) {
+    if let Err(error) = halt_and_reset(queue.registers(), window, POLLS) {
         panic!("xHCI reset after queue teardown failed: {error:?}");
     }
-    assert!(
-        function.free_dma(queue.into_dma()).is_ok(),
-        "xHCI DMA release failed"
-    );
+    let (registers, buffer) = queue.into_parts();
+    assert!(function.free_dma(buffer).is_ok(), "xHCI DMA release failed");
+    assert_eq!(registers.len(), window);
     assert_eq!(stats(), dma_before);
     assert_eq!(function.enable_bus_master(), Err(DmaError::Retired));
 
@@ -240,7 +240,7 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
 }
 
 fn check_descriptors(
-    queue: &mut CommandQueue<'_, MmioRegion, crate::arch::x86_64::pci::claim::dma::DmaBuffer>,
+    queue: &mut OwnedCommandQueue<MmioRegion, crate::arch::x86_64::pci::claim::dma::DmaBuffer>,
     slot: u8,
     protocol: kitty_usb_hid::BootProtocol,
 ) -> Result<(), QueueError> {
@@ -318,7 +318,7 @@ fn reset_check(registers: &MmioRegion) -> Capabilities {
 
 #[cfg(feature = "selftest-usb-hid")]
 fn check_reports(
-    queue: &mut CommandQueue<'_, MmioRegion, crate::arch::x86_64::pci::claim::dma::DmaBuffer>,
+    queue: &mut OwnedCommandQueue<MmioRegion, crate::arch::x86_64::pci::claim::dma::DmaBuffer>,
     slot: u8,
     protocol: kitty_usb_hid::BootProtocol,
 ) -> Result<(), QueueError> {
@@ -417,7 +417,7 @@ fn check_reports(
 
 #[cfg(feature = "selftest-usb-hid")]
 fn wait_report(
-    queue: &mut CommandQueue<'_, MmioRegion, crate::arch::x86_64::pci::claim::dma::DmaBuffer>,
+    queue: &mut OwnedCommandQueue<MmioRegion, crate::arch::x86_64::pci::claim::dma::DmaBuffer>,
     slot: u8,
     buffer: &mut [u8],
 ) -> Result<usize, QueueError> {

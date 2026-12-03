@@ -139,8 +139,8 @@ enum Event {
 
 /// One command may be outstanding. An invalid completion or timeout
 /// requires teardown before the ring can be used again.
-pub struct CommandQueue<'a, R, M> {
-    io: &'a R,
+pub struct OwnedCommandQueue<R, M> {
+    io: R,
     memory: M,
     device_base: u64,
     operational: u64,
@@ -158,6 +158,9 @@ pub struct CommandQueue<'a, R, M> {
     devices: [Option<DeviceState>; 2],
     state: State,
 }
+
+/// Compatibility view for callers that retain the register window themselves.
+pub type CommandQueue<'a, R, M> = OwnedCommandQueue<&'a R, M>;
 
 #[derive(Clone, Copy)]
 struct DeviceState {
@@ -194,7 +197,7 @@ impl DeviceState {
     }
 }
 
-impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
+impl<R: RegisterBlock, M: DmaMemory> OwnedCommandQueue<R, M> {
     fn device(&self, slot: u8) -> Result<&DeviceState, QueueError> {
         self.devices
             .iter()
@@ -214,21 +217,25 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
     /// Configure an exclusively owned controller after full reset, with
     /// bus mastering disabled. Supply a contiguous, 4 KiB-aligned grant
     /// below 4 GiB sized using [`command_queue_dma_bytes`].
-    pub fn prepare(io: &'a R, window_bytes: u64, mut memory: M) -> Result<Self, (M, QueueError)> {
+    pub fn prepare_owned(
+        io: R,
+        window_bytes: u64,
+        mut memory: M,
+    ) -> Result<Self, (R, M, QueueError)> {
         let result = (|| {
-            let caps = Capabilities::read(io, window_bytes).map_err(QueueError::Capabilities)?;
+            let caps = Capabilities::read(&io, window_bytes).map_err(QueueError::Capabilities)?;
             let operational = caps.operational.start;
             let interrupter = caps.runtime.start + INTERRUPTER_0;
-            let status = read(io, operational + USBSTS)?;
-            let configuration = read(io, operational + CONFIG)?;
+            let status = read(&io, operational + USBSTS)?;
+            let configuration = read(&io, operational + CONFIG)?;
             if status & (HALTED | NOT_READY | CONTROLLER_FAULTS) != HALTED
-                || read(io, operational)? & (RUN | INTERRUPT_ENABLES) != 0
-                || read(io, interrupter)? & IMAN_ENABLE != 0
+                || read(&io, operational)? & (RUN | INTERRUPT_ENABLES) != 0
+                || read(&io, interrupter)? & IMAN_ENABLE != 0
                 || configuration & 0xff != 0
             {
                 return Err(QueueError::State);
             }
-            let scratchpads = scratchpad_count(io, operational)?;
+            let scratchpads = scratchpad_count(&io, operational)?;
             let base = dma(memory.device_address(0))?;
             let bytes = dma_bytes(scratchpads);
             if memory.len() < bytes
@@ -256,13 +263,13 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             dma(memory.write32(SEGMENT_TABLE + 8, RING_ENTRIES as u32))?;
             fence(Ordering::Release);
 
-            write_pointer(io, operational + DCBAAP, base + DEVICE_CONTEXTS)?;
-            write_pointer(io, operational + CRCR, base | u64::from(CYCLE))?;
-            let segments = read(io, interrupter + ERSTSZ)?;
-            write(io, interrupter + ERSTSZ, (segments & !0xffff) | 1)?;
-            write_pointer(io, interrupter + ERDP, base + EVENT_RING)?;
+            write_pointer(&io, operational + DCBAAP, base + DEVICE_CONTEXTS)?;
+            write_pointer(&io, operational + CRCR, base | u64::from(CYCLE))?;
+            let segments = read(&io, interrupter + ERSTSZ)?;
+            write(&io, interrupter + ERSTSZ, (segments & !0xffff) | 1)?;
+            write_pointer(&io, interrupter + ERDP, base + EVENT_RING)?;
             write(
-                io,
+                &io,
                 operational + CONFIG,
                 (configuration & !0xff) | u32::from(caps.max_slots),
             )?;
@@ -270,7 +277,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
         })();
         let (caps, device_base) = match result {
             Ok(values) => values,
-            Err(error) => return Err((memory, error)),
+            Err(error) => return Err((io, memory, error)),
         };
         Ok(Self {
             io,
@@ -302,13 +309,13 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
         // Publishing ERSTBA can cause the controller to fetch the table
         // while halted. Do it only after PCI DMA has been enabled.
         write_pointer(
-            self.io,
+            &self.io,
             self.interrupter + ERSTBA,
             self.device_base + SEGMENT_TABLE,
         )?;
-        let command = read(self.io, self.operational)?;
-        write(self.io, self.operational, command | RUN)?;
-        let status = poll(self.io, self.operational + USBSTS, polls, |bits| {
+        let command = read(&self.io, self.operational)?;
+        write(&self.io, self.operational, command | RUN)?;
+        let status = poll(&self.io, self.operational + USBSTS, polls, |bits| {
             bits & HALTED == 0 || bits & CONTROLLER_FAULTS != 0
         })?
         .ok_or(QueueError::StartTimeout)?;
@@ -368,9 +375,9 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             return Err(QueueError::PortInUse);
         }
         let protocols =
-            PortProtocols::read(self.io, self.window_bytes).map_err(QueueError::Protocol)?;
+            PortProtocols::read(&self.io, self.window_bytes).map_err(QueueError::Protocol)?;
         let mut status = None;
-        ports::scan_ports(self.io, self.window_bytes, |sample| {
+        ports::scan_ports(&self.io, self.window_bytes, |sample| {
             if sample.number == port {
                 status = Some(sample);
             }
@@ -381,14 +388,14 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             .and_then(|id| protocols.usb2_speed(port, id))
             .ok_or(PortError::UnsupportedProtocol)?;
         let caps =
-            Capabilities::read(self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
+            Capabilities::read(&self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
         let index = self
             .devices
             .iter()
             .position(Option::is_none)
             .ok_or(QueueError::DeviceCapacity)?;
-        let input =
-            command_queue_dma_bytes(self.io, self.window_bytes)? + index as u64 * ADDRESS_DMA_BYTES;
+        let input = command_queue_dma_bytes(&self.io, self.window_bytes)?
+            + index as u64 * ADDRESS_DMA_BYTES;
         let end = input + ADDRESS_DMA_BYTES;
         if self.memory.len() < end
             || self.device_base > (1u64 << 32) - end
@@ -457,11 +464,11 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             return Err(QueueError::State);
         }
         let caps =
-            Capabilities::read(self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
-        let start = read(self.io, caps.runtime.start)? & 0x3fff;
+            Capabilities::read(&self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
+        let start = read(&self.io, caps.runtime.start)? & 0x3fff;
         for _ in 0..polls {
             self.check_running()?;
-            let now = read(self.io, caps.runtime.start)? & 0x3fff;
+            let now = read(&self.io, caps.runtime.start)? & 0x3fff;
             if now.wrapping_sub(start) & 0x3fff >= 80 {
                 return Ok(());
             }
@@ -490,7 +497,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             return Err(QueueError::PortInUse);
         }
         let protocols =
-            PortProtocols::read(self.io, self.window_bytes).map_err(QueueError::Protocol)?;
+            PortProtocols::read(&self.io, self.window_bytes).map_err(QueueError::Protocol)?;
         if !protocols
             .for_port(port)
             .is_some_and(|protocol| protocol.name == *b"USB " && protocol.major == 2)
@@ -511,7 +518,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             }
         }
         let offset = ports::offset(self.operational, port);
-        ports::begin_reset(self.io, offset)?;
+        ports::begin_reset(&self.io, offset)?;
         self.port_changes[usize::from(port)] = false;
 
         let mut event_seen = false;
@@ -525,7 +532,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
                 Some(Event::Completion { .. }) => return Err(QueueError::BadCompletion),
                 None => {}
             }
-            if let Some(status) = ports::check_reset(self.io, offset, port, event_seen)? {
+            if let Some(status) = ports::check_reset(&self.io, offset, port, event_seen)? {
                 self.port_changes[usize::from(port)] = false;
                 self.state = State::Running;
                 return Ok(status);
@@ -567,7 +574,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
             .memory
             .write32(command + 12, request.control() | self.command_cycle))?;
         fence(Ordering::SeqCst);
-        write(self.io, self.doorbell, 0)?;
+        write(&self.io, self.doorbell, 0)?;
 
         let (code, slot) = self.wait_for_completion(self.device_base + command, polls)?;
         self.command_index += 1;
@@ -670,7 +677,7 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
         }
         let next_event = self.device_base + EVENT_RING + self.event_index * TRB_BYTES;
         write_pointer(
-            self.io,
+            &self.io,
             self.interrupter + ERDP,
             next_event | EVENT_HANDLER_BUSY,
         )
@@ -683,7 +690,8 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
     }
 
     fn check_running(&self) -> Result<(), QueueError> {
-        if read(self.io, self.operational + USBSTS)? & (HALTED | NOT_READY | CONTROLLER_FAULTS) != 0
+        if read(&self.io, self.operational + USBSTS)? & (HALTED | NOT_READY | CONTROLLER_FAULTS)
+            != 0
         {
             Err(QueueError::State)
         } else {
@@ -695,14 +703,31 @@ impl<'a, R: RegisterBlock, M: DmaMemory> CommandQueue<'a, R, M> {
     /// Call this even after a start, command or completion failure.
     pub fn stop(&mut self, polls: u32) -> Result<(), QueueError> {
         self.state = State::Unavailable;
-        halt(self.io, self.operational, polls)?;
+        halt(&self.io, self.operational, polls)?;
         Ok(())
+    }
+
+    /// Borrow the retained register window, for quiescing/reset before reclamation.
+    pub fn registers(&self) -> &R {
+        &self.io
+    }
+
+    /// Recover both capabilities after stop, PCI DMA quiescence and reset.
+    pub fn into_parts(self) -> (R, M) {
+        (self.io, self.memory)
     }
 
     /// Return the grant to the PCI owner. Reclamation requires a successful
     /// stop and reset, bus mastering off and no pending PCI transactions.
     pub fn into_dma(self) -> M {
         self.memory
+    }
+}
+
+impl<'a, R: RegisterBlock, M: DmaMemory> OwnedCommandQueue<&'a R, M> {
+    /// Prepare a queue borrowing its registers, preserving the original API.
+    pub fn prepare(io: &'a R, window_bytes: u64, memory: M) -> Result<Self, (M, QueueError)> {
+        Self::prepare_owned(io, window_bytes, memory).map_err(|(_, memory, error)| (memory, error))
     }
 }
 
