@@ -50,6 +50,36 @@ fn assigns_protocols_and_slot_types_by_port_number() {
         }
     }
     assert_eq!(map.for_port(6), None);
+    assert_eq!(map.usb2_speed(1, 1), None);
+    assert_eq!(map.usb2_speed(3, 1), Some(Usb2Speed::Full));
+    assert_eq!(map.usb2_speed(3, 2), Some(Usb2Speed::Low));
+    assert_eq!(map.usb2_speed(3, 3), Some(Usb2Speed::High));
+    assert_eq!(map.usb2_speed(3, 16), None);
+}
+
+#[test]
+fn interprets_custom_usb2_speed_ids_without_falling_back_to_defaults() {
+    let mut registers = Controller([
+        0x0200_0002,
+        USB,
+        0x3000_0301,
+        0,
+        (1500 << 16) | (1 << 4) | 7,
+        (12 << 16) | (2 << 4) | 8,
+        (480 << 16) | (2 << 4) | 9,
+        0,
+    ]);
+    let map = PortProtocols::read(&registers, WINDOW).unwrap();
+    assert_eq!(map.usb2_speed(1, 1), None);
+    assert_eq!(map.usb2_speed(1, 7), Some(Usb2Speed::Low));
+    assert_eq!(map.usb2_speed(2, 8), Some(Usb2Speed::Full));
+    assert_eq!(map.usb2_speed(3, 9), Some(Usb2Speed::High));
+    assert_eq!(map.usb2_speed(4, 9), None);
+    registers.0[6] = (registers.0[6] & !0xf) | 8;
+    assert_eq!(
+        PortProtocols::read(&registers, WINDOW).err(),
+        Some(ProtocolError::InvalidUsb2SpeedId(8))
+    );
 }
 
 #[test]
