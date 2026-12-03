@@ -1233,6 +1233,11 @@ Uma falha de protocolo exige parar e reiniciar a fila antes de reutilizar
 a memória. Buffer de configuração curto devolve erro antes do pedido
 completo e conserva a fila utilizável.
 
+`select_configuration(slot, value, polls)` aplica o valor não nulo
+validado no descritor. Depois, `select_boot_protocol(slot, interface, polls)`
+seleciona o protocolo boot de uma interface HID validada. Estes pedidos
+verificam o estágio Status IN e reutilizam o mesmo anel de controlo.
+
 ### Ficheiros, ELF e `process_spawn` (Fase 6d) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/proc/{elf,fs,spawn}.rs`, D-064). Usa: CODEX (`/sbin/init`, shell, biblioteca de syscalls).
 - **O `/sbin/init`** é lido do initrd e arranca com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`), o handle `1` = DIR da raiz (`READ|EXEC|DUP|TRANSFER`) e o handle `2` = INPUT (`READ|TRANSFER`).

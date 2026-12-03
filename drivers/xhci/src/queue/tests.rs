@@ -323,6 +323,49 @@ fn slot_exhaustion_preserves_command_order() {
     assert_eq!(queue.enable_slot(0, 1), Ok(1));
 }
 
+#[test]
+fn configuration_and_boot_protocol_use_status_only_control_requests() {
+    let controller = Controller::default();
+    let memory = Memory::with_len(BASE, DMA_BYTES + ADDRESS_DMA_BYTES);
+    let mut queue = match CommandQueue::prepare(&controller, WINDOW, memory) {
+        Ok(queue) => queue,
+        Err((_, error)) => panic!("queue setup failed: {error:?}"),
+    };
+    queue.start(1).unwrap();
+    queue.active_slots[1] = true;
+    queue.addressed_slot = Some(1);
+    assert_eq!(
+        queue.select_configuration(1, 0, 1),
+        Err(QueueError::Unsupported)
+    );
+    for (request, expected) in [(0, 0x0000_0000_0003_0900u64), (1, 0x0000_0007_0000_0b21)] {
+        let event = EVENT_RING + queue.event_index * TRB_BYTES;
+        let ring = DMA_BYTES + 6144 + queue.transfer_index * TRB_BYTES;
+        queue.memory.write64(event, BASE + ring + 16);
+        queue.memory.write32(event + 8, 1 << 24);
+        queue.memory.write32(
+            event + 12,
+            (1 << 24) | (1 << 16) | (32 << 10) | queue.event_cycle,
+        );
+        let result = if request == 0 {
+            queue.select_configuration(1, 3, 1)
+        } else {
+            queue.select_boot_protocol(1, 7, 1)
+        };
+        assert_eq!(result, Ok(()));
+        assert_eq!(queue.memory.read64(ring), Some(expected));
+        assert_eq!(
+            queue.memory.read32(ring + 12),
+            Some((2 << 10) | (1 << 6) | 1)
+        );
+        assert_eq!(
+            queue.memory.read32(ring + 28),
+            Some((4 << 10) | (1 << 16) | (1 << 5) | 1)
+        );
+        assert_eq!(queue.memory.read32(ring + 44), Some((8 << 10) | 1));
+    }
+}
+
 fn descriptor_completion(queue: &mut CommandQueue<'_, Controller, Memory>) {
     let event = EVENT_RING + queue.event_index * TRB_BYTES;
     let pointer = BASE + DMA_BYTES + 6144 + queue.transfer_index * TRB_BYTES + 32;

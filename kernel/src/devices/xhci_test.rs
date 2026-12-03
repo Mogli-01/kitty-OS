@@ -207,6 +207,9 @@ fn check_command_queue(registers: &MmioRegion, function: &mut PciFunction, ports
     assert_eq!(enabled, Ok(()), "xHCI could not enable DMA");
     assert_eq!(commands, Some(Ok(())), "xHCI command self-test failed");
     crate::console::debug_print(format_args!(
+        "[xhci] USB HID selection verified: keyboard and mouse configuration and boot protocol\n"
+    ));
+    crate::console::debug_print(format_args!(
         "[xhci] USB enumeration verified: complete device and HID configuration descriptors, control ring reused\n"
     ));
     crate::console::debug_print(format_args!(
@@ -236,7 +239,7 @@ fn check_descriptors(
         return Err(QueueError::BadCompletion);
     }
     let mut buffer = [0; 1024];
-    for _ in 0..6 {
+    for attempt in 0..6 {
         let bytes = queue.configuration_descriptor(slot, 0, &mut buffer, POLLS)?;
         let config = kitty_usb_hid::Configuration::parse(&buffer[..bytes])
             .map_err(|_| QueueError::BadCompletion)?;
@@ -250,6 +253,10 @@ fn check_descriptors(
             || interface.input.address & 0x80 == 0
         {
             return Err(QueueError::BadCompletion);
+        }
+        if attempt == 5 {
+            queue.select_configuration(slot, config.value(), POLLS)?;
+            queue.select_boot_protocol(slot, interface.number, POLLS)?;
         }
     }
     Ok(())
