@@ -16,7 +16,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Estrutura do workspace, toolchain, perfis de compilação | CLAUDE | FEITO |
 | Ficheiros de coordenação (CLAUDE.md, AGENTS.md, docs/…) | CLAUDE | FEITO |
 | `cargo xtask` (build, esp, iso, run, test) | CLAUDE | FEITO |
-| CI inicial (fmt, clippy, arranque UEFI/BIOS/release) | CLAUDE → CODEX | FEITO (dono passa a CODEX) |
+| CI inicial (fmt, clippy, arranque UEFI/BIOS/release) | CLAUDE → CODEX | FEITO (dono passa a CODEX). Instalador QEMU usa os endpoints HTTPS canónicos do Ubuntu, conserva suites/chave e limita rede e duração dos comandos APT |
 | Etiquetas `para-claude` / `para-codex` no GitHub | CLAUDE | FEITO |
 | Subagentes do Claude Code (`security-reviewer`, `test-writer`, `explorer`) | CLAUDE | FEITO |
 

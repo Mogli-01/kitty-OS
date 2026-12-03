@@ -48,6 +48,8 @@ jobs:
           persist-credentials: false
       - name: Install pinned toolchain (rust-toolchain.toml)
         run: rustup toolchain install
+      - run: bash -n .github/scripts/install-qemu.sh
+      - run: python3 tests/ci/test_install_qemu.py
       - run: cargo fmt --all --check
       - run: cargo test --locked -p kitty-pantufa
       - run: cargo test --locked -p kitty-syscall
