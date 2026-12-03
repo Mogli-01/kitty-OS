@@ -6,7 +6,7 @@ const MAX_DESCRIPTOR_BYTES: usize = 1024;
 const TRANSFER_RING_OFFSET: u64 = 6144;
 const DATA_OFFSET: u64 = TRANSFER_RING_OFFSET + 256;
 
-impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
+impl<R: RegisterBlock, M: DmaMemory> OwnedCommandQueue<R, M> {
     /// Fetch the initial eight bytes of the device descriptor once per slot.
     pub fn device_descriptor_prefix(
         &mut self,
@@ -113,7 +113,7 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
             return Ok(());
         }
         let caps =
-            Capabilities::read(self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
+            Capabilities::read(&self.io, self.window_bytes).map_err(QueueError::Capabilities)?;
         let input = self.device(slot)?.input;
         self.state = State::Unavailable;
         // Evaluate Context uses only Endpoint 0's Max Packet Size here.
@@ -212,7 +212,7 @@ impl<R: RegisterBlock, M: DmaMemory> CommandQueue<'_, R, M> {
         fence(Ordering::Release);
         dma(self.memory.write32(ring + 12, setup | cycle))?;
         fence(Ordering::SeqCst);
-        write(self.io, self.doorbell + u64::from(slot) * 4, 1)?;
+        write(&self.io, self.doorbell + u64::from(slot) * 4, 1)?;
         for _ in 0..polls {
             self.check_running()?;
             let event = EVENT_RING + self.event_index * TRB_BYTES;

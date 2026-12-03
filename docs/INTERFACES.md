@@ -256,6 +256,11 @@ desligadas e o lock da tabela preso: não podem chamar de volta `arch::irq`.
 dinâmicos · 0xF0–0xFE internos do kernel · 0xFF espúrio do APIC.
 
 **Acesso a hardware sem `unsafe`** (crate `kitty-hal`, D-038):
+
+`&R` implementa `RegisterBlock` quando `R` o implementa, incluindo traits
+dinâmicos. Todas as larguras são delegadas com os mesmos limites e resultados;
+a referência não alarga as permissões da concessão.
+
 ```rust
 pub trait kitty_hal::PortBlock {            // portas I/O, por offset da base
     fn read8(&self, offset: u16) -> Option<u8>;
@@ -1278,6 +1283,14 @@ consumir. Mesmo nesse caso verifica slot, endpoint, ponteiro e residual.
 `DeviceCapacity` indica que ambos os contextos estão ocupados. Disable Slot
 liberta apenas o contexto correspondente e permite reutilizar a região.
 `PortInUse` recusa endereçamento ou reset de uma porta com dispositivo retido.
+
+`OwnedCommandQueue<R, M>::prepare_owned(registers, window_bytes, memory)`
+retém ambas as concessões por valor; em erro devolve `(registers, memory, error)`.
+`registers()` permite o reset enquanto a memória continua retida e
+`into_parts()` devolve registos e DMA depois de paragem, quiescência PCI e reset.
+`CommandQueue<'a, R, M>` continua a ser a vista com registos emprestados;
+`prepare` e `into_dma` mantêm as assinaturas anteriores. A posse dos registos
+não altera os requisitos de teardown e libertação pelo dono PCI.
 
 ### Ficheiros, ELF e `process_spawn` (Fase 6d) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/proc/{elf,fs,spawn}.rs`, D-064). Usa: CODEX (`/sbin/init`, shell, biblioteca de syscalls).

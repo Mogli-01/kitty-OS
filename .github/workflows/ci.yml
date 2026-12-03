@@ -27,6 +27,9 @@ jobs:
         run: |
           rustup toolchain install
           rustup component add miri
+      - run: cargo clippy --locked -p kitty-hal --all-targets -- -D warnings
+      - run: cargo test --locked -p kitty-hal
+      - run: cargo miri test --locked -p kitty-hal
       - run: cargo test --locked -p kitty-ps2
       - run: cargo miri test --locked -p kitty-ps2
       - run: cargo build --locked --release -p kitty-ps2 --target x86_64-unknown-none
