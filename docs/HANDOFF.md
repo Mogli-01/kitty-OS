@@ -4375,3 +4375,19 @@ Formato:
   concorrentes recusados; erro de conclusão exige teardown. Sem unsafe novo.
 - **Pendente** — serviço permanente de USB, ligação a INPUT, desconexão e
   ensaio físico. NVMe depende de #194; #211 continua em área do núcleo.
+
+### [2026-12-03] — CODEX (USB HID para INPUT e layout PT-PT)
+
+- **Feito** — `KeyboardInput` mapeia usages para os códigos físicos comuns,
+  preserva modificadores e funde aliases; a integração do kernel publica
+  teclas/texto no INPUT, converte o rato e repõe o estado ao desconectar.
+- **Validação** — testes host/Miri incluem entradas inválidas, aliases,
+  modificadores e layout PT-PT (`é`, `ç`, AltGr). O QEMU BIOS/UEFI passa
+  50 relatórios pela integração e verifica o grant INPUT, texto PT-PT,
+  isolamento da consola e limpeza da fila no fim.
+- **Proteções** — a entrega usa exclusivamente `input::push_key` e
+  `input::push`; sem unsafe nem dependências externas novos. O crate HID
+  usa os tipos físicos do crate interno `kitty-ps2`.
+- **Pendente** — serviço permanente, vários dispositivos simultâneos,
+  leitura USB em Ring 3, repetição por temporizador e ensaio físico.
+  #194 e #211 continuam em áreas do núcleo.

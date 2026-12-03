@@ -56,3 +56,127 @@ fn mouse_reports_use_signed_axes_and_ignore_padding() {
     assert_eq!(MouseReport::decode(&[0, 0]), Err(ReportError::Length));
     assert_eq!(MouseReport::decode(&[]), Err(ReportError::Length));
 }
+
+#[test]
+fn physical_key_mapping_covers_boot_positions_and_all_modifiers() {
+    use kitty_ps2::KeyCode as K;
+    for (usage, key) in [
+        (4, K::A),
+        (29, K::Z),
+        (30, K::Digit1),
+        (39, K::Digit0),
+        (0x28, K::Enter),
+        (0x32, K::Backslash),
+        (0x33, K::Semicolon),
+        (0x64, K::IsoExtra),
+        (0x65, K::Menu),
+        (0xe0, K::LeftControl),
+        (0xe7, K::RightMeta),
+    ] {
+        assert_eq!(key_code(usage), Some(key));
+    }
+    for usage in 0..=255 {
+        assert_eq!(
+            key_code(usage).is_some(),
+            matches!(usage, 4..=0x65 | 0xe0..=0xe7)
+        );
+    }
+}
+
+#[test]
+fn mapped_transitions_are_ordered_and_aliases_do_not_release_held_keys() {
+    use kitty_ps2::{KeyAction as A, KeyCode as K};
+    let mut keyboard = KeyboardInput::default();
+    let mut events = [None; 16];
+    let mut count = 0;
+    {
+        let mut emit = |key: kitty_ps2::KeyEvent| {
+            events[count] = Some((key.key, key.action));
+            count += 1;
+        };
+        keyboard
+            .update(&[2, 0, 4, 0x31, 0x32, 0, 0, 0], &mut emit)
+            .unwrap();
+        keyboard
+            .update(&[2, 0, 0x32, 4, 0, 0, 0, 0], &mut emit)
+            .unwrap();
+        keyboard
+            .update(&[0, 0, 0x31, 0, 0, 0, 0, 0], &mut emit)
+            .unwrap();
+        keyboard.reset(&mut emit);
+        keyboard.reset(&mut emit);
+    }
+    assert_eq!(
+        &events[..count],
+        &[
+            Some((K::LeftShift, A::Pressed)),
+            Some((K::A, A::Pressed)),
+            Some((K::Backslash, A::Pressed)),
+            Some((K::LeftShift, A::Released)),
+            Some((K::A, A::Released)),
+            Some((K::Backslash, A::Released))
+        ]
+    );
+}
+
+#[test]
+fn a_bad_report_cannot_mutate_mapped_keys_or_emit_partial_events() {
+    use kitty_ps2::{KeyAction as A, KeyCode as K};
+    let mut keyboard = KeyboardInput::default();
+    keyboard.update(&[1, 0, 4, 0, 0, 0, 0, 0], |_| {}).unwrap();
+    for bytes in [
+        &[0; 7][..],
+        &[0, 0, 1, 0, 0, 0, 0, 0][..],
+        &[0, 0, 0xe0, 0, 0, 0, 0, 0][..],
+    ] {
+        assert!(
+            keyboard
+                .update(bytes, |_| panic!("partial transition"))
+                .is_err()
+        );
+    }
+    let mut count = 0;
+    keyboard.reset(|key| {
+        assert_eq!(
+            (key.key, key.action),
+            if count == 0 {
+                (K::LeftControl, A::Released)
+            } else {
+                (K::A, A::Released)
+            }
+        );
+        count += 1;
+    });
+    assert_eq!(count, 2);
+}
+
+#[test]
+fn mapped_usb_keys_use_the_existing_portuguese_layout() {
+    use kitty_ps2::{InputEvent, PortugueseKeyboard};
+    let mut keyboard = KeyboardInput::default();
+    let mut layout = PortugueseKeyboard::default();
+    let mut output = [0; 16];
+    let mut count = 0;
+    let mut emit = |key: kitty_ps2::KeyEvent| {
+        if let Some(text) = layout.push(InputEvent::Key(key)) {
+            for byte in text.as_bytes() {
+                output[count] = *byte;
+                count += 1;
+            }
+        }
+    };
+    // Acute dead key + E, C-cedilla, and AltGr+2 on an ISO PT-PT keyboard.
+    for report in [
+        [0, 0, 0x30, 0, 0, 0, 0, 0],
+        [0; 8],
+        [0, 0, 8, 0, 0, 0, 0, 0],
+        [0; 8],
+        [0, 0, 0x33, 0, 0, 0, 0, 0],
+        [0; 8],
+        [0x40, 0, 0x1f, 0, 0, 0, 0, 0],
+        [0; 8],
+    ] {
+        keyboard.update(&report, &mut emit).unwrap();
+    }
+    assert_eq!(&output[..count], "éç@".as_bytes());
+}

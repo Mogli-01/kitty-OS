@@ -5,6 +5,8 @@
 #![forbid(unsafe_code)]
 
 mod config;
+mod input;
+pub use input::{KeyboardInput, key_code};
 
 pub use config::{BootInterface, BootProtocol, Configuration, ConfigurationError, InterruptIn};
 

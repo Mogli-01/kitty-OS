@@ -318,32 +318,53 @@ fn check_reports(
     protocol: kitty_usb_hid::BootProtocol,
 ) -> Result<(), QueueError> {
     use kitty_usb_hid::{BootProtocol, Keyboard, MouseReport};
+    // Model an INPUT owner before publishing events. This tests the same
+    // anti-keylogger route as input_read without contaminating the later
+    // console self-test. The grant's Drop restores routing on every exit.
+    let grant = crate::input::grant().ok_or(QueueError::State)?;
+    crate::input::mark_active();
+    let console_pending = crate::console::input_pending();
+    let dropped = crate::input::dropped();
     let mut buffer = [0; 64];
     match protocol {
         BootProtocol::Keyboard => {
             let mut keyboard = Keyboard::default();
+            let mut input = super::usb_hid::Keyboard::default();
             // Thirty-two transfers also exercise the Link TRB twice.
             for round in 0..16 {
+                let expected_usage = match round {
+                    1 => 0x30,
+                    2 => 8,
+                    3 => 0x33,
+                    _ => 4,
+                };
                 queue.submit_interrupt_read(slot)?;
                 crate::console::debug_print(format_args!(
                     "[usb-hid-test] keyboard ready {round}\n"
                 ));
                 let bytes = wait_report(queue, slot, &mut buffer)?;
+                input
+                    .report(&buffer[..bytes])
+                    .map_err(|_| QueueError::BadCompletion)?;
                 let changes = keyboard
                     .update(&buffer[..bytes])
                     .map_err(|_| QueueError::BadCompletion)?;
-                if !changes.pressed().eq([4]) || changes.released().next().is_some() {
+                if !changes.pressed().eq([expected_usage]) || changes.released().next().is_some() {
                     return Err(QueueError::BadCompletion);
                 }
                 queue.submit_interrupt_read(slot)?;
                 let bytes = wait_report(queue, slot, &mut buffer)?;
+                input
+                    .report(&buffer[..bytes])
+                    .map_err(|_| QueueError::BadCompletion)?;
                 let changes = keyboard
                     .update(&buffer[..bytes])
                     .map_err(|_| QueueError::BadCompletion)?;
-                if !changes.released().eq([4]) || changes.pressed().next().is_some() {
+                if !changes.released().eq([expected_usage]) || changes.pressed().next().is_some() {
                     return Err(QueueError::BadCompletion);
                 }
             }
+            input.disconnect();
             crate::console::debug_print(format_args!(
                 "[usb-hid-test] keyboard verified: 16 presses and releases\n"
             ));
@@ -358,16 +379,32 @@ fn check_reports(
                     let bytes = wait_report(queue, slot, &mut buffer)?;
                     let report = MouseReport::decode(&buffer[..bytes])
                         .map_err(|_| QueueError::BadCompletion)?;
+                    super::usb_hid::mouse_report(&buffer[..bytes])
+                        .map_err(|_| QueueError::BadCompletion)?;
                     if (report.buttons, report.dx, report.dy) != expected {
                         return Err(QueueError::BadCompletion);
                     }
                 }
             }
+            super::usb_hid::mouse_disconnect();
             crate::console::debug_print(format_args!(
                 "[usb-hid-test] mouse verified: 6 moves, presses and releases\n"
             ));
         }
     }
+    if !crate::input::readable()
+        || crate::input::dropped() != dropped
+        || crate::console::input_pending() != console_pending
+    {
+        return Err(QueueError::BadCompletion);
+    }
+    drop(grant);
+    if crate::input::active() || crate::input::readable() {
+        return Err(QueueError::BadCompletion);
+    }
+    crate::console::debug_print(format_args!(
+        "[usb-input-test] routing verified: events queued, console isolated, grant released\n"
+    ));
     Ok(())
 }
 

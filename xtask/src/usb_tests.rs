@@ -51,7 +51,12 @@ fn exercise(child: &mut Child, log: &Path, opts: &Opts) -> Result<()> {
             child,
             log,
             &format!("[usb-hid-test] keyboard ready {round}"),
-            "sendkey a",
+            match round {
+                1 => "sendkey bracket_right",
+                2 => "sendkey e",
+                3 => "sendkey semicolon",
+                _ => "sendkey a",
+            },
         )?;
     }
     for round in 0..6 {
@@ -99,6 +104,27 @@ fn exercise(child: &mut Child, log: &Path, opts: &Opts) -> Result<()> {
     ] {
         if !serial.contains(marker) {
             return Err(format!("missing {marker:?}"));
+        }
+    }
+    for (marker, count) in [
+        (
+            "[usb-input-test] routing verified: events queued, console isolated, grant released",
+            2,
+        ),
+        ("[usb-input-test] A Pressed text [61]", 13),
+        ("[usb-input-test] A Released text []", 13),
+        ("[usb-input-test] RightBracket Pressed text []", 1),
+        ("[usb-input-test] RightBracket Released text []", 1),
+        ("[usb-input-test] E Pressed text [c3, a9]", 1),
+        ("[usb-input-test] E Released text []", 1),
+        ("[usb-input-test] Semicolon Pressed text [c3, a7]", 1),
+        ("[usb-input-test] Semicolon Released text []", 1),
+        ("[usb-input-test] mouse buttons=0 dx=7 dy=-4", 6),
+        ("[usb-input-test] mouse buttons=1 dx=0 dy=0", 6),
+        ("[usb-input-test] mouse buttons=0 dx=0 dy=0", 6),
+    ] {
+        if serial.lines().filter(|line| *line == marker).count() != count {
+            return Err(format!("wrong INPUT delivery count for {marker:?}"));
         }
     }
     for marker in &opts.expect {

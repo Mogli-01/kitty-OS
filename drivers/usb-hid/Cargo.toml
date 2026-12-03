@@ -3,3 +3,6 @@ name = "kitty-usb-hid"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+
+[dependencies]
+kitty-ps2 = { path = "../ps2" }
