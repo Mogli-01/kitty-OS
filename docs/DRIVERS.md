@@ -458,6 +458,14 @@ Requer `ADDRESS_DMA_BYTES` adicionais na concessão da fila e retém um
 dispositivo de cada vez. A libertação do slot permite reutilizar os
 contextos. `wait_reset_recovery` espera pelo menos 80 microframes
 antes do comando. O autoteste endereça o teclado e o rato sucessivamente,
-em BIOS e UEFI. A leitura dos descritores e a atualização do tamanho
-de pacote em plena velocidade continuam pendentes.
+em BIOS e UEFI.
+
+`device_descriptor_prefix` envia GET_DESCRIPTOR(Device) com oito bytes
+de resposta através do endpoint zero. Publica os três estágios de
+controlo e só aceita o evento do estágio final para o slot e endpoint
+pedidos. Valida o tipo e comprimento do descritor e o tamanho de pacote.
+Este percurso permite um pedido por dispositivo endereçado. O teste
+em QEMU lê o teclado e o rato antes de libertar os slots. A atualização
+do tamanho de pacote e a leitura dos restantes descritores ficam para
+os passos seguintes.
 [Especificação xHCI 1.2, secção 4.3.4](https://cdrdv2-public.intel.com/625472/625472_xHCI_Rev1_2b.pdf#page=76)
