@@ -560,3 +560,49 @@ traits dinâmicos. Os testes cobrem o retorno e o ciclo de vida dos recursos,
 a ausência de escritas num erro inicial e os limites das referências.
 O QEMU usa a forma com posse para enumerar ambos os dispositivos, receber
 os relatórios e recuperar registos e DMA no teardown, em BIOS e UEFI.
+
+### Serviço USB permanente (opt-in)
+
+A feature `usb-input` mantém teclado e rato USB 2 ativos depois do arranque.
+`devices::init` cria a thread, que espera pelo fim dos autotestes antes de
+reclamar hardware e publicar input. A thread possui o controlador e a fila,
+percorre todos os pedidos pendentes e bloqueia na fila do temporizador. Não
+mantém spinlocks durante a espera nem pára um CPU onde outras threads possam correr.
+O período depende do temporizador do scheduler (10 ms com o PIT a 100 Hz).
+
+A enumeração exige 100 ms de estabilidade, com cinco tentativas limitadas.
+Seleciona até um teclado e um rato, ambos boot HID, ligados diretamente a
+portas raiz USB 2 do primeiro xHCI. Só usa a primeira configuração e uma
+interface por dispositivo. Hubs, dispositivos USB 3 e duas interfaces do
+mesmo periférico composto continuam fora do suporte. Mantém os limites
+existentes de pacotes até 64 bytes e até 8 bytes em baixa velocidade.
+BAR com tabela MSI-X continua recusado pela API PCI, sem contornar a proteção.
+
+O serviço observa as ligações e os eventos de porta. Uma mudança provoca
+libertação das teclas/botões e reenumeração de todo o controlador, incluindo
+os periféricos que permaneceram ligados. Não liberta a concessão durante
+esses reinícios: `free_dma` retiraria à função PCI a possibilidade de voltar
+a fazer DMA. A concessão é recuperada e reutilizada após paragem, desativação
+de bus mastering e reset. Uma falha exige teardown; se a quiescência não for
+confirmada, a memória fica em quarentena pelo mecanismo PCI existente.
+
+O mapa de protocolos é compacto e fica na heap do controlador. `load`
+preenche mapas existentes e limpa resultados parciais em erro. Isto evita
+as cópias grandes de arrays que excediam a pilha de 32 KiB da thread em debug.
+
+```sh
+cargo xtask test-usb-input --release --bios
+cargo xtask test-usb-input --release
+cargo xtask test-usb-input --bios
+cargo xtask test-usb-input
+```
+
+O runner cria a fixture xHCI isolada, confirma texto PT-PT e movimento com
+uma tecla premida, remove/recoloca teclado e rato e verifica a libertação
+do estado e os quatro reinícios sem novas alocações DMA. No fim, Escape
+pára **apenas a feature de teste** e a contagem DMA volta à inicial.
+A seleção do backend do rato do QEMU é observada antes de injetar eventos.
+Os quatro modos correm na CI e conservam os logs série e do monitor.
+Na feature normal `usb-input`, Escape continua a ser uma tecla normal e
+não há diagnóstico de teclas. Repetição por temporizador, leitura USB em
+Ring 3 e validação em hardware físico continuam pendentes.

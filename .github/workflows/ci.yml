@@ -351,6 +351,11 @@ jobs:
               --expect '[xhci] BAR0 refused because it contains MSI-X; bus mastering disabled'
           fi
 
+          cargo xtask test-usb-input "${flags[@]}"
+          if [[ "$PROFILE" == release ]]; then
+            cargo xtask test-usb-input "${flags[@]}" --cpus 4
+          fi
+
           msix_disk="$RUNNER_TEMP/kitty-msix.img"
           python3 tests/storage/make_fixture.py --raw "$msix_disk"
           for cpus in 1 4; do
@@ -699,6 +704,8 @@ jobs:
             build/shell-tests/*/serial.log
             build/serial-mouse.log
             build/serial-usb-hid.log
+            build/serial-usb-input.log
+            build/usb-input-monitor.log
             build/uart-tests/*/serial.log
             build/initrd-tests/*/*.log
             build/ipc-tests/*/serial.log

@@ -37,7 +37,10 @@ fn publish_key(layout: &mut PortugueseKeyboard, key: KeyEvent) {
         },
         text,
     );
-    #[cfg(all(feature = "qemu-exit", feature = "selftest-usb-hid"))]
+    #[cfg(any(
+        all(feature = "qemu-exit", feature = "selftest-usb-hid"),
+        feature = "selftest-usb-input"
+    ))]
     crate::console::debug_print(format_args!(
         "[usb-input-test] {:?} {:?} text {:02x?}\n",
         key.key, key.action, text
@@ -55,7 +58,10 @@ pub fn mouse_report(bytes: &[u8]) -> Result<(), ReportError> {
         dy: -i32::from(report.dy),
         ..input::InputEvent::default()
     });
-    #[cfg(all(feature = "qemu-exit", feature = "selftest-usb-hid"))]
+    #[cfg(any(
+        all(feature = "qemu-exit", feature = "selftest-usb-hid"),
+        feature = "selftest-usb-input"
+    ))]
     crate::console::debug_print(format_args!(
         "[usb-input-test] mouse buttons={} dx={} dy={}\n",
         report.buttons,
@@ -70,4 +76,8 @@ pub fn mouse_disconnect() {
         kind: KIND_MOUSE,
         ..input::InputEvent::default()
     });
+    #[cfg(feature = "selftest-usb-input")]
+    crate::console::debug_print(format_args!(
+        "[usb-input-test] mouse disconnected: buttons released\n"
+    ));
 }

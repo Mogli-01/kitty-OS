@@ -126,3 +126,45 @@ fn validates_payload_before_using_it() {
         Some(ProtocolError::Extended(ExtendedError::InvalidOffset(0x30)))
     );
 }
+
+#[test]
+fn protocol_map_fits_a_worker_stack_and_bounds_packed_speed_ids() {
+    assert!(core::mem::size_of::<PortProtocols>() <= 4096);
+    let mut protocols = PortProtocols { ports: [None; 256] };
+    protocols.ports[1] = Some(super::PortInfo {
+        protocol: PortProtocol {
+            name: *b"USB ",
+            major: 2,
+            minor: 0,
+            slot_type: 0,
+        },
+        usb2_speeds: 0xe000_0034u32.to_le_bytes(),
+    });
+    assert_eq!(protocols.usb2_speed(1, 0), None);
+    assert_eq!(protocols.usb2_speed(1, 1), Some(crate::Usb2Speed::Low));
+    assert_eq!(protocols.usb2_speed(1, 2), Some(crate::Usb2Speed::High));
+    assert_eq!(protocols.usb2_speed(1, 14), Some(crate::Usb2Speed::Full));
+    assert_eq!(protocols.usb2_speed(1, 15), Some(crate::Usb2Speed::High));
+    assert_eq!(protocols.usb2_speed(1, 16), None);
+    assert_eq!(protocols.usb2_speed(1, 255), None);
+    assert_eq!(protocols.usb2_speed(2, 1), None);
+}
+
+#[test]
+fn loading_a_map_clears_old_and_partial_entries_after_failure() {
+    let mut map = PortProtocols::empty();
+    map.load(&Controller(SAMPLE), WINDOW).unwrap();
+    assert!(map.for_port(1).is_some());
+    let mut bad = SAMPLE;
+    bad[6] = 0x0202; // The second capability overlaps the first one's port 2.
+    assert_eq!(
+        map.load(&Controller(bad), WINDOW),
+        Err(ProtocolError::OverlappingPort(2))
+    );
+    for port in 0..=255 {
+        assert_eq!(map.for_port(port), None);
+        assert_eq!(map.usb2_speed(port, 1), None);
+    }
+    map.load(&Controller(SAMPLE), WINDOW).unwrap();
+    assert_eq!(map.usb2_speed(3, 1), Some(Usb2Speed::Full));
+}

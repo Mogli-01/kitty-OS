@@ -374,8 +374,10 @@ impl<R: RegisterBlock, M: DmaMemory> OwnedCommandQueue<R, M> {
         {
             return Err(QueueError::PortInUse);
         }
-        let protocols =
-            PortProtocols::read(&self.io, self.window_bytes).map_err(QueueError::Protocol)?;
+        let mut protocols = PortProtocols::empty();
+        protocols
+            .load(&self.io, self.window_bytes)
+            .map_err(QueueError::Protocol)?;
         let mut status = None;
         ports::scan_ports(&self.io, self.window_bytes, |sample| {
             if sample.number == port {
@@ -496,8 +498,10 @@ impl<R: RegisterBlock, M: DmaMemory> OwnedCommandQueue<R, M> {
         {
             return Err(QueueError::PortInUse);
         }
-        let protocols =
-            PortProtocols::read(&self.io, self.window_bytes).map_err(QueueError::Protocol)?;
+        let mut protocols = PortProtocols::empty();
+        protocols
+            .load(&self.io, self.window_bytes)
+            .map_err(QueueError::Protocol)?;
         if !protocols
             .for_port(port)
             .is_some_and(|protocol| protocol.name == *b"USB " && protocol.major == 2)
