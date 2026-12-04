@@ -1,4 +1,4 @@
-//! Bounded read-only storage views and partition discovery.
+//! Bounded storage views, explicit sector writes and partition discovery.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -8,7 +8,7 @@ extern crate alloc;
 mod blocks;
 pub mod gpt;
 
-pub use blocks::{ReadSectors, SectorReader};
+pub use blocks::{ReadSectors, SectorReader, SectorWriter, WriteAt, WriteError, WriteSectors};
 
 mod crc32;
 

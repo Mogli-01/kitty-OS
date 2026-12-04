@@ -1563,6 +1563,42 @@ libertar **ambas** as concessões; manter em quarentena se isso falhar.
 A feature `nvme-disk-fs` fornece a montagem persistente descrita abaixo. #194 continua necessário para
 BAR partilhado com MSI-X; o runner conserva o teste dessa recusa.
 
+### Escrita por bytes sobre setores — INSTÁVEL
+
+`kitty_storage::WriteSectors: ReadSectors` acrescenta
+`write_sectors(&mut self, first, input)` e `flush(&mut self)`.
+A geometria permanece fixa; o backend pré-valida o intervalo completo e
+nunca repete automaticamente escritas com resultado desconhecido. O dono
+exclui qualquer outro alias/controlador que possa escrever no dispositivo,
+incluindo durante a sequência read/modify/write de um setor parcial.
+Leituras por referências partilhadas não podem alterar o conteúdo.
+
+`SectorWriter::new(device)` possui exclusivamente o backend, valida a
+geometria como `SectorReader` e implementa `ReadAt` + `WriteAt`:
+`write_all_at(&mut self, offset, input)` e `flush(&mut self)`.
+Os limites em bytes, incluindo overflow, são verificados antes de I/O;
+comprimento zero no EOF é válido e não toca no dispositivo. Escritas
+alinhadas seguem em lote sem leitura prévia. Nos extremos parciais,
+lê um setor, altera só os bytes pedidos e escreve o setor completo.
+A vista não aumenta o disco e não promete atomicidade de vários setores.
+
+`WriteError::Geometry` recusa a construção; `Bounds` recusa o pedido
+antes de I/O. Uma falha do backend durante write/flush devolve `Io` e
+inutiliza a vista. Os setores anteriores podem já ter mudado, mesmo que
+a operação devolva erro; não existe rollback ou flush implícito. Novas
+escritas/flush devolvem `Poisoned` e novas leituras devolvem `ReadError`,
+sem I/O. Uma leitura normal com erro conserva o contrato de `ReadAt`.
+`into_inner` recupera o backend para teardown; não repara uma falha,
+não faz flush e não autoriza repetir a operação incerta. `sector_bytes`
+e `byte_len` fornecem a geometria validada.
+
+O empréstimo mutável serializa os pedidos da mesma vista. Só se pode usar
+um parser enquanto o conteúdo se mantém estável. Não há `Clone`, handles
+novos nem direitos de escrita de user space. FAT32 e VFS mantêm-se só de
+leitura nesta etapa. O teste NVMe descartável da secção seguinte adapta
+`WriteQueue` a `WriteSectors` e compara a imagem inteira depois de escritas
+parciais e de um lote alinhado, em setores nativos de 512 e 4096 bytes.
+
 ### Escrita e flush NVMe — INSTÁVEL
 
 Depois de `create_io_queues`, `ReadQueue::into_writable(self)` consome a

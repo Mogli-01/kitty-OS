@@ -187,3 +187,11 @@ com resultado desconhecido. Não há promessa de rollback. A DMA só pode
 ser libertada após quiescência do controlador e PCI; a proteção do BAR
 MSI-X mantém-se. O runner de escrita usa uma imagem descartável criada
 pelo próprio e recusa um caminho de disco fornecido por `--disk`.
+
+
+A vista `SectorWriter` exige posse exclusiva do backend e exclusão de
+outros aliases de escrita, incluindo durante read/modify/write. Pré-valida
+os limites do pedido inteiro antes de I/O e preserva bytes fora do pedido.
+Falhas de escrita/flush inutilizam a vista: futuras leituras, escritas e
+flush não chegam ao dispositivo. Não há retry, rollback nem flush implícito;
+o estado do disco e a persistência podem ser incertos após uma falha.

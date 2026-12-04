@@ -2054,3 +2054,18 @@ rollback nem se repete uma escrita com resultado desconhecido. Os testes
 usam apenas imagens sintéticas descartáveis, incluindo um backend só de
 leitura, e comparam o disco inteiro depois de sair do QEMU. Não há novo
 unsafe, dependências externas, syscall ou direito de user space.
+
+
+### D-160 — Vista de escrita exclusiva por bytes, sem rollback (2026-12-04, CODEX)
+
+A adaptação de escrita usa `WriteSectors` e `SectorWriter`, com posse do
+backend e referências mutáveis para escrever ou confirmar persistência.
+A vista pré-valida o intervalo inteiro e preserva os bytes vizinhos ao
+fazer read/modify/write dos setores parciais. O dono tem de excluir outros
+aliases que escrevam no mesmo dispositivo durante estas operações.
+
+Uma falha de I/O pode acontecer depois de parte do pedido chegar ao disco:
+a vista fica inutilizada, sem rollback, retry ou flush implícito. É uma
+primitiva para a futura FAT32 com escrita, sem crescimento nem alteração
+de direitos ou syscalls. Os parsers existentes só podem usar uma fonte
+enquanto esta fica estável. Não se alteram os mounts só de leitura.
