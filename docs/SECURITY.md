@@ -256,3 +256,16 @@ as chaves; atributos inesperados também inutilizam a montagem. As chaves
 pressupõem alocação/tamanho fixos e exclusão de escritores externos. A futura
 ligação ao VFS/núcleo tem de conservar o dono, verificar direitos e serializar
 mutações; esta API não cria handles ou permissões de processos.
+
+
+## Adaptador VFS de escrita pelo dono (Fase 9, CODEX)
+
+WritableFileSystem usa chaves de metadados sem fonte e exige o dono vivo;
+ReadOnlyFile/SharedFile continuam sem método de escrita. As vistas read-only
+emprestadas excluem mutações pelo sistema de tipos. O adaptador não publica
+um mount RW nem concede direitos de processos. A futura ligação tem de
+copiar dados de user space antes do I/O, verificar WRITE e confinamento,
+conservar posse exclusiva da fonte e serializar pedidos sem manter IRQs
+bloqueadas durante polling. Flush deixa o volume sujo; conclusão limpa e
+teardown exigem o ciclo explícito do backend. Erros/poison conservam-se no
+VFS, sem EOF/sucesso falsos nem consumo de output de uma leitura falhada.

@@ -4827,3 +4827,45 @@ Formato:
   de escritores externos continua obrigatória. Produção/handles continuam
   só de leitura, sem criação/crescimento/remoção ou journal. Hardware físico,
   compositor, revisão humana e integração final pendentes; meta 0–13 ativa.
+
+### [2026-12-04] — CODEX (adaptador VFS gravável com chaves próprias)
+
+- **Feito:** WritableFileSystem: FileSystem usa Key: FileKey sem fonte ou
+  empréstimo da montagem. open_key/read_key/overwrite_key/flush delegam no
+  dono FAT32 e preservam identidade, limites, atributos, erros e poison.
+  FileKey só expõe metadados; não é capacidade. O FileSystem emprestado de
+  WritableFat32 conserva open/read_dir existentes e exclui escrita enquanto
+  os ficheiros/iteradores emprestados vivem. O adaptador não aloca nem cria
+  locks. Dependência nova apenas do crate interno kitty-storage; os dois
+  lockfiles foram atualizados. O ensaio NVMe agora usa os traits VFS e exige
+  marcador próprio de sucesso, além de geração/clone e imagem integral.
+- **Validação:** 484 testes do workspace. Os 17 testes VFS passaram no host
+  e em Miri (57 s), incluindo uso genérico, dados atuais após escrita,
+  caminhos canónicos/erros, EOF/limites, READ_ONLY, fonte estrangeira/remount e
+  falhas de write/flush com poison nas duas interfaces. Clippy workspace,
+  VFS/xtask all-targets, kernel all-features/features reais, build VFS no_std,
+  fmt do workspace/fuzz e diff-check passaram. QEMU 10 BIOS/UEFI
+  debug/release passou a matriz NVMe/FAT32 completa de 512/4096 bytes via VFS, com
+  recusa dos negativos e comparação da imagem inteira. A mesma matriz
+  BIOS release passou com quatro CPUs.
+- **PRs abertos:** codex/fase9-vfs-file-keys sobre a #250. A #250 continua
+  aberta para revisão humana e merge do Claude; não houve merges remotos.
+- **Proteções de segurança alteradas:** sem unsafe, crates externos, ABI ou
+  direitos novos. ReadOnlyFile/SharedFile mantêm-se imutáveis e não podem
+  escrever. O novo contrato obriga o dono vivo e input privado estável;
+  output de leitura só se consome no sucesso. Flush deixa o volume sujo;
+  finish/teardown continuam explícitos e específicos do backend.
+- **Bloqueado por / à espera do Claude:** #194, #211, #242 e integração das
+  PRs. Pedido para contrato/ligação FILE WRITE preparado para a parte do
+  núcleo; o serviço RW persistente continua a faltar na parte do Codex.
+- **Próximo passo sugerido:** definir ABI de escrita/flush e interface de
+  pedidos/conclusões para um dono exclusivo com fila limitada e espera
+  bloqueante/killable; Codex implementa driver/worker nas suas áreas. Não
+  converter o Disk global readonly/Copy em fonte gravável nem usar um
+  IrqSpinLock exterior durante polling. Verificar WRITE, copiar input
+  integralmente antes de I/O e revogar pedidos/handles antes de teardown.
+- **Avisos:** produção e handles continuam só de leitura. Sem criação,
+  crescimento/remoção ou journal. Hardware físico, compositor, revisão
+  humana e integração final pendentes; meta 0–13 ativa. O xtask procura o
+  target dentro do worktree: o cache partilhado local exige um symlink
+  target para executar QEMU; não há alteração de código por essa configuração.

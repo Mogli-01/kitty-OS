@@ -1,5 +1,8 @@
 //! Shared read-only operations for archive and block-backed filesystems.
 
+mod writable;
+pub use writable::{FileKey, WritableFileSystem};
+
 use crate::{DirectoryEntry, Error, File, InitrdFs, Inode, Kind, ReadDir};
 
 /// An open read-only file, bounded to its declared length.
@@ -23,7 +26,9 @@ pub trait EntryInfo {
 /// Read-only filesystem operations for trusted kernel code. Paths are
 /// canonical and absolute. This interface grants no process access rights;
 /// the kernel must check capabilities before calling it. Sources must stay
-/// stable while the filesystem and any borrowed views exist.
+/// stable while borrowed views exist. Immutable mounts and owned read-only
+/// files require a stable source throughout their lifetime; writable owners
+/// permit changes only through an exclusive borrow, excluding borrowed views.
 pub trait FileSystem {
     type File<'fs>: ReadOnlyFile
     where
