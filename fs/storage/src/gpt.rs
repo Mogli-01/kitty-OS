@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use crate::{ReadAt, ReadError, crc32::Crc32};
+use crate::{ReadAt, ReadError, WriteAt, WriteError, crc32::Crc32};
 
 const MIN_HEADER_BYTES: usize = 92;
 const MAX_SECTOR_BYTES: usize = 4096;
@@ -32,6 +32,7 @@ pub enum Error {
     OverlappingPartitions,
     DuplicatePartitionGuid,
     OutOfMemory,
+    ReadOnlyPartition,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -174,6 +175,96 @@ impl<R: ReadAt> Gpt<R> {
             offset: partition.first_lba * sector_bytes,
             length: (partition.last_lba - partition.first_lba + 1) * sector_bytes,
         })
+    }
+}
+
+/// Conventional type-specific read-only bit. Writable views conservatively
+/// honor it for every partition type, including unknown types.
+pub const READ_ONLY_ATTRIBUTE: u64 = 1 << 60;
+
+impl<R: WriteAt> Gpt<R> {
+    /// Explicitly transfer an exclusive writable source to one validated
+    /// partition. Rejection returns the unchanged GPT and source, without I/O.
+    pub fn into_writable_partition(
+        self,
+        number: u32,
+    ) -> Result<WritablePartitionView<R>, (Self, Error)> {
+        let Ok(index) = self
+            .partitions
+            .binary_search_by_key(&number, Partition::number)
+        else {
+            return Err((self, Error::InvalidPartition));
+        };
+        if self.partitions[index].attributes & READ_ONLY_ATTRIBUTE != 0 {
+            return Err((self, Error::ReadOnlyPartition));
+        }
+        let view = self
+            .into_partition(number)
+            .map_err(|table| (table, Error::InvalidPartition))?;
+        Ok(WritablePartitionView {
+            view,
+            poisoned: false,
+        })
+    }
+}
+
+/// One explicitly writable GPT partition. A write/flush backend failure poisons
+/// this view; later reads, writes and flushes cannot reach the source. No retries.
+pub struct WritablePartitionView<R> {
+    view: OwnedPartitionView<R>,
+    poisoned: bool,
+}
+impl<R: WriteAt> WritablePartitionView<R> {
+    /// Recover the source for teardown. No flush, rollback, repair or DMA stop.
+    pub fn into_inner(self) -> R {
+        self.view.disk
+    }
+}
+impl<R: WriteAt> ReadAt for WritablePartitionView<R> {
+    fn byte_len(&self) -> u64 {
+        self.view.byte_len()
+    }
+    fn read_exact_at(&self, offset: u64, out: &mut [u8]) -> Result<(), ReadError> {
+        if self.poisoned {
+            return Err(ReadError);
+        }
+        self.view.read_exact_at(offset, out)
+    }
+}
+impl<R: WriteAt> WriteAt for WritablePartitionView<R> {
+    fn write_all_at(&mut self, offset: u64, input: &[u8]) -> Result<(), WriteError> {
+        if self.poisoned {
+            return Err(WriteError::Poisoned);
+        }
+        if offset
+            .checked_add(input.len() as u64)
+            .is_none_or(|end| end > self.view.length)
+        {
+            return Err(WriteError::Bounds);
+        }
+        if input.is_empty() {
+            return Ok(());
+        }
+        if self
+            .view
+            .disk
+            .write_all_at(self.view.offset + offset, input)
+            .is_err()
+        {
+            self.poisoned = true;
+            return Err(WriteError::Io);
+        }
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), WriteError> {
+        if self.poisoned {
+            return Err(WriteError::Poisoned);
+        }
+        if self.view.disk.flush().is_err() {
+            self.poisoned = true;
+            return Err(WriteError::Io);
+        }
+        Ok(())
     }
 }
 

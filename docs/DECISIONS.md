@@ -2086,3 +2086,17 @@ capacidade de escrita. Não verifica alocações inalcançáveis, espelhos ou
 o estado de volume limpo, nem repara dados. Uma futura montagem com escrita
 terá de manter posse exclusiva e as invariantes ao alterar metadados.
 Esta etapa continua sem expor escrita FAT32/VFS a processos.
+
+
+### D-162 — Escrita de partição GPT com ativação explícita (2026-12-04, CODEX)
+
+A futura FAT32 gravável recebe `WritablePartitionView`, obtida apenas ao
+consumir explicitamente uma GPT com fonte `WriteAt` exclusiva. As vistas
+existentes continuam de leitura. O bit 60 de só leitura, convencional e
+específico do tipo GPT, é respeitado conservadoramente para todos os tipos.
+Recusas devolvem tabela e fonte intactas, sem I/O.
+
+A vista pré-valida todos os limites antes de traduzir offsets para o disco.
+Falhas de escrita/flush inutilizam a vista e impedem retries de resultado
+incerto. A fonte pode ser recuperada para teardown, sem flush implícito.
+Não cria capacidades de processos nem expõe escrita nos mounts existentes.

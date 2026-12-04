@@ -1596,6 +1596,34 @@ libertar **ambas** as concessões; manter em quarentena se isso falhar.
 A feature `nvme-disk-fs` fornece a montagem persistente descrita abaixo. #194 continua necessário para
 BAR partilhado com MSI-X; o runner conserva o teste dessa recusa.
 
+### Partição GPT com escrita limitada — INSTÁVEL
+
+`Gpt<R: WriteAt>::into_writable_partition(number)` consome a tabela e a
+fonte exclusiva, devolvendo `WritablePartitionView<R>`. É uma ativação
+explícita; `into_partition` e a vista emprestada continuam só de leitura.
+O bit 60 dos atributos (`READ_ONLY_ATTRIBUTE`, convenção específica do
+tipo da partição) é respeitado conservadoramente para todos os tipos.
+Partição inexistente dá `InvalidPartition`; o bit de só leitura dá
+`ReadOnlyPartition`. Em ambos os casos, devolve `(Gpt<R>, Error)` intacto,
+sem I/O, permitindo escolher outra partição ou fazer teardown.
+
+A vista implementa `ReadAt` e `WriteAt`. Os offsets são relativos ao início
+da partição e a escrita valida o pedido inteiro e overflow antes de chegar
+à fonte. Escritas vazias no EOF são válidas e não fazem I/O. Não cresce
+nem permite escrever GPT, MBR ou outra partição. Um `flush` explícito
+confirma as escritas anteriores através do backend; não há flush implícito.
+Uma falha de backend durante write/flush devolve `WriteError::Io` e inutiliza
+a vista: novas escritas/flush devolvem `Poisoned` e novas leituras dão
+`ReadError`, sem I/O. Uma leitura normal mantém o contrato de `ReadAt`.
+Erros de limites anteriores a I/O permitem continuar.
+
+`into_inner` recupera a fonte apenas para teardown após uma falha; não
+repara, faz rollback, flush nem pára DMA. O dono continua a excluir outros
+aliases de escrita e a manter a fonte estável enquanto parsers a usam.
+Esta interface não concede direitos ou handles de user space. A FAT32
+poderá possuí-la quando houver montagem com escrita e política de volume
+sujo/limpo; a montagem de produção mantém a vista só de leitura.
+
 ### Escrita por bytes sobre setores — INSTÁVEL
 
 `kitty_storage::WriteSectors: ReadSectors` acrescenta
