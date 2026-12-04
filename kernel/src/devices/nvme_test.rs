@@ -62,6 +62,20 @@ fn run() -> Result<(), &'static str> {
             return Err("DMA queue construction");
         }
     };
+    #[cfg(feature = "selftest-nvme-read")]
+    let mut read_memory = match function.alloc_dma(kitty_nvme::IO_DMA_BYTES, DmaReach::Below4G) {
+        Ok(memory) => Some(memory),
+        Err(_) => {
+            function
+                .free_dma(queue.into_dma())
+                .map_err(|_| "DMA free after second allocation failure")?;
+            return Err("I/O DMA allocation");
+        }
+    };
+    #[cfg(feature = "selftest-nvme-read")]
+    let mut read_queue = None;
+    #[cfg(feature = "selftest-nvme-read")]
+    let mut native_bytes = 0;
     let tested = (|| {
         queue
             .configure(&registers, registers.len())
@@ -86,10 +100,32 @@ fn run() -> Result<(), &'static str> {
                     .identify_namespace(&registers, 1, &mut out, POLLS)
                     .map_err(|_| "Identify Namespace")?;
                 let geometry = Namespace::from_identify(&out).map_err(|_| "namespace geometry")?;
-                if geometry.sector_count() != 4096 || geometry.sector_bytes() != 512 {
+                if !matches!(geometry.sector_bytes(), 512 | 4096)
+                    || geometry.sector_count() * u64::from(geometry.sector_bytes())
+                        != 2 * 1024 * 1024
+                {
                     return Err("fixture geometry");
                 }
             }
+        }
+        #[cfg(feature = "selftest-nvme-read")]
+        {
+            let geometry = Namespace::from_identify(&out).map_err(|_| "I/O geometry")?;
+            native_bytes = geometry.sector_bytes();
+            let memory = read_memory.take().ok_or("I/O DMA missing")?;
+            let data = match kitty_nvme::ReadQueue::new(memory, 1, geometry) {
+                Ok(data) => data,
+                Err((memory, _)) => {
+                    read_memory = Some(memory);
+                    return Err("I/O queue construction");
+                }
+            };
+            read_queue = Some(data);
+            let data = read_queue.as_mut().ok_or("I/O queue missing")?;
+            queue
+                .create_io_queues(&registers, data, POLLS)
+                .map_err(|_| "create I/O queues")?;
+            verify_reads(data, &registers)?;
         }
         Ok(())
     })();
@@ -103,6 +139,15 @@ fn run() -> Result<(), &'static str> {
     function
         .free_dma(queue.into_dma())
         .map_err(|_| "DMA free")?;
+    #[cfg(feature = "selftest-nvme-read")]
+    {
+        if let Some(data) = read_queue {
+            read_memory = Some(data.into_dma());
+        }
+        if let Some(memory) = read_memory {
+            function.free_dma(memory).map_err(|_| "I/O DMA free")?;
+        }
+    }
     if stats() != before
         || function.bus_master_enabled() != Ok(false)
         || function.enable_bus_master() != Err(DmaError::Retired)
@@ -113,5 +158,58 @@ fn run() -> Result<(), &'static str> {
     crate::console::debug_print(format_args!(
         "[nvme] admin verified: 40 Identify commands, SQ/CQ reused, namespace geometry, DMA freed after disable\n"
     ));
+    #[cfg(feature = "selftest-nvme-read")]
+    crate::console::debug_print(format_args!(
+        "[nvme] reads verified: 25 sectors, {native_bytes}-byte native LBA, rings reused, DMA freed after disable\n"
+    ));
+    Ok(())
+}
+
+#[cfg(feature = "selftest-nvme-read")]
+fn verify_reads<M: kitty_hal::DmaMemory>(
+    queue: &mut kitty_nvme::ReadQueue<M>,
+    registers: &impl kitty_hal::RegisterBlock,
+) -> Result<(), &'static str> {
+    let geometry = queue.geometry();
+    let bytes = geometry.sector_bytes() as usize;
+    let mut out = [0xa5; 4096];
+    for lba in [geometry.sector_count(), u64::MAX] {
+        if queue.read_sector(registers, lba, &mut out[..bytes], POLLS)
+            != Err(kitty_nvme::AdminError::Bounds)
+        {
+            return Err("I/O bounds");
+        }
+    }
+    if queue.read_sector(registers, 0, &mut out[..bytes - 1], POLLS)
+        != Err(kitty_nvme::AdminError::Bounds)
+        || out != [0xa5; 4096]
+    {
+        return Err("I/O output bounds");
+    }
+    for _ in 0..2 {
+        for lba in 0..12 {
+            queue
+                .read_sector(registers, lba, &mut out[..bytes], POLLS)
+                .map_err(|_| "NVM Read")?;
+            if out[..bytes]
+                .iter()
+                .enumerate()
+                .any(|(index, byte)| *byte != ((lba * 17 + index as u64) % 251) as u8)
+            {
+                return Err("sector contents");
+            }
+        }
+    }
+    queue
+        .read_sector(
+            registers,
+            geometry.sector_count() - 1,
+            &mut out[..bytes],
+            POLLS,
+        )
+        .map_err(|_| "last LBA read")?;
+    if out[..bytes] != [0; 4096][..bytes] {
+        return Err("last sector contents");
+    }
     Ok(())
 }

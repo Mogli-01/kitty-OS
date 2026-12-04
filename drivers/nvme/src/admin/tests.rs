@@ -107,6 +107,12 @@ struct Hardware {
     commands: Cell<u32>,
     stuck: Cell<bool>,
     fail: Cell<Option<u64>>,
+    io_memory: RefCell<Option<Memory>>,
+    io_commands: Cell<u32>,
+    io_depth: Cell<u16>,
+    setup: Cell<u8>,
+    fail_opcode: Cell<Option<u8>>,
+    sector_bytes: Cell<u32>,
 }
 impl Hardware {
     fn new(memory: Memory) -> Self {
@@ -120,6 +126,12 @@ impl Hardware {
             commands: Cell::new(0),
             stuck: Cell::new(false),
             fail: Cell::new(None),
+            io_memory: RefCell::new(None),
+            io_commands: Cell::new(0),
+            io_depth: Cell::new(8),
+            setup: Cell::new(0),
+            fail_opcode: Cell::new(None),
+            sector_bytes: Cell::new(512),
         }
     }
     fn complete(&self, next_tail: u16) {
@@ -138,22 +150,53 @@ impl Hardware {
         }
         let slot = u64::from((next_tail + ADMIN_QUEUE_ENTRIES - 1) % ADMIN_QUEUE_ENTRIES) * 64;
         let command = self.memory.read32(slot).unwrap();
-        assert_eq!(command & 0xffff, 6); // No fused operation or alternate data pointer format.
-        assert_eq!(self.memory.read64(slot + 24), Some(self.memory.base + DATA));
-        assert_eq!(self.memory.read64(slot + 32), Some(0)); // No PRP2 for a single page.
-        assert_eq!(self.memory.read64(slot + 16), Some(0)); // No metadata pointer.
-        assert_eq!(self.memory.read32(slot + 8), Some(0));
-        assert_eq!(self.memory.read32(slot + 12), Some(0));
-        for offset in (slot + 44..slot + 64).step_by(4) {
+        let opcode = command as u8;
+        assert_eq!(command & 0xff00, 0);
+        let namespace = self.memory.read32(slot + 4).unwrap();
+        let cdw10 = self.memory.read32(slot + 40).unwrap();
+        let cdw11 = self.memory.read32(slot + 44).unwrap();
+        if opcode == 6 {
+            assert_eq!(self.memory.read64(slot + 24), Some(self.memory.base + DATA));
+            assert!(cdw10 <= 1);
+            assert_eq!(namespace == 0, cdw10 == 1);
+            assert_eq!(cdw11, 0);
+        } else {
+            assert_eq!(namespace, 0);
+            let io = self.io_memory.borrow();
+            let io = io.as_ref().unwrap();
+            match opcode {
+                9 => {
+                    assert_eq!(self.setup.replace(1), 0);
+                    assert_eq!((cdw10, cdw11), (7, 0));
+                    assert_eq!(self.memory.read64(slot + 24), Some(0));
+                }
+                5 => {
+                    assert_eq!(self.setup.replace(2), 1);
+                    assert_eq!(cdw11, 1);
+                    assert_eq!(self.memory.read64(slot + 24), Some(io.base + CQ));
+                    self.io_depth.set((cdw10 >> 16) as u16 + 1);
+                    assert_eq!(cdw10 as u16, 1);
+                }
+                1 => {
+                    assert_eq!(self.setup.replace(3), 2);
+                    assert_eq!(cdw11, 0x10001);
+                    assert_eq!(self.memory.read64(slot + 24), Some(io.base));
+                    assert_eq!(cdw10, (u32::from(self.io_depth.get() - 1) << 16) | 1);
+                }
+                _ => panic!("unexpected admin opcode"),
+            }
+        }
+        assert_eq!(self.memory.read64(slot + 32), Some(0));
+        assert_eq!(self.memory.read64(slot + 16), Some(0));
+        assert_eq!(self.memory.read64(slot + 8), Some(0));
+        for offset in (slot + 48..slot + 64).step_by(4) {
             assert_eq!(self.memory.read32(offset), Some(0));
         }
-        let namespace = self.memory.read32(slot + 4).unwrap();
-        let cns = self.memory.read32(slot + 40).unwrap();
-        assert!(cns <= 1);
-        assert_eq!(namespace == 0, cns == 1);
         let mut mem = self.memory.bytes.borrow_mut();
-        for (at, byte) in mem[DATA as usize..].iter_mut().enumerate() {
-            *byte = ((at as u64 + u64::from(namespace) + u64::from(index)) % 251) as u8;
+        if opcode == 6 {
+            for (at, byte) in mem[DATA as usize..].iter_mut().enumerate() {
+                *byte = ((at as u64 + u64::from(namespace) + u64::from(index)) % 251) as u8;
+            }
         }
         let entry = CQ as usize + (index as usize % ADMIN_QUEUE_ENTRIES as usize) * 16;
         let queue = u32::from(next_tail)
@@ -168,13 +211,54 @@ impl Hardware {
         }
         let id = ((command >> 16) as u16).wrapping_add(u16::from(self.mode.get() == Mode::WrongId));
         let status = u32::from(phase)
-            | if self.mode.get() == Mode::Status {
+            | if self.mode.get() == Mode::Status || self.fail_opcode.get() == Some(opcode) {
                 0x8002
             } else {
                 0
             };
         mem[entry + 8..entry + 12].copy_from_slice(&queue.to_le_bytes());
         mem[entry + 12..entry + 16].copy_from_slice(&(u32::from(id) | status << 16).to_le_bytes());
+    }
+    fn read_complete(&self, next_tail: u16) {
+        assert_eq!(self.setup.get(), 3);
+        let index = self.io_commands.get();
+        self.io_commands.set(index + 1);
+        if self.mode.get() == Mode::Timeout {
+            return;
+        }
+        let loan = self.io_memory.borrow();
+        let memory = loan.as_ref().unwrap();
+        let depth = self.io_depth.get();
+        let slot = u64::from((next_tail + depth - 1) % depth) * 64;
+        let command = memory.read32(slot).unwrap();
+        assert_eq!(command & 0xffff, 2); // NVM Read, never Write.
+        assert_eq!(memory.read32(slot + 4), Some(1));
+        assert_eq!(memory.read64(slot + 8), Some(0));
+        assert_eq!(memory.read64(slot + 16), Some(0));
+        assert_eq!(memory.read64(slot + 24), Some(memory.base + DATA));
+        assert_eq!(memory.read64(slot + 32), Some(0));
+        for at in (slot + 48..slot + 64).step_by(4) {
+            assert_eq!(memory.read32(at), Some(0));
+        }
+        let lba = memory.read64(slot + 40).unwrap();
+        let mut mem = memory.bytes.borrow_mut();
+        for (at, byte) in mem[DATA as usize..DATA as usize + self.sector_bytes.get() as usize]
+            .iter_mut()
+            .enumerate()
+        {
+            *byte = ((lba * 17 + at as u64) % 251) as u8;
+        }
+        let entry = CQ as usize + index as usize % depth as usize * 16;
+        let sqid = if self.mode.get() == Mode::WrongQueue {
+            0
+        } else {
+            1
+        };
+        let queue = u32::from(next_tail) | (sqid << 16);
+        let phase = u32::from(index / u32::from(depth) % 2 == 0);
+        mem[entry + 8..entry + 12].copy_from_slice(&queue.to_le_bytes());
+        mem[entry + 12..entry + 16]
+            .copy_from_slice(&((command & 0xffff0000) >> 16 | (phase << 16)).to_le_bytes());
     }
 }
 impl RegisterBlock for Hardware {
@@ -202,6 +286,8 @@ impl RegisterBlock for Hardware {
             }
             0x1000 => self.complete(value as u16),
             0x1004 => assert!(value < u32::from(ADMIN_QUEUE_ENTRIES)),
+            0x1008 => self.read_complete(value as u16),
+            0x100c => assert!(value < u32::from(self.io_depth.get())),
             _ => {}
         }
         Some(())
@@ -427,4 +513,155 @@ fn partial_configuration_failure_is_not_retryable() {
     assert_eq!(queue.configure(&hw, 0x1008), Err(AdminError::Registers));
     hw.fail.set(None);
     assert_eq!(queue.configure(&hw, 0x1008), Err(AdminError::Poisoned));
+}
+
+fn geometry(bytes: u32) -> crate::Namespace {
+    let mut raw = [0; 4096];
+    raw[..8].copy_from_slice(&(1u64 << 40).to_le_bytes());
+    raw[8..16].copy_from_slice(&(1u64 << 40).to_le_bytes());
+    raw[130] = bytes.trailing_zeros() as u8;
+    crate::Namespace::from_identify(&raw).unwrap()
+}
+fn with_io(
+    bytes: u32,
+    max_entries: u16,
+) -> (AdminQueue<Memory>, crate::ReadQueue<Memory>, Hardware) {
+    let memory = Memory::new();
+    let hw = Hardware::new(memory.clone());
+    hw.cap.set((1 << 37) | u64::from(max_entries - 1));
+    hw.sector_bytes.set(bytes);
+    let mut admin = AdminQueue::new(memory).unwrap_or_else(|_| panic!("admin"));
+    admin.configure(&hw, 0x1010).unwrap();
+    admin.start(&hw, 4).unwrap();
+    let mut data = Memory::new();
+    data.base += ADMIN_DMA_BYTES;
+    *hw.io_memory.borrow_mut() = Some(data.clone());
+    let queue = crate::ReadQueue::new(data, 1, geometry(bytes)).unwrap_or_else(|_| panic!("I/O"));
+    (admin, queue, hw)
+}
+#[test]
+fn reads_native_sectors_and_high_lbas_with_bounded_queue_sizes_and_phase_wraps() {
+    for (bytes, capacity, commands) in [(512, 2, 17), (512, 8, 17), (4096, 8, 1)] {
+        let (mut admin, mut queue, hw) = with_io(bytes, capacity);
+        admin.create_io_queues(&hw, &mut queue, 4).unwrap();
+        assert_eq!(hw.io_depth.get(), capacity);
+        let mut out = [0; 4096];
+        for index in 0..commands {
+            let lba = (1u64 << 32) + index;
+            queue
+                .read_sector(&hw, lba, &mut out[..bytes as usize], 4)
+                .unwrap();
+            for (at, byte) in out[..bytes as usize].iter().enumerate() {
+                assert_eq!(*byte, ((lba * 17 + at as u64) % 251) as u8);
+            }
+        }
+        assert_eq!(hw.io_commands.get(), commands as u32);
+    }
+}
+#[test]
+fn io_creation_and_read_bounds_are_checked_before_command_publication() {
+    let (mut admin, mut queue, hw) = with_io(512, 8);
+    let mut out = [0xa5; 512];
+    assert_eq!(
+        queue.read_sector(&hw, 0, &mut out, 4),
+        Err(AdminError::State)
+    );
+    admin.create_io_queues(&hw, &mut queue, 4).unwrap();
+    assert_eq!(
+        admin.create_io_queues(&hw, &mut queue, 4),
+        Err(AdminError::State)
+    );
+    for lba in [1 << 40, u64::MAX] {
+        assert_eq!(
+            queue.read_sector(&hw, lba, &mut out, 4),
+            Err(AdminError::Bounds)
+        );
+    }
+    assert_eq!(
+        queue.read_sector(&hw, 0, &mut out[..511], 4),
+        Err(AdminError::Bounds)
+    );
+    assert_eq!(out, [0xa5; 512]);
+    assert_eq!(hw.io_commands.get(), 0);
+    queue.read_sector(&hw, (1 << 40) - 1, &mut out, 4).unwrap();
+}
+#[test]
+fn failed_io_creation_requires_controller_teardown() {
+    for opcode in [9, 5, 1] {
+        let (mut admin, mut queue, hw) = with_io(512, 8);
+        hw.fail_opcode.set(Some(opcode));
+        assert_eq!(
+            admin.create_io_queues(&hw, &mut queue, 4),
+            Err(AdminError::DeviceStatus(0x8002))
+        );
+        assert_eq!(
+            queue.read_sector(&hw, 0, &mut [0; 512], 4),
+            Err(AdminError::Poisoned)
+        );
+        assert_eq!(
+            admin.create_io_queues(&hw, &mut queue, 4),
+            Err(AdminError::Poisoned)
+        );
+    }
+}
+#[test]
+fn io_rejects_admin_completions_and_preserves_output_on_timeout_and_dma_errors() {
+    for variant in 0..3 {
+        let (mut admin, mut queue, hw) = with_io(512, 8);
+        admin.create_io_queues(&hw, &mut queue, 4).unwrap();
+        match variant {
+            0 => hw.mode.set(Mode::WrongQueue),
+            1 => hw.mode.set(Mode::Timeout),
+            _ => hw
+                .io_memory
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .fail_read
+                .set(Some(DATA + 511)),
+        }
+        let mut out = [0xa5; 512];
+        assert!(queue.read_sector(&hw, 7, &mut out, 4).is_err());
+        assert_eq!(out, [0xa5; 512]);
+        assert_eq!(
+            queue.read_sector(&hw, 7, &mut out, 4),
+            Err(AdminError::Poisoned)
+        );
+        assert_eq!(hw.io_commands.get(), 1);
+    }
+}
+#[test]
+fn io_memory_is_returned_on_invalid_namespace_and_short_windows_never_create_queues() {
+    let memory = Memory::new();
+    let original = memory.bytes.clone();
+    let (returned, error) = crate::ReadQueue::new(memory, 0, geometry(512))
+        .err()
+        .unwrap();
+    assert_eq!(error, AdminError::Bounds);
+    assert!(Rc::ptr_eq(&original, &returned.bytes));
+    let (mut admin, mut queue, hw) = with_io(512, 8);
+    admin.window_bytes = 0x1008;
+    assert!(matches!(
+        admin.create_io_queues(&hw, &mut queue, 4),
+        Err(AdminError::Controller(_))
+    ));
+    assert_eq!(hw.commands.get(), 0);
+    admin.window_bytes = 0x1010;
+    admin.create_io_queues(&hw, &mut queue, 4).unwrap();
+    assert_eq!(hw.commands.get(), 3);
+}
+
+#[test]
+fn reads_additional_native_sector_sizes() {
+    for bytes in [1024, 2048] {
+        let (mut admin, mut queue, hw) = with_io(bytes, 8);
+        admin.create_io_queues(&hw, &mut queue, 4).unwrap();
+        let mut out = [0; 2048];
+        queue
+            .read_sector(&hw, 19, &mut out[..bytes as usize], 4)
+            .unwrap();
+        for (index, byte) in out[..bytes as usize].iter().enumerate() {
+            assert_eq!(*byte, ((19 * 17 + index) % 251) as u8);
+        }
+    }
 }

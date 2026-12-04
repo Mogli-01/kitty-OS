@@ -1504,7 +1504,7 @@ não instalam um novo mount permanente na raiz VFS.
 por valor. `new` exige `ADMIN_DMA_BYTES` (12 KiB) contíguos e alinhados
 a 4 KiB, verifica todos os endereços e limpa a área. Devolve `(dma, erro)`
 se falhar. Usa três páginas separadas para SQ, CQ e Identify; oito entradas
-por anel e um comando pendente. Não cria filas de I/O nem envia escritas.
+por anel e um comando pendente. Não envia escritas ao disco.
 
 O chamador reclama PCI com bus mastering desligado, chama
 `disable(registers, polls)`, prepara a concessão e chama
@@ -1529,6 +1529,39 @@ o orçamento de timeout do controlador; não representam milissegundos.
 quarentena. A montagem NVMe e os BAR partilhados com MSI-X dependem de #194.
 O teste não contorna essa proteção: QEMU recente usa BAR exclusivo para
 Identify e confirma a recusa no modo partilhado; QEMU 8.2 só testa a recusa.
+
+### Leitura de setores NVMe — INSTÁVEL
+
+`kitty_nvme::ReadQueue<M: DmaMemory>::new(dma, namespace, geometry)` possui
+outra concessão `IO_DMA_BYTES` (12 KiB), com SQ, CQ e dados em páginas de
+4 KiB separadas. Exige namespace diferente de 0/0xffffffff e geometria
+validada por `Namespace::from_identify`; devolve a concessão em erro.
+A geometria e a concessão têm de pertencer ao mesmo controlador/namespace
+que será usado pela fila administrativa. Alocar ambas antes de ligar bus mastering.
+
+Depois de iniciar o controlador, `AdminQueue::create_io_queues(registers,
+&mut read_queue, polls)` negoceia um par com Set Features/Number of Queues,
+cria CQ 1 contígua sem interrupções e depois SQ 1 ligada a essa CQ.
+Seleciona entre duas e oito entradas conforme CAP.MQES, e exige que os
+doorbells da fila 1 caibam na janela guardada por `configure`. Só permite
+um par por controlador. Falha parcial invalida a fila e exige teardown;
+não se reutiliza o identificador nem a concessão antes de desativar o controlador.
+
+`read_sector(registers, lba, out, polls)` exige um setor nativo completo,
+de 512, 1024, 2048 ou 4096 bytes, dentro de NSZE. Usa NVM Read com NLB=0
+e um PRP para a página de dados; não expõe Write nem comandos arbitrários.
+Teve de haver criação bem-sucedida do par. Só há um pedido pendente.
+O transporte partilhado com a fila administrativa valida fase/CID/SQID/SQHD
+antes de confirmar a CQ. As conclusões administrativas não são aceites
+na fila de I/O. O destino permanece intacto em qualquer erro, incluindo
+falha tardia de leitura de DMA. Erros de limites são recuperáveis; falhas
+após começar um comando inutilizam a fila. Usa o mesmo `AdminError`.
+
+`geometry` devolve a geometria conhecida. `into_dma` não pára DMA:
+confirmar `disable` do controlador e bus mastering desligado antes de
+libertar **ambas** as concessões; manter em quarentena se isso falhar.
+Ainda não há montagem NVMe permanente. #194 continua necessário para
+BAR partilhado com MSI-X; o runner conserva o teste dessa recusa.
 
 ### Fila AHCI só de leitura — INSTÁVEL
 

@@ -1,8 +1,11 @@
-//! NVMe controller layout and geometry for read-only NVM namespaces.
+//! NVMe controller layout, queues and read-only NVM namespaces.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod read;
+mod transport;
+pub use read::{IO_DMA_BYTES, ReadQueue};
 mod controller;
 pub use controller::{ControllerCapabilities, ControllerError, QueueDoorbells};
 mod admin;

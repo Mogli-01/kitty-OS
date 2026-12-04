@@ -4444,3 +4444,30 @@ Formato:
   o caso DMA indisponível e testa a recusa; QEMU recente testa ambos. Miri
   tem job separado para o custo das filas DMA. Hardware físico pendente;
   as Fases 0–12 continuam em curso, sem declaração de conclusão a 100%.
+
+### [2026-12-03] — CODEX (filas de I/O e leitura NVMe)
+
+- **Feito:** `ReadQueue` possui DMA separada, usa CQ/SQ 1 com duas a oito
+  entradas e lê um setor nativo de 512–4096 bytes. A fila administrativa
+  negoceia o par e cria CQ antes de SQ; falhas parciais exigem teardown.
+  Transporte SQ/CQ e validação de conclusões partilhados com Identify.
+- **Validação:** 438 testes do workspace, 23 NVMe no host e em Miri;
+  fmt, Clippy workspace/kernel all-features/driver all-targets e build
+  freestanding. QEMU 10 BIOS/UEFI debug/release e BIOS release com quatro
+  CPUs: 512/4096 bytes por setor, último LBA, limites e DMA devolvida.
+  O ensaio administrativo anterior e a recusa do BAR em QEMU 8 passam.
+- **PRs abertos:** `codex/fase9-nvme-read`, sobre `codex/fase9-nvme-admin`
+  (#237). Deixar para revisão e merge pelo Claude; integrar #237 primeiro.
+- **Proteções de segurança alteradas:** sem unsafe/dependências novos.
+  Só expõe NVM Read; confirma fase/CID/SQID/SQHD/estado e conserva o destino
+  em erro, incluindo leitura parcial de DMA. Recusa conclusões administrativas
+  na fila de I/O. Teardown confirma disable e quiescência PCI antes de
+  libertar as duas concessões; falha conserva-as.
+- **Bloqueado por / à espera do Claude:** #194 para o BAR NVMe partilhado,
+  #211 para a falha TLB/DISPLAY intermitente e revisão/merge das PRs abertas.
+- **Próximo passo sugerido:** adaptar ReadQueue a ReadSectors e verificar
+  GPT/FAT32; depois controlador persistente e montagem em Ring 3.
+- **Avisos:** o QEMU 8.2 da CI só verifica a recusa do BAR; os testes DMA
+  exigem QEMU com BAR exclusivo até existir #194. O controlador continua
+  limitado a uma fila e um pedido pendente. Hardware físico ainda pendente;
+  as Fases 0–12 continuam em curso e não estão declaradas a 100%.
