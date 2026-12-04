@@ -36,73 +36,91 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
             );
             continue;
         }
-        let mut fixture = Command::new("python3");
-        fixture
-            .arg(crate::root().join("tests/storage/make_fixture.py"))
-            .arg("--raw")
-            .arg(&disk);
-        if name == "backup" {
-            fixture.arg("--backup-only");
-        }
-        crate::run_cmd(&mut fixture)?;
-        if name == "invalid" {
-            let mut image = OpenOptions::new()
-                .write(true)
-                .open(&disk)
-                .map_err(|e| format!("opening GPT fixture: {e}"))?;
-            let length = image
-                .metadata()
-                .map_err(|e| format!("sizing GPT fixture: {e}"))?
-                .len();
-            let backup = length.checked_sub(512).ok_or("short GPT fixture")?;
-            for at in [512, backup] {
-                image
-                    .seek(SeekFrom::Start(at))
-                    .and_then(|_| image.write_all(&[0; 8]))
-                    .map_err(|e| format!("corrupting GPT signature: {e}"))?;
+        for sector_bytes in [512u64, 4096] {
+            if !exclusive && sector_bytes != 512 {
+                continue;
             }
-        }
-        let mut case = guest.clone();
-        if exclusive {
-            case.expect
-                .push("[nvme] teardown verified: admin and I/O DMA freed".into());
+            let mut fixture = Command::new("python3");
+            fixture
+                .arg(crate::root().join("tests/storage/make_fixture.py"))
+                .arg("--raw")
+                .arg("--sector-bytes")
+                .arg(sector_bytes.to_string())
+                .arg(&disk);
+            if name == "backup" {
+                fixture.arg("--backup-only");
+            }
+            crate::run_cmd(&mut fixture)?;
             if name == "invalid" {
-                case.expect_panic = true;
-                case.expect
-                    .push(format!("NVMe admin self-test failed: {outcome}"));
-            } else {
-                case.expect
-                    .push(format!("[nvme] GPT/FAT32 read verified ({outcome} GPT)"));
-                case.expect.push(
-                    "[vfs] shared FAT32 file retained its mount: contents and EOF verified".into(),
-                );
+                let mut image = OpenOptions::new()
+                    .write(true)
+                    .open(&disk)
+                    .map_err(|e| format!("opening GPT fixture: {e}"))?;
+                let length = image
+                    .metadata()
+                    .map_err(|e| format!("sizing GPT fixture: {e}"))?
+                    .len();
+                let backup = length
+                    .checked_sub(sector_bytes)
+                    .ok_or("short GPT fixture")?;
+                for at in [sector_bytes, backup] {
+                    image
+                        .seek(SeekFrom::Start(at))
+                        .and_then(|_| image.write_all(&[0; 8]))
+                        .map_err(|e| format!("corrupting GPT signature: {e}"))?;
+                }
             }
-        } else {
-            case.expect
-                .push("[nvme] shared MSI-X BAR refused; bus mastering disabled".into());
-        }
-        let mut command = debug_exit_command(&case, &kernel)?;
-        command.args(["-nic", "none", "-drive"]).arg(format!(
-            "if=none,id=kitty-nvme,format=raw,readonly=on,file={}",
-            disk.display()
-        ));
-        let mut device = "nvme,drive=kitty-nvme,serial=kitty-admin".to_string();
-        if configurable {
-            device.push_str(if exclusive {
-                ",msix-exclusive-bar=on"
+            let mut case = guest.clone();
+            if exclusive {
+                case.expect.push(format!(
+                    "[nvme] native filesystem sectors: {sector_bytes} bytes"
+                ));
+                case.expect
+                    .push("[nvme] teardown verified: admin and I/O DMA freed".into());
+                if name == "invalid" {
+                    case.expect_panic = true;
+                    case.expect
+                        .push(format!("NVMe admin self-test failed: {outcome}"));
+                } else {
+                    case.expect
+                        .push(format!("[nvme] GPT/FAT32 read verified ({outcome} GPT)"));
+                    case.expect.push(
+                        "[vfs] shared FAT32 file retained its mount: contents and EOF verified"
+                            .into(),
+                    );
+                }
             } else {
-                ",msix-exclusive-bar=off"
-            });
+                case.expect
+                    .push("[nvme] shared MSI-X BAR refused; bus mastering disabled".into());
+            }
+            let mut command = debug_exit_command(&case, &kernel)?;
+            command.args(["-nic", "none", "-drive"]).arg(format!(
+                "if=none,id=kitty-nvme,format=raw,readonly=on,file={}",
+                disk.display()
+            ));
+            let mut device = "nvme,drive=kitty-nvme,serial=kitty-admin".to_string();
+            if configurable {
+                device.push_str(if exclusive {
+                    ",msix-exclusive-bar=on"
+                } else {
+                    ",msix-exclusive-bar=off"
+                });
+            }
+            if sector_bytes != 512 {
+                device.push_str(&format!(
+                    ",logical_block_size={sector_bytes},physical_block_size={sector_bytes}"
+                ));
+            }
+            command.arg("-device").arg(device);
+            if case.bios {
+                command.args(["-boot", "order=d"]);
+            }
+            finish_boot_test(
+                &case,
+                &mut command,
+                &build_dir().join(format!("serial-nvme-storage-{sector_bytes}-{name}.log")),
+            )?;
         }
-        command.arg("-device").arg(device);
-        if case.bios {
-            command.args(["-boot", "order=d"]);
-        }
-        finish_boot_test(
-            &case,
-            &mut command,
-            &build_dir().join(format!("serial-nvme-storage-{name}.log")),
-        )?;
     }
     println!("xtask: NVMe GPT/FAT32 fixture passed");
     Ok(())

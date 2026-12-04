@@ -1,0 +1,178 @@
+//! Verify generated disk formats with the actual GPT/FAT32 parsers, without QEMU.
+use kitty_storage::{
+    ReadAt, ReadError,
+    gpt::{Gpt, HeaderCopy},
+};
+use kitty_vfs::{EntryInfo, FileSystem, Kind, ReadOnlyFile};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "kitty-native-fixture-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+#[derive(Debug)]
+struct Disk {
+    file: Mutex<File>,
+    length: u64,
+}
+impl Disk {
+    fn open(path: &Path) -> Self {
+        let file = File::open(path).unwrap();
+        let length = file.metadata().unwrap().len();
+        Self {
+            file: Mutex::new(file),
+            length,
+        }
+    }
+}
+impl ReadAt for Disk {
+    fn byte_len(&self) -> u64 {
+        self.length
+    }
+    fn read_exact_at(&self, offset: u64, out: &mut [u8]) -> Result<(), ReadError> {
+        if offset
+            .checked_add(out.len() as u64)
+            .is_none_or(|end| end > self.length)
+        {
+            return Err(ReadError);
+        }
+        let mut file = self.file.lock().map_err(|_| ReadError)?;
+        file.seek(SeekFrom::Start(offset))
+            .and_then(|_| file.read_exact(out))
+            .map_err(|_| ReadError)
+    }
+}
+fn command(path: &Path, sector: u32) -> Command {
+    let mut command = Command::new("python3");
+    command
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/storage/make_fixture.py"))
+        .arg("--raw")
+        .arg("--sector-bytes")
+        .arg(sector.to_string())
+        .arg(path);
+    command
+}
+fn fixture(temp: &Temp, sector: u32, backup: bool) -> PathBuf {
+    let path = temp.0.join("disk.img");
+    let mut command = command(&path, sector);
+    if backup {
+        command.arg("--backup-only");
+    }
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    path
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
+fn native_sizes_preserve_gpt_recovery_and_fragmented_file_reads() {
+    for sector in [512, 1024, 2048, 4096] {
+        for backup in [false, true] {
+            let temp = Temp::new();
+            let path = fixture(&temp, sector, backup);
+            let gpt = Gpt::read(Disk::open(&path), sector).unwrap();
+            assert_eq!(
+                gpt.header_copy(),
+                if backup {
+                    HeaderCopy::Backup
+                } else {
+                    HeaderCopy::Primary
+                }
+            );
+            let fs = kitty_fat32::Fat32::mount(gpt.into_partition(1).unwrap()).unwrap();
+            assert!(FileSystem::read_dir(&fs, "/").unwrap().any(|entry| {
+                let entry = entry.unwrap();
+                entry.name().eq_ignore_ascii_case("KITTY.TXT") && entry.kind() == Kind::File
+            }));
+            let mut file = FileSystem::open(&fs, "/KITTY.TXT").unwrap();
+            assert_eq!(ReadOnlyFile::len(&file), u64::from(2 * sector + 4));
+            let mut data = vec![0; sector as usize + 8];
+            assert_eq!(
+                file.read_at(u64::from(sector - 4), &mut data),
+                Ok(data.len())
+            );
+            assert_eq!(&data[..4], b"AAAA");
+            assert!(
+                data[4..4 + sector as usize]
+                    .iter()
+                    .all(|byte| *byte == b'B')
+            );
+            assert_eq!(&data[4 + sector as usize..], b"CCCC");
+            let eof = ReadOnlyFile::len(&file);
+            assert_eq!(file.read_at(eof, &mut data), Ok(0));
+        }
+    }
+}
+#[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
+fn a_512_byte_gpt_unit_cannot_read_a_larger_native_disk() {
+    for sector in [1024, 2048, 4096] {
+        let temp = Temp::new();
+        let path = fixture(&temp, sector, false);
+        assert!(Gpt::read(Disk::open(&path), 512).is_err());
+    }
+}
+#[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
+fn both_invalid_gpt_signatures_are_rejected_at_native_offsets() {
+    for sector in [512, 4096] {
+        let temp = Temp::new();
+        let path = fixture(&temp, sector, false);
+        let mut file = OpenOptions::new().write(true).open(&path).unwrap();
+        let length = file.metadata().unwrap().len();
+        for at in [u64::from(sector), length - u64::from(sector)] {
+            file.seek(SeekFrom::Start(at)).unwrap();
+            file.write_all(&[0; 8]).unwrap();
+        }
+        assert!(Gpt::read(Disk::open(&path), sector).is_err());
+    }
+}
+#[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
+fn invalid_native_sizes_do_not_overwrite_an_existing_output() {
+    let temp = Temp::new();
+    let path = temp.0.join("preserve.img");
+    fs::write(&path, b"preserve this file").unwrap();
+    for sector in [0, 256, 8192] {
+        assert!(!command(&path, sector).output().unwrap().status.success());
+        assert_eq!(fs::read(&path).unwrap(), b"preserve this file");
+    }
+}
+#[cfg(unix)]
+#[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
+fn native_4k_raw_fixture_keeps_zero_regions_sparse() {
+    use std::os::unix::fs::MetadataExt;
+    let temp = Temp::new();
+    let path = fixture(&temp, 4096, false);
+    let metadata = fs::metadata(path).unwrap();
+    assert!(metadata.len() > 256 * 1024 * 1024);
+    assert!(metadata.blocks() * 512 < 1024 * 1024);
+}

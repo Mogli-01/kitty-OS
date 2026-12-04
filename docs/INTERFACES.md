@@ -1577,8 +1577,11 @@ O autoteste usa o verificador comum dos discos virtio/AHCI: diretório,
 ficheiro fragmentado, leituras entre clusters, EOF e ficheiro partilhado
 que retém a montagem. O runner `test-nvme-storage` verifica as GPT primária
 e de reserva e recusa ambas inválidas, exigindo cleanup completo antes
-do pânico esperado. A fixture NVMe é só de leitura, com setores de 512 bytes.
-A integração ainda não cria um mount permanente nem handles em Ring 3.
+do pânico esperado. A fixture NVMe é só de leitura e usa setores nativos
+de 512 e 4096 bytes. O gerador aceita também 1024 e 2048 bytes, verificados
+no host. Os tamanhos dos clusters da fixture e do ficheiro fragmentado
+acompanham os setores. O teste usa uma montagem local ao autoteste. A
+montagem persistente em Ring 3 tem o seu contrato abaixo.
 
 ### NVMe persistente em /disk — INSTÁVEL
 

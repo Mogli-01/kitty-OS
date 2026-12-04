@@ -363,16 +363,23 @@ incluem LBA acima de 32 bits, capacidade mínima das filas, todos os quatro
 tamanhos nativos, falha de criação de CQ/SQ e recusa de conclusões da fila errada.
 
 `cargo xtask test-nvme-storage [--release] [--bios]` percorre NVMe →
-ReadSectors → SectorReader → GPT → FAT32/VFS numa fixture com setores
-nativos de 512 bytes. Verifica a leitura do ficheiro fragmentado KITTY.TXT,
+ReadSectors → SectorReader → GPT → FAT32/VFS com setores nativos de
+512 e 4096 bytes em QEMU com BAR exclusivo. Verifica a leitura do ficheiro fragmentado KITTY.TXT,
 a listagem, o fim do ficheiro e um ficheiro partilhado que conserva a
 montagem. Inclui GPT primária, recuperação só pela cópia de reserva e
 assinaturas inválidas nas duas cópias. O caso inválido só causa o pânico
 esperado depois do marcador de teardown e da contagem DMA inicial reposta.
 O adaptador valida o intervalo completo antes de emitir leituras e limita
 cada comando a um setor; um erro posterior pode deixar os setores anteriores
-preenchidos, conforme o contrato ReadSectors. Este ensaio transitório não instala /disk; a feature persistente é separada. QEMU 8.2 conserva apenas o caso de recusa
-MSI-X; QEMU recente executa as quatro variantes.
+preenchidos, conforme o contrato ReadSectors. A montagem deste ensaio é
+local ao autoteste. QEMU 8.2 executa o caso de recusa do BAR partilhado. QEMU recente testa os dois tamanhos com GPT primária, de reserva e
+inválida, além da recusa do BAR partilhado.
+
+`python3 tests/storage/make_fixture.py --raw --sector-bytes 4096 disk.img`
+gera uma imagem de teste esparsa. O gerador aceita setores de 512, 1024,
+2048 e 4096 bytes e mantém 512 como valor por omissão. O teste de host em
+`cargo test -p xtask --test storage_fixture --locked` lê os quatro tamanhos
+com os parsers reais, sem precisar de QEMU.
 
 Não contorna a proteção MSI-X; a integração do caso partilhado depende de #194.
 O teste é opt-in (`selftest-nvme-admin` e `qemu-exit`), sem alterar o arranque normal.
