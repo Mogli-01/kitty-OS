@@ -219,3 +219,18 @@ vizinhas. Falhas de escrita/flush inutilizam a vista, bloqueando novas
 operações. Sem rollback, retry ou flush implícito. A interface é de código
 confiável, sem novos handles ou direitos de user space; as vistas e mounts
 existentes continuam só de leitura.
+
+
+## Overwrite FAT32 e estado de volume (Fase 9, CODEX)
+
+A montagem gravável explícita possui a fonte exclusiva, audita alocações,
+recusa o estado sujo/com erro e exige espelhos coerentes nos blocos FAT
+endereçáveis. A escrita respeita READ_ONLY, cabe no tamanho original e
+marca ARCHIVE antes de alterar dados. Os marcadores de volume sujo são
+persistidos antes de ARCHIVE/dados; finish confirma os dados antes de
+restaurar e confirmar o estado limpo. Sem flush/mark-clean implícitos da
+montagem ao ser largada. Falhas tornam-na inutilizável, sem retry ou rollback.
+Ficheiros emprestados impedem escrita/finish enquanto vivem. A proteção não
+é um journal e não garante atomicidade multi-setor nem repara outros erros
+do volume. Não há novos direitos de processos; os mounts do núcleo continuam
+só de leitura. Os testes usam apenas imagens descartáveis do projeto.

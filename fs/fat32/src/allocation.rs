@@ -83,7 +83,7 @@ impl<R: ReadAt> Fat32<R> {
                         pending.push(cluster);
                         report.directories += 1;
                     }
-                    Node::File { cluster, size } => {
+                    Node::File { cluster, size, .. } => {
                         let count = size.div_ceil(self.layout.cluster_bytes);
                         if count > self.layout.cluster_count {
                             return Err(Error::InvalidChain);

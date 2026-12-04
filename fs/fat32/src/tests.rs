@@ -547,3 +547,5 @@ fn shared_file_reuses_cluster_positions_for_reads_and_seeks() {
 }
 
 mod allocation;
+
+mod writable;

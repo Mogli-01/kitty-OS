@@ -1,6 +1,7 @@
 #![no_main]
 
 use kitty_fat32::{AllocationLimits, Fat32, Kind, ReadAt, ReadError};
+use kitty_storage::{WriteAt, WriteError};
 use libfuzzer_sys::fuzz_target;
 
 const SECTOR_BYTES: u64 = 512;
@@ -43,6 +44,31 @@ impl ReadAt for Volume {
     }
 }
 
+impl WriteAt for Volume {
+    fn write_all_at(&mut self, offset: u64, input: &[u8]) -> Result<(), WriteError> {
+        let end = offset
+            .checked_add(input.len() as u64)
+            .ok_or(WriteError::Bounds)?;
+        if end > self.byte_len() {
+            return Err(WriteError::Bounds);
+        }
+        for (start, bytes) in [
+            (0, self.boot.as_mut_slice()),
+            (FAT_SECTOR * SECTOR_BYTES, self.fat.as_mut_slice()),
+            (ROOT_SECTOR * SECTOR_BYTES, self.clusters.as_mut_slice()),
+        ] {
+            if start <= offset && end <= start + bytes.len() as u64 {
+                bytes[(offset - start) as usize..(end - start) as usize].copy_from_slice(input);
+                return Ok(());
+            }
+        }
+        Err(WriteError::Io)
+    }
+    fn flush(&mut self) -> Result<(), WriteError> {
+        Ok(())
+    }
+}
+
 fn replace(target: &mut [u8], input: &[u8]) {
     let count = target.len().min(input.len());
     target[..count].copy_from_slice(&input[..count]);
@@ -62,6 +88,7 @@ fuzz_target!(|data: &[u8]| {
     volume.boot[36..40].copy_from_slice(&512u32.to_le_bytes());
     volume.boot[44] = 2;
     volume.boot[510..512].copy_from_slice(&[0x55, 0xaa]);
+    volume.fat[4..8].copy_from_slice(&0x0fff_ffffu32.to_le_bytes());
     volume.fat[8..12].copy_from_slice(&0x0fff_ffffu32.to_le_bytes());
     volume.fat[12] = 5;
     volume.fat[20..24].copy_from_slice(&0x0fff_ffffu32.to_le_bytes());
@@ -107,6 +134,19 @@ fuzz_target!(|data: &[u8]| {
             } else if let Ok(mut file) = fs.open(&name) {
                 let _ = file.read_at(0, &mut [0; 32]);
             }
+        }
+    }
+    if let Ok(fs) = std::sync::Arc::try_unwrap(fs) {
+        if let Ok(mut writer) = fs.into_writable(AllocationLimits {
+            max_volume_clusters: 65_525,
+            max_directory_entries: 128,
+            max_pending_directories: 8,
+        }) {
+            let offset = data.get(2).map_or(510, |byte| u64::from(*byte) * 4);
+            let payload = &data[..data.len().min(32)];
+            let _ = writer.overwrite("/sample.bin", offset, payload);
+            let _ = writer.flush();
+            let _ = writer.finish();
         }
     }
 });

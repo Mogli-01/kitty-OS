@@ -1,4 +1,4 @@
-//! Read-only FAT32 volumes over a stable, bounded byte reader.
+//! FAT32 volumes over bounded storage, with explicit fixed-size overwrites.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -9,6 +9,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+mod writable;
+pub use writable::WritableFat32;
 mod allocation;
 pub use allocation::{AllocationAudit, AllocationLimits};
 mod layout;
@@ -35,6 +37,12 @@ pub enum Error {
     NoMemory,
     LimitExceeded,
     CrossLinkedCluster,
+    UncleanVolume,
+    InconsistentFat,
+    ReadOnlyFile,
+    Bounds,
+    Write,
+    Poisoned,
 }
 
 // Bound seek work without retaining every cluster in a large file.
@@ -85,7 +93,7 @@ impl<R: ReadAt> Fat32<R> {
     }
 
     fn lookup_file(&self, path: &str) -> Result<File<'_, R>, Error> {
-        let Node::File { cluster, size } = self.lookup(path)? else {
+        let Node::File { cluster, size, .. } = self.lookup(path)? else {
             return Err(Error::NotFile);
         };
         Ok(File {
@@ -177,7 +185,12 @@ impl<R: ReadAt> Fat32<R> {
 #[derive(Clone, Copy)]
 enum Node {
     Directory(u32),
-    File { cluster: u32, size: u32 },
+    File {
+        cluster: u32,
+        size: u32,
+        attributes: u8,
+        entry_offset: u64,
+    },
 }
 
 struct Found {
@@ -296,10 +309,20 @@ impl<'a, R: ReadAt> Directory<'a, R> {
                         (0x10, 0, cluster) if self.fs.layout.contains(cluster) => {
                             Node::Directory(cluster)
                         }
-                        (0x00, 0, 0) => Node::File { cluster, size },
-                        (0x00, 1.., cluster) if self.fs.layout.contains(cluster) => {
-                            Node::File { cluster, size }
-                        }
+                        (0x00, 0, 0) => Node::File {
+                            cluster,
+                            size,
+                            attributes: entry[11],
+                            entry_offset: self.fs.layout.cluster_offset(self.chain.current)
+                                + u64::from(self.offset - DIRECTORY_ENTRY_BYTES as u32),
+                        },
+                        (0x00, 1.., cluster) if self.fs.layout.contains(cluster) => Node::File {
+                            cluster,
+                            size,
+                            attributes: entry[11],
+                            entry_offset: self.fs.layout.cluster_offset(self.chain.current)
+                                + u64::from(self.offset - DIRECTORY_ENTRY_BYTES as u32),
+                        },
                         _ => return Err(Error::InvalidEntry),
                     };
                     return Ok(Some(Found { short, long, node }));
