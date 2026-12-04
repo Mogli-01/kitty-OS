@@ -59,6 +59,7 @@ mod memory_tests;
 #[cfg(test)]
 #[path = "../../kernel/src/arch/x86_64/pci/claim/msix_layout.rs"]
 mod msix_layout_tests;
+mod nvme_storage_tests;
 mod nvme_tests;
 mod shell_tests;
 mod signing;
@@ -224,6 +225,7 @@ fn main() -> ExitCode {
         "test-usb-hid" => usb_tests::run(&opts),
         "test-nvme-admin" => nvme_tests::run(&opts),
         "test-nvme-read" => nvme_tests::run_read(&opts),
+        "test-nvme-storage" => nvme_storage_tests::run(&opts),
         "test-mouse" => input_tests::run(&opts, input_tests::MOUSE),
         "bench-scheduler" => guest_bench::run(&opts, guest_bench::Measurement::Scheduler),
         "bench-syscall" => guest_bench::run(&opts, guest_bench::Measurement::Syscall),
@@ -244,7 +246,7 @@ fn main() -> ExitCode {
             eprintln!("       cargo xtask test-ipc [--release] [--bios] [--cpus N]");
             eprintln!("       cargo xtask bench-boot [--release] [--bios]");
             eprintln!(
-                "       cargo xtask <test-keyboard|test-mouse|test-usb-hid|test-nvme-admin|test-nvme-read> [--release] [--bios] [--features a,b] [--expect text]"
+                "       cargo xtask <test-keyboard|test-mouse|test-usb-hid|test-nvme-admin|test-nvme-read|test-nvme-storage> [--release] [--bios] [--features a,b] [--expect text]"
             );
             eprintln!(
                 "       cargo xtask <bench-scheduler|bench-syscall> [--release] [--bios] [--cpus N]"
