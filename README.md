@@ -72,6 +72,8 @@ O [guia de compilação](docs/BUILDING.md) inclui a shell, a preparação de um 
 A saída da porta série aparece no terminal; o ecrã do QEMU mostra a consola
 do framebuffer. Se o QEMU ou o OVMF não forem encontrados automaticamente,
 usa as variáveis `KITTY_QEMU`, `KITTY_OVMF` e `KITTY_XORRISO`.
+`KITTY_OVMF_VARS` seleciona um template de variáveis correspondente ao
+firmware, copiado para a pasta de build em cada arranque.
 
 Na primeira preparação do suporte de arranque, o `xtask` descarrega o
 commit fixo do Limine para `build/limine`. Se o pedido falhar, tenta até

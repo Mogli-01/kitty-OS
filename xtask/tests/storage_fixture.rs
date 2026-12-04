@@ -353,3 +353,84 @@ fn fat32_overwrite_finishes_clean_and_preserves_every_other_byte_in_native_image
         }
     }
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
+fn write_fixture_flags_reach_the_expected_gpt_and_fat32_guards() {
+    for flag in [
+        "--dirty",
+        "--mirror-mismatch",
+        "--read-only-partition",
+        "--read-only-file",
+        "--unarchived",
+    ] {
+        let temp = Temp::new();
+        let path = temp.0.join("guard.img");
+        assert!(
+            command(&path, 512)
+                .arg(flag)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let gpt = Gpt::read(Disk::open_writable(&path), 512).unwrap();
+        let first = gpt
+            .partitions()
+            .iter()
+            .find(|p| p.number() == 1)
+            .unwrap()
+            .first_lba();
+        let partition = gpt.into_writable_partition(1);
+        if flag == "--read-only-partition" {
+            assert!(matches!(
+                partition,
+                Err((_, kitty_storage::gpt::Error::ReadOnlyPartition))
+            ));
+            continue;
+        }
+        let volume =
+            kitty_fat32::Fat32::mount(partition.unwrap_or_else(|_| panic!("partition"))).unwrap();
+        let writer = volume.into_writable(audit_limits());
+        match flag {
+            "--dirty" => assert!(matches!(
+                writer,
+                Err((_, kitty_fat32::Error::UncleanVolume))
+            )),
+            "--mirror-mismatch" => assert!(matches!(
+                writer,
+                Err((_, kitty_fat32::Error::InconsistentFat))
+            )),
+            "--read-only-file" => {
+                let mut writer = writer.unwrap_or_else(|_| panic!("mount"));
+                assert_eq!(
+                    writer.overwrite("/KITTY.TXT", 0, b"X"),
+                    Err(kitty_fat32::Error::ReadOnlyFile)
+                );
+                writer
+                    .finish()
+                    .unwrap_or_else(|_| panic!("unchanged finish"));
+            }
+            "--unarchived" => {
+                let mut raw = File::open(&path).unwrap();
+                let mut boot = [0; 512];
+                raw.seek(SeekFrom::Start(first * 512)).unwrap();
+                raw.read_exact(&mut boot).unwrap();
+                let reserved = u64::from(u16::from_le_bytes([boot[14], boot[15]]));
+                let sectors = u64::from(u32::from_le_bytes(boot[36..40].try_into().unwrap()));
+                let at = (first + reserved + u64::from(boot[16]) * sectors) * 512 + 11;
+                let mut attr = [0; 1];
+                raw.seek(SeekFrom::Start(at)).unwrap();
+                raw.read_exact(&mut attr).unwrap();
+                assert_eq!(attr, [0]);
+                let mut writer = writer.unwrap_or_else(|_| panic!("mount"));
+                writer.overwrite("/KITTY.TXT", 0, b"X").unwrap();
+                writer.finish().unwrap_or_else(|_| panic!("clean finish"));
+                raw.seek(SeekFrom::Start(at)).unwrap();
+                raw.read_exact(&mut attr).unwrap();
+                assert_eq!(attr, [0x20]);
+            }
+            _ => unreachable!(),
+        }
+    }
+}

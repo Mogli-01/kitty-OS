@@ -16,6 +16,10 @@ sudo apt-get install --no-install-recommends qemu-system-x86 ovmf xorriso
 
 `KITTY_QEMU` pode indicar o executável do QEMU. `KITTY_OVMF` pode
 indicar a imagem de código OVMF caso a deteção automática falhe.
+`KITTY_OVMF_VARS` indica o template de variáveis correspondente; o xtask
+copia-o para `build` em cada arranque, sem alterar o template. Use-o com
+`KITTY_OVMF` em ensaios de FAT32 gravável, para que o firmware não use o
+próprio disco como armazenamento emulado de variáveis (`NvVars`).
 `KITTY_XORRISO` permite indicar o executável usado para criar a ISO.
 `KITTY_QEMU_CPU` permite indicar o modelo de CPU e os seus modificadores.
 O modelo por omissão é `max`.
@@ -211,3 +215,37 @@ cargo xtask test-shell --release --pantufa --cpus 4 --features disk-fs \
 só produzem ISO/ESP não incorporam a imagem de dados. A opção usa formato
 raw explícito, sem deteção automática, e abre o disco só de leitura no
 QEMU. Só a partição 1 é montada nesta etapa; não há escrita nem hotplug.
+
+
+## Overwrite FAT32 sobre NVMe em QEMU
+
+```sh
+cargo xtask test-nvme-fat-write --release --bios
+cargo xtask test-nvme-fat-write --release
+```
+
+O runner cria imagens GPT/FAT32 descartáveis e recusa `--disk`, `--initrd`
+e `--expect-panic`. Exercita 512/4096 bytes nativos: GPT primária/reserva,
+ARCHIVE inicialmente limpo, ficheiro fragmentado, flush, finish/remount e
+uma escrita deixada sem finish. Verifica as recusas de volume sujo, espelhos
+divergentes, clusters cruzados, ficheiro/partição/backend só de leitura e
+BAR MSI-X protegido. Cada caso exige o retorno de DMA quando aplicável e
+a comparação da imagem inteira no host, incluindo as regiões não alteradas.
+Não ativa escrita nos mounts de processos.
+
+UEFI exige um template de variáveis. A deteção automática procura-o junto
+do firmware conhecido. Ao usar um caminho de código explícito, indique o
+VARS correspondente, por exemplo em Ubuntu:
+
+```sh
+KITTY_OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd \
+KITTY_OVMF_VARS=/usr/share/OVMF/OVMF_VARS_4M.fd \
+cargo xtask test-nvme-fat-write --release
+```
+
+OVMF pode reparar a GPT primária de uma imagem gravável antes do kernel.
+Nesse caso, o runner compara com a GPT completa gerada pelo oracle e continua
+a comparar todos os bytes; não ignora a região GPT. O percurso de recuperação
+pela reserva é exigido em BIOS e nos ensaios UEFI só de leitura. Um QEMU sem
+BAR NVMe exclusivo anuncia os casos saltados e continua a verificar a recusa
+do BAR protegido; os testes de host verificam as flags das fixtures na CI.

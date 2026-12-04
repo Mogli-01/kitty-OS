@@ -234,3 +234,12 @@ Ficheiros emprestados impedem escrita/finish enquanto vivem. A proteção não
 é um journal e não garante atomicidade multi-setor nem repara outros erros
 do volume. Não há novos direitos de processos; os mounts do núcleo continuam
 só de leitura. Os testes usam apenas imagens descartáveis do projeto.
+
+
+O runner NVMe/FAT32 de escrita usa apenas imagens descartáveis próprias;
+recusa --disk/--initrd externos e exige cleanup DMA e imagem integral correta.
+Exercita a recusa de volumes/ficheiros/partições protegidos e o estado dirty
+persistido de uma montagem sem finish. A proteção do BAR MSI-X permanece.
+UEFI usa VARS privado para impedir que NvVars do firmware altere o disco
+da fixture; a reparação GPT conhecida é comparada com uma imagem completa
+canónica, sem mascarar regiões. As features não expõem escrita a processos.

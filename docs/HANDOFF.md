@@ -4741,3 +4741,50 @@ Formato:
   confirmados antes de tentar marcar limpo. O disco encheu durante o link do
   fuzzer: caches antigas foram limpas e a execução seguinte passou. Meta 0–13
   ativa; compositor, hardware físico e integração final continuam pendentes.
+
+### [2026-12-04] — CODEX (overwrite FAT32 sobre NVMe em QEMU)
+
+- **Feito:** runner `test-nvme-fat-write` e features qemu-exit dedicadas usam
+  WriteQueue → SectorWriter → partição GPT gravável → WritableFat32. O ficheiro
+  começa sem ARCHIVE; onze bytes atravessam dois clusters fragmentados. Verifica
+  read-back, flush, finish/remount e uma variante largada após flush sem finish,
+  cuja nova montagem gravável tem de recusar o volume sujo.
+- **Validação:** 473 testes do workspace. Xtask: 26 unitários + oito fixtures
+  nativas passaram; Miri passou os 22 compatíveis, com os quatro unitários de
+  serviços do host e oito fixtures Python/ficheiros ignorados explicitamente.
+  QEMU 10 BIOS/UEFI debug/release e BIOS release com quatro CPUs passaram em
+  512/4096 bytes: primária/reserva, volume sujo, espelhos divergentes, clusters
+  cruzados, ficheiro/partição/backend só de leitura, BAR protegido e montagem
+  sem finish. Cada caso DMA exige cleanup; o host compara a imagem inteira.
+  QEMU 8 BIOS/UEFI verificou o BAR protegido, com skips explícitos dos casos
+  que exigem BAR exclusivo. Regressão do runner NVMe write/flush passou em
+  BIOS release. Clippy workspace/kernel all-features/features reais/xtask
+  all-targets e fmt passaram. A CI inclui o novo runner e as flags são testadas
+  no host mesmo quando o QEMU disponível não executa os casos DMA.
+- **PRs abertos:** `codex/fase9-nvme-fat-overwrite` sobre a #248, que tem os
+  22 checks verdes. Revisão humana e merges continuam com o Claude.
+- **Proteções de segurança alteradas:** sem unsafe, dependências externas,
+  direitos ou serviço persistente de escrita. Runner cria os próprios discos
+  e recusa --disk/--initrd. A proteção MSI-X mantém-se e falhas do backend têm
+  de inutilizar a montagem, sem novas operações ou retry. Testes não mascaram
+  intervalos da imagem ao comparar dados, GPT, metadados e vizinhos.
+- **Firmware:** com KITTY_OVMF sem VARS, OVMF criou NvVars na FAT antes do
+  kernel. KITTY_OVMF_VARS permite agora o template correspondente e o xtask
+  copia-o para armazenamento privado por boot; o runner exige VARS em UEFI.
+  OVMF também repara a GPT primária de discos graváveis. Só quando o kernel
+  reporta uma primária validada, o oracle UEFI de reserva é regenerado como
+  GPT canónica completa. BIOS e testes UEFI só de leitura continuam a exigir
+  recuperação pela reserva. As duas interferências foram observadas nas
+  comparações integrais e estão documentadas em BUILDING/INTERFACES.
+- **Bloqueado por / à espera do Claude:** #194, #211, #242 e integração das PRs.
+- **Próximo passo sugerido:** preparar tokens de ficheiro para o VFS gravável,
+  sem manter SharedFile/Arc de uma FAT32 de fonte imutável enquanto se escreve.
+  Tokens privados devem ter identidade da montagem, validada antes de I/O;
+  uma geração monotónica com recusa de overflow evita ABA sem expor endereços.
+  A montagem retém posse exclusiva e cada operação deve ser serializada pelo
+  dono. Depois definir a interface VFS e pedir a ligação FILE WRITE ao núcleo,
+  incluindo cópia privada de dados, direitos, erro/poison e revogação.
+- **Avisos:** produção e handles de processos continuam só de leitura. Os
+  ensaios são transitórios. Não há criação/crescimento/remoção, timestamps,
+  journal ou reparação. Hardware físico e compositor/integração da Fase 13
+  continuam pendentes; meta 0–13 ativa.
