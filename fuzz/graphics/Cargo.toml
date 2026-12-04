@@ -40,3 +40,10 @@ path = "fuzz_targets/keyboard_focus.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "pointer_capture"
+path = "fuzz_targets/pointer_capture.rs"
+test = false
+doc = false
+bench = false

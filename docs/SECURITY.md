@@ -189,3 +189,20 @@ confiável, sem pedido de cliente. O chamador ainda tem de enviar FOCUS 0/1,
 validar destinos vivos, reiniciar layout, cancelar captura, bloquear rato na
 UI confiável e desligar clientes quando a fila falha. Esta biblioteca não
 é ainda o compositor em execução nem a sua revisão de segurança completa.
+
+
+## Captura de rato e cliques protegidos (Fase 13, CODEX)
+
+PointerRouter usa metadados confiáveis da cena, identidades com cliente e
+geração e hit-test retangular, sem consultar píxeis de aplicações. Recusa
+snapshots duplicados, excessivos ou com frames sobre a barra confiável.
+Cliques recentes e o primeiro clique de foco abrem captura muda até todos
+os botões serem largados, sem arrasto ou fall-through para outra janela.
+Uma captura ativa conserva o alvo, incluindo ao sair do conteúdo; destruição,
+perda, foco e SAK cancelam-na sem a transferir para outro destinatário.
+O overlay confiável suprime input das aplicações e barra/decoração capturam
+os próprios gestos. A política da cena ainda tem de atualizar tempos de
+aparecimento/movimento/exposição/subida, aplicar foco/empilhamento e chamar
+cancel nas transições mesmo entre amostras. Erros exigem ressincronização;
+falhas da fila desligam o destinatário. A biblioteca não é o compositor
+executável nem substitui a revisão de segurança completa da Fase 13.

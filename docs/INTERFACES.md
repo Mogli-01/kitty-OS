@@ -1636,6 +1636,69 @@ Falhas de enfileiramento dos eventos de foco/input exigem desligar o cliente,
 sem redirecionar o evento para outra janela. A biblioteca não implementa
 a seleção/empilhamento, captura do rato, transporte nem compositor executável.
 
+### Captura do rato (`kitty-gfx::window_input::pointer`) — INSTÁVEL
+
+Fornece: CODEX. PointerRouter<T: Copy + Eq> recebe PointerSample (posição
+absoluta, máscara completa de botões, time_ns monotónico), a cena completa
+PointerWindow<T> por ordem fundo→topo, o foco atual e o estado de UI confiável.
+T tem de incluir cliente e geração da janela. A cena e os seus tempos são
+exclusivos do compositor, nunca campos aceites de clientes. WindowGeometry
+vem do Workspace. A pilha de desenho WindowStack e o limite do router usam
+96 janelas, correspondentes a 24 clientes × quatro janelas na D-077.
+
+Cada snapshot é limitado e recusa identidades duplicadas e frames fora da
+área de trabalho, incluindo os que cubram a barra confiável. O cursor é
+limitado ao ecrã. O hit-test usa o retângulo da janela de cima, incluindo a
+decoração; não consulta alfa e não atravessa uma janela até à de baixo.
+Hover pode produzir POINTER no conteúdo de uma janela sem foco; a decisão
+de foco por clique é separada da entrega de movimento.
+
+changed_at_ns marca aparecimento, movimento, exposição de uma área antes
+coberta e subida sem clique direto do utilizador. O dono da cena atualiza
+esse campo em cada mudança; o filtro não calcula o histórico de exposição.
+Uma subida pelo clique que dá foco não reinicia o prazo. O tempo do evento
+INPUT tem de estar no mesmo relógio; não substituir um evento antigo pelo
+tempo atual para o tornar elegível. Um clique com idade inferior a 500 ms,
+ou com changed_at_ns futuro, é engolido sem foco/fall-through. Exatamente
+500 ms é elegível. O primeiro clique elegível numa janela sem foco apenas
+pede foco. Ambos abrem captura muda: nenhum POINTER ou controlo confiável
+recebe o resto desse gesto, incluindo arrasto e libertação, até todos os
+bits de botões ficarem a zero. A amostra neutra de libertação é engolida.
+
+Um clique elegível no conteúdo com foco inicia captura da aplicação até à
+máscara completa ficar a zero. Os eventos permanecem nesse alvo, mesmo ao
+atravessar outras janelas ou a barra. Coordenadas locais fora do conteúdo
+podem ser negativas ou ultrapassar o tamanho; não são limitadas à janela.
+Ao sair do conteúdo há POINTER_LEAVE; o arrasto continua no alvo capturado.
+Depois da libertação, só a próxima amostra seleciona outra janela. Um novo
+botão premido numa janela capturada que ficou recente cancela a entrega e
+abre captura muda, tanto em conteúdo como em decoração.
+
+Barra, decoração e overlay produzem TrustedArea para código do compositor,
+sem POINTER para aplicações. Barra/decoração capturam o seu próprio gesto.
+A decoração de uma janela sem foco respeita primeiro a regra do foco e a
+captura muda. Com trusted_ui ativo, todos os eventos vão para o overlay,
+sem foco nem input para aplicações; botões mantidos ao fechar a UI continuam
+mudos até libertação. Uma captura cujo alvo desaparece não é reanexada à
+janela seguinte, mesmo na mesma posição. Uma geração nova é outro alvo.
+
+PointerRouting devolve posição global normalizada, leave, pedido de focus,
+pointer e trusted. Entregar leave antes de aplicar foco e entregar os outros
+eventos. PointerDelivery.button_transition exige fila ordenada quando true;
+false permite a fusão de movimento já existente na D-077. O compositor
+aplica KeyboardFocus/FOCUS 0/1 e empilhamento, sem marcar uma subida por clique
+como programática. Falha de enfileiramento desliga o destinatário e nunca
+redireciona o evento para outra janela.
+
+cancel retira hover/captura e conserva silêncio enquanto houver botões em
+baixo. Chamar em mudanças de foco e abertura/fecho da SAK mesmo que não haja
+amostras de rato entre essas mudanças; a comparação do foco em push é uma
+proteção adicional. KIND_LOST chama lost, que exige uma máscara neutra antes
+de rearmar e reinicia a referência do relógio. Snapshots inválidos ou tempos
+para trás falham antes de mudar estado; o chamador tem de corrigir a cena e
+ressincronizar com lost antes de prosseguir. Sem alocação, I/O, transporte ou
+política completa de criação/destruição/foco do compositor nesta biblioteca.
+
 ### Protocolo de janelas: compositor ↔ aplicações (Fase 13, D-077) — DESENHO
 Fornece: CLAUDE (especificação). Implementa: CODEX: o compositor, a biblioteca do cliente e um crate partilhado de codificação (por exemplo `kitty-wm-proto`, com fuzzing), com **tipos separados** para o canal de controlo e para os canais de cliente, para não se poderem confundir.
 

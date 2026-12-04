@@ -192,6 +192,7 @@ ronda de red team vs blue team (`docs/REDTEAM.md`).
 | Kernel para o compositor: esperar em vários objetos, `clock_now` e 128 mapeamentos de MEMORY por processo | CLAUDE | FEITO (D-078): `object_wait` (CHANNEL e INPUT, máscara, timeout, kill) e `clock_now`, verificados em Ring 3 em cada arranque. Quotas por processo na Fase 15 |
 | Relógio e espera em `kitty-syscall` | CODEX | Wrappers de `clock_now` e `object_wait` implementados. Máscara de 32 objetos, polling e timeout verificados em Ring 3, em BIOS e UEFI |
 | Filtragem do teclado e atalhos reservados D-077 | CODEX | KeyboardFocus implementado em kitty-gfx, com isolamento de teclas/modificadores por foco, Alt+Tab, Ctrl+Alt+Del, bloqueio durante UI confiável e quarentena após perda. Testes host/Miri e fuzzing; ligação ao INPUT/transporte e compositor executável pendentes |
+| Captura do rato e proteção contra cliques D-077 | CODEX | PointerRouter implementado com cena confiável de até 96 janelas, hit-test retangular, guarda de 500 ms, primeiro clique só para foco, captura muda e captura da aplicação/controles confiáveis. Testes host/Miri, fuzzing e coerência com WindowStack de 96 janelas; ligação ao INPUT/transporte e política completa da cena pendentes |
 | Revisão de segurança do compositor (isolamento entre janelas, ver SECURITY.md) | CLAUDE | TODO |
 
 ## Fase 14 — Toolkit e aplicações

@@ -1,4 +1,6 @@
 //! Keyboard isolation for compositor-selected targets. No client can set focus.
+pub mod pointer;
+
 use crate::window_protocol::KeyState;
 use kitty_ps2::KeyCode as K;
 
