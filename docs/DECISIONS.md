@@ -2037,3 +2037,20 @@ Rollover e relatórios inválidos conservam o estado anterior e a
 desligação física permite largar as teclas desse estado.
 
 Referência [USB HID 1.11, apêndice B](https://www.usb.org/document-library/device-class-definition-hid-111).
+
+
+### D-159 — Escrita NVMe explícita e persistência por flush (2026-12-04, CODEX)
+
+A Fase 9 precisa de escrita no disco antes de permitir escrita FAT32 e
+pelo VFS. O driver ganha `WriteQueue`, obtida ao consumir explicitamente
+uma `ReadQueue` configurada. O backend persistente existente continua
+só de leitura. A escrita usa uma cópia privada de um setor nativo na
+concessão DMA existente e o mesmo validador de conclusões; nenhuma API
+permite comandos NVMe arbitrários. NVM Write não implica persistência:
+`flush` confirma as escritas anteriores segundo o dispositivo.
+
+Falhas depois de iniciar a operação inutilizam a fila. Não se promete
+rollback nem se repete uma escrita com resultado desconhecido. Os testes
+usam apenas imagens sintéticas descartáveis, incluindo um backend só de
+leitura, e comparam o disco inteiro depois de sair do QEMU. Não há novo
+unsafe, dependências externas, syscall ou direito de user space.

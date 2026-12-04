@@ -94,6 +94,8 @@ selftest-ahci-identify = ["selftest-pci-claim", "dep:kitty-ahci"]
 selftest-ahci-read = ["dep:kitty-ahci"]
 selftest-nvme-admin = ["dep:kitty-nvme"]
 selftest-nvme-read = ["selftest-nvme-admin"]
+selftest-nvme-write = ["selftest-nvme-read"]
+selftest-nvme-write-refused = ["selftest-nvme-write"]
 selftest-nvme-storage = ["selftest-nvme-read", "dep:kitty-storage", "dep:kitty-fat32"]
 selftest-ahci-storage = ["selftest-ahci-read", "dep:kitty-storage", "dep:kitty-fat32"]
 # Reads a GPT/FAT32 image from the initrd through logical sectors.

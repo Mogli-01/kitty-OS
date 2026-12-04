@@ -1,6 +1,6 @@
 //! Polling admin queue for Identify and one I/O queue pair.
 
-use crate::transport::{CQ, CSTS, DATA, Ring, State, init_memory, read, write};
+use crate::transport::{CQ, CSTS, DATA, Ring, State, Transfer, init_memory, read, write};
 use crate::{ControllerCapabilities, ControllerError, ReadQueue};
 use core::sync::atomic::{Ordering, fence};
 use kitty_hal::{DmaMemory, RegisterBlock};
@@ -166,7 +166,7 @@ impl<M: DmaMemory> AdminQueue<M> {
         command[7] = (data >> 32) as u32;
         command[10] = cns;
         self.ring
-            .submit(&mut self.memory, io, command, 4096, polls)?;
+            .submit(&mut self.memory, io, command, Transfer::Zero(4096), polls)?;
         self.ring.publish::<4096>(&self.memory, out)
     }
 
@@ -198,7 +198,8 @@ impl<M: DmaMemory> AdminQueue<M> {
         let mut command = [0; 16];
         command[0] = 9; // Set Features: Number of Queues, one SQ and one CQ.
         command[10] = 7;
-        self.ring.submit(&mut self.memory, io, command, 0, polls)?;
+        self.ring
+            .submit(&mut self.memory, io, command, Transfer::Zero(0), polls)?;
         for (opcode, address, flags) in [(5, cq, 1), (1, sq, (1 << 16) | 1)] {
             let mut command = [0; 16];
             command[0] = opcode;
@@ -206,7 +207,8 @@ impl<M: DmaMemory> AdminQueue<M> {
             command[7] = (address >> 32) as u32;
             command[10] = (u32::from(depth - 1) << 16) | 1;
             command[11] = flags; // PC=1, CQ interrupt disabled, SQ targets CQ 1.
-            self.ring.submit(&mut self.memory, io, command, 0, polls)?;
+            self.ring
+                .submit(&mut self.memory, io, command, Transfer::Zero(0), polls)?;
         }
         queue.ring.depth = depth;
         queue.ring.doorbells = doorbells;

@@ -1563,6 +1563,42 @@ libertar **ambas** as concessões; manter em quarentena se isso falhar.
 A feature `nvme-disk-fs` fornece a montagem persistente descrita abaixo. #194 continua necessário para
 BAR partilhado com MSI-X; o runner conserva o teste dessa recusa.
 
+### Escrita e flush NVMe — INSTÁVEL
+
+Depois de `create_io_queues`, `ReadQueue::into_writable(self)` consome a
+fila e devolve `WriteQueue<M>`. Esta é uma opção explícita do driver
+confiável, sem alteração de direitos ou syscalls de user space.
+A montagem `nvme-disk-fs` continua a guardar exclusivamente `ReadQueue`.
+
+`WriteQueue::write_sector(registers, lba, input, polls)` escreve um setor
+nativo completo de 512, 1024, 2048 ou 4096 bytes. Valida NSZE e o tamanho
+antes de tocar na DMA. Copia o payload para a página privada antes de
+publicar NVM Write, NLB=0, PRP1 alinhado e PRP2=0. Não aceita comandos
+arbitrários, metadados nem transferências de várias páginas. A fila pode
+continuar a ler através de `read_sector`; `geometry` devolve o formato.
+
+`flush(registers, polls)` envia NVM Flush para o mesmo namespace, sem
+payload nem PRP. Só o sucesso deste comando confirma a persistência das
+escritas anteriores segundo o contrato do dispositivo; um Write concluído
+pode estar apenas na cache volátil. Um erro de limites anterior à cópia
+permite nova tentativa. Falhas durante a cópia, submissão ou conclusão
+inutilizam a fila. Após um erro de escrita/flush, o disco pode ter mudado
+e a durabilidade é desconhecida: não existe rollback nem retry automático.
+Fase, CID, SQID, SQHD, estado e timeout usam o mesmo transporte validado.
+
+`into_dma` recupera a concessão, sem flush implícito nem paragem. Confirmar
+`disable` e bus mastering desligado antes de devolver ambas as concessões;
+quarentena se a quiescência falhar. Sem novo `unsafe` ou dependências.
+
+`cargo xtask test-nvme-write [--bios] [--release]` cria uma imagem
+sintética descartável de 2 MiB em `build`, sem aceitar `--disk` externo.
+O QEMU testa 25 escritas, flush e read-back em 512/4096 bytes, recusa de
+escrita num backend só de leitura e a recusa do BAR MSI-X partilhado.
+Depois de o QEMU sair, o host compara a imagem inteira, incluindo os
+setores que não deviam mudar. QEMU sem BAR exclusivo anuncia os casos
+saltados e continua a exigir o caso protegido. A escrita FAT32, o VFS
+com escrita e a validação física ficam para passos separados.
+
 ### NVMe para GPT/FAT32 — INSTÁVEL
 
 `selftest-nvme-storage` inclui a fila de leitura e adapta-a a
