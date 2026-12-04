@@ -232,3 +232,23 @@ fn unpaired_or_quarantined_tab_cannot_select_another_window() {
         KeyRoute::NextWindow { previous: Some(2) }
     );
 }
+
+#[test]
+fn queued_before_focus_keys_only_update_physical_state_and_secure_attention() {
+    let mut f = KeyboardFocus::new();
+    f.set_focus(Some(1)).unwrap();
+    assert_eq!(
+        f.push_before_focus(K::LeftAlt as u16, P),
+        Ok(KeyRoute::Ignored)
+    );
+    assert_eq!(f.push_before_focus(K::Tab as u16, P), Ok(KeyRoute::Ignored));
+    assert_eq!(f.focused(), Some(1));
+    assert_eq!(
+        f.push_before_focus(K::RightControl as u16, P),
+        Ok(KeyRoute::Ignored)
+    );
+    assert_eq!(
+        f.push_before_focus(K::Delete as u16, P),
+        Ok(KeyRoute::SecureAttention { previous: Some(1) })
+    );
+}

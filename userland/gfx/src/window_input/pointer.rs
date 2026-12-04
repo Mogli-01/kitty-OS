@@ -71,6 +71,7 @@ pub struct PointerRouter<T> {
     bar_height: u32,
     position: Point,
     focused: Option<T>,
+    trusted_ui: bool,
     hover: Option<T>,
     buttons: u32,
     last_time: Option<u64>,
@@ -92,6 +93,7 @@ impl<T: Copy + Eq> PointerRouter<T> {
             bar_height,
             position: Point { x: 0, y: 0 },
             focused: None,
+            trusted_ui: false,
             hover: None,
             buttons: 0,
             last_time: None,
@@ -118,6 +120,22 @@ impl<T: Copy + Eq> PointerRouter<T> {
         };
         out
     }
+    /// Remove only this target's hover/capture, leaving unrelated gestures live.
+    pub fn retire(&mut self, target: T) -> PointerRouting<T> {
+        let mut out = self.empty();
+        if self.hover == Some(target) {
+            out.leave = self.hover.take();
+        }
+        if matches!(self.capture, Capture::Application(t) | Capture::Trusted(TrustedArea::Decoration(t)) if t == target)
+        {
+            self.capture = if self.buttons != 0 {
+                Capture::Muted
+            } else {
+                Capture::None
+            };
+        }
+        out
+    }
     /// The full next neutral button mask re-arms delivery. Its release sample
     /// is swallowed, since the applications never received a matching press.
     pub fn lost(&mut self) -> PointerRouting<T> {
@@ -134,12 +152,13 @@ impl<T: Copy + Eq> PointerRouter<T> {
         trusted_ui: bool,
     ) -> Result<PointerRouting<T>, PointerError> {
         self.validate(sample.time_ns, windows)?;
-        let mut out = if self.focused != focused {
+        let mut out = if self.focused != focused || self.trusted_ui != trusted_ui {
             self.cancel()
         } else {
             self.empty()
         };
         self.focused = focused;
+        self.trusted_ui = trusted_ui;
         let previous_buttons = self.buttons;
         self.buttons = sample.buttons;
         self.last_time = Some(sample.time_ns);
@@ -150,8 +169,14 @@ impl<T: Copy + Eq> PointerRouter<T> {
         out.position = self.position;
         if trusted_ui {
             out.leave = out.leave.or(self.hover.take());
+            if matches!(self.capture, Capture::Muted) {
+                if self.buttons == 0 {
+                    self.capture = Capture::None;
+                }
+                return Ok(out);
+            }
             self.capture = if self.buttons != 0 {
-                Capture::Muted
+                Capture::Trusted(TrustedArea::Overlay)
             } else {
                 Capture::None
             };

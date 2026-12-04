@@ -4503,3 +4503,48 @@ Formato:
   exposição/movimento/subida programática; não calcula esse histórico sozinho.
   Render da UI confiável, compositor Ring 3, revisão de segurança completa,
   hardware físico e integração final pendentes. Meta 0–13 ativa.
+
+### [2026-12-04] — CODEX (cena autoritativa e input integrado)
+
+- **Feito:** WindowScene possui metadados, ordem, dano, foco, identidades e
+  filtros de teclado/rato, em memória fixa. ClientId opaco monotónico global
+  recusa wrap; 24 clientes e 96 janelas, com quatro slots por cliente e
+  gerações antigas/estrangeiras recusadas. Só a primeira janela que alguma
+  vez existiu, ou uma janela do cliente com foco, herda foco; as outras vão
+  para o fundo com atenção. Destruição só faz fallback no mesmo cliente;
+  disconnect não foca janelas do cliente em saída. Movimento/remoção marcam
+  exposição de frames inferiores e a cena mantém dano e subidas coerentes.
+- **Input:** key/pointer recebem timestamp original e now atual, sem
+  rejuvenescer eventos antigos. Input anterior ou empatado com a fronteira
+  foco/UI não chega a aplicações; teclas antigas atualizam estado físico e
+  continuam a reconhecer SAK, sem replay de Alt+Tab. Captura muda aplica-se
+  também ao entrar/sair do overlay, impedindo que um gesto anterior ative UI
+  confiável. Alt+Tab emite perda/ganho mesmo quando escolhe a mesma janela.
+  A retirada de um alvo não cancela gestos de outros clientes. Restore da
+  UI só conserva a seleção viva ou alternativa do mesmo cliente.
+- **Validação:** 456 testes do workspace neste ramo baseado na #254; os 104
+  testes gráficos passaram em Miri (22,68 s), incluindo 14 regressões novas.
+  Fuzzing ASan da cena: 420 100 execuções em 21 s. Regressão dos filtros:
+  teclado 1 079 495 e rato 389 326 em 16 s cada, sem falhas. Clippy workspace,
+  gfx all-targets/kernel all-features/fuzzer, build gfx no_std, fmt
+  workspace/fuzz e diff-check passaram. A CI inclui 15 s do fuzzer window_scene.
+- **PRs abertos:** codex/fase13-window-scene sobre a #254, que terminou os
+  21 checks verdes e continua aberta para o Claude. Não houve merges remotos.
+- **Proteções de segurança alteradas:** sem unsafe, crates externos, direitos
+  ou ABI novos. O fuzzer gráfico referencia diretamente o crate interno
+  kitty-ps2 já presente na árvore de dependências, para os códigos físicos.
+  Metadados e filtros da cena são privados, sem setters de foco de clientes;
+  ClientId é associado ao canal confiável, nunca vindo do wire. SceneUpdate
+  ordena leave/FOCUS 0/FOCUS 1/input, e gerações retiradas não são redirecionadas.
+- **Bloqueado por / à espera do Claude:** revisão humana e integração das PRs;
+  #194, #211, #242 e #251 continuam nas áreas correspondentes do núcleo.
+- **Próximo passo sugerido:** dispatcher D-077 com transações entre ClientSession,
+  buffers MEMORY e cena; rollback de recursos quando insert falha, fecho de
+  handles em todo o erro e desconexão quando a fila não aceita um evento.
+  Depois ligar layout por destino, render de nomes/UI confiáveis, DISPLAY e
+  INPUT no compositor executável, com ensaio assinado em Ring 3 BIOS/UEFI.
+- **Avisos:** a cena não possui buffers, píxeis ou canais e não é ainda o
+  compositor executável. Exposição é conservadora por interseção retangular;
+  pode proteger uma área ainda coberta. Cerca de 7 KiB de estado: conservar
+  em storage estático/heap. Revisão completa, hardware físico e integração
+  final pendentes; meta 0–13 ativa.

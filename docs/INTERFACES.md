@@ -1677,9 +1677,10 @@ abre captura muda, tanto em conteúdo como em decoração.
 Barra, decoração e overlay produzem TrustedArea para código do compositor,
 sem POINTER para aplicações. Barra/decoração capturam o seu próprio gesto.
 A decoração de uma janela sem foco respeita primeiro a regra do foco e a
-captura muda. Com trusted_ui ativo, todos os eventos vão para o overlay,
-sem foco nem input para aplicações; botões mantidos ao fechar a UI continuam
-mudos até libertação. Uma captura cujo alvo desaparece não é reanexada à
+captura muda. Com trusted_ui ativo, os gestos novos vão para o overlay,
+sem foco nem input para aplicações; gestos mantidos ao abrir ou fechar a UI
+ficam mudos até libertação. A amostra neutra de rearmar também é engolida.
+Um gesto novo pertence ao overlay até à libertação, sem passar à aplicação. Uma captura cujo alvo desaparece não é reanexada à
 janela seguinte, mesmo na mesma posição. Uma geração nova é outro alvo.
 
 PointerRouting devolve posição global normalizada, leave, pedido de focus,
@@ -1698,6 +1699,72 @@ de rearmar e reinicia a referência do relógio. Snapshots inválidos ou tempos
 para trás falham antes de mudar estado; o chamador tem de corrigir a cena e
 ressincronizar com lost antes de prosseguir. Sem alocação, I/O, transporte ou
 política completa de criação/destruição/foco do compositor nesta biblioteca.
+
+### Dono da cena (`kitty-gfx::window_scene`) — INSTÁVEL
+
+Fornece: CODEX. WindowScene possui ordem/geometry das janelas, dano, foco,
+estado de input e tempos de exposição, sem buffers, píxeis ou transporte.
+Memória fixa de cerca de 7 KiB; conservar em storage estático/heap do
+compositor. windows/window devolvem metadados por valor; só damage_mut permite
+modificação externa, sem expor geometria ou os filtros em modo mutável.
+
+register_client emite ClientId opaco, global e monotónico, sem wrap; excesso
+de 24 clientes ou esgotamento da identidade falha antes de reservar o slot.
+Não há construtor de ID a partir do wire. O ID é associado pelo servidor ao
+canal autenticado pelo NEW_CLIENT do init. WindowTarget combina ClientId e
+window u32 da ClientSession correspondente. insert só aceita slots 0–3,
+sem duas gerações ativas do mesmo slot, e uma geração estritamente maior
+que a última usada nesse slot (inicialmente aceita 0). A retirada do cliente
+não torna a identidade reutilizável, mesmo noutra cena no mesmo processo.
+A ClientSession continua a gerir HELLO, recursos, buffers e os IDs do protocolo.
+O dispatcher regista os recursos na sessão e faz rollback se a cena recusar.
+
+insert valida geometry Workspace dentro da área de trabalho e aplica D-077:
+só a primeira janela que alguma vez existiu, ou uma janela do cliente já
+com foco, ganha foco e sobe. Enquanto a UI confiável está aberta, nem a
+primeira janela o pode ganhar. As outras entram no fundo com attention.
+O histórico de primeira janela nunca reinicia, mesmo após fechar todas.
+remove da janela com foco procura apenas a janela de cima do mesmo cliente;
+sem alternativa deixa o foco vazio. disconnect remove todas as janelas do
+cliente sem focar provisoriamente outras janelas desse cliente em saída.
+
+move_window é uma operação confiável do compositor e conserva dimensões;
+não existe pedido de posição de cliente nem resize implícito. Movimento e
+remoção atualizam changed_at_ns das janelas inferiores cujo frame intersecta
+a área antiga. É uma aproximação conservadora de exposição: pode voltar a
+proteger uma área ainda coberta por outra janela. Uma subida de foco sem
+clique marca o alvo recente; uma subida pelo clique elegível conserva o
+prazo anterior. Dano inclui áreas antigas/novas, interseções da subida,
+decorações de foco e barra; a cena nasce com dano total.
+
+key/pointer recebem tanto o timestamp original do evento como now do relógio
+atual confiável. now nunca anda para trás; eventos futuros ou fora da ordem
+de input são recusados. Um evento pode estar na fila desde antes da última
+mudança de cena: não o rejuvenescer com now. Pressões com tempo anterior **ou
+igual** à última fronteira de foco/UI não chegam a aplicações; o empate é
+ambíguo num relógio por ticks. KeyboardFocus::push_before_focus atualiza só
+estado físico e SAK, sem KEY ou replay de Alt+Tab. Um ponteiro anterior à
+fronteira ressincroniza captura e fica mudo até máscara neutra, inclusive no
+overlay confiável. Perda chama lost, sem fechar a UI e sem dar foco a aplicações.
+
+A cena liga KeyboardFocus/PointerRouter sem callbacks de cancel esquecidos.
+Alt+Tab escolhe a janela imediatamente abaixo da anterior na ordem, ou a do
+topo se não havia foco, e sobe-a; pode voltar à mesma janela quando só existe
+uma, emitindo FOCUS 0 e 1 para limpar teclas. A SAK guarda o foco anterior e
+abre UI sem foco de aplicação. close_trusted_ui aceita Restore ou Select de
+um alvo vivo/None, por ação explícita na UI. Remover a janela guardada durante
+a UI escolhe alternativa apenas do mesmo cliente; desconectar o cliente
+limpa a alternativa. Criar janelas durante a UI não rouba essa seleção.
+
+SceneUpdate ordena leave, FOCUS 0 de lost, FOCUS 1 de gained, depois key ou
+pointer/trusted. lost e gained podem ser iguais e ambos têm de ser emitidos.
+Key traz tempo/código/estado/modifiers, sem reutilizar texto de outro foco;
+o layout por destino ainda pertence ao dispatcher. Eventos de gerações já
+retiradas são descartados, nunca enviados a outro destinatário. Falha de fila
+fecha o cliente; aplicar disconnect e libertar recursos da ClientSession.
+PointerRouter::retire cancela só o alvo retirado, preservando capturas de
+outros clientes. O render da UI, nomes confiáveis completos, MEMORY/DISPLAY,
+transporte e compositor executável continuam pendentes de integração.
 
 ### Protocolo de janelas: compositor ↔ aplicações (Fase 13, D-077) — DESENHO
 Fornece: CLAUDE (especificação). Implementa: CODEX: o compositor, a biblioteca do cliente e um crate partilhado de codificação (por exemplo `kitty-wm-proto`, com fuzzing), com **tipos separados** para o canal de controlo e para os canais de cliente, para não se poderem confundir.
