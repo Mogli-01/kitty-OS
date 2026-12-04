@@ -368,6 +368,7 @@ jobs:
           cargo xtask test-nvme-admin "${flags[@]}"
           cargo xtask test-nvme-read "${flags[@]}"
           cargo xtask test-nvme-write "${flags[@]}"
+          cargo xtask test-nvme-fat-write "${flags[@]}"
           cargo xtask test-nvme-storage "${flags[@]}"
           cargo xtask test-nvme-disk "${flags[@]}"
 

@@ -1,4 +1,4 @@
-"""Generate a GPT/FAT32 disk or USTAR fixture for read-only QEMU tests."""
+"""Generate synthetic GPT/FAT32 disk or USTAR fixtures for storage tests."""
 
 import argparse
 from dataclasses import dataclass
@@ -47,7 +47,7 @@ def write_at(image, geometry, lba, data):
     image.write(data)
 
 
-def write_gpt(image, geometry, backup_only):
+def write_gpt(image, geometry, backup_only, read_only=False):
     mbr = bytearray(geometry.sector_bytes)
     mbr[450] = 0xEE
     struct.pack_into("<II", mbr, 454, 1, geometry.last_lba)
@@ -59,7 +59,7 @@ def write_gpt(image, geometry, backup_only):
         entries, 0,
         UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b").bytes_le,
         UUID("09072951-c11f-470b-9060-40336baebdf7").bytes_le,
-        PARTITION_START, PARTITION_END, 0, "kitty-fixture".encode("utf-16le"),
+        PARTITION_START, PARTITION_END, (1 << 60) if read_only else 0, "kitty-fixture".encode("utf-16le"),
     )
     disk_id = UUID("16d507dc-a873-4059-81d4-b6aee0e43e53").bytes_le
     for current, alternate, table in (
@@ -79,7 +79,7 @@ def write_gpt(image, geometry, backup_only):
         write_at(image, geometry, table, entries)
 
 
-def write_fat32(image, geometry, cross_linked=False):
+def write_fat32(image, geometry, cross_linked=False, dirty=False, mirror_mismatch=False, read_only=False, unarchived=False):
     sector = geometry.sector_bytes
     boot = bytearray(sector)
     struct.pack_into("<HBHB", boot, 11, sector, 1, FAT_RESERVED, FAT_COPIES)
@@ -93,16 +93,19 @@ def write_fat32(image, geometry, cross_linked=False):
     fat = bytearray(sector)
     # Root 2 is one cluster. KITTY.TXT occupies the non-consecutive chain 3 -> 7 -> 4.
     for cluster, value in (
-        (0, 0x0FFFFFF8), (1, end_of_chain), (2, end_of_chain),
+        (0, 0x0FFFFFF8), (1, end_of_chain & ~(1 << 27) if dirty else end_of_chain), (2, end_of_chain),
         (3, 7), (7, 4), (4, end_of_chain),
     ):
         struct.pack_into("<I", fat, cluster * 4, value)
     for copy in range(FAT_COPIES):
-        write_at(image, geometry, PARTITION_START + FAT_RESERVED + copy * FAT_SECTORS, fat)
+        contents = bytearray(fat)
+        if mirror_mismatch and copy == 1:
+            struct.pack_into("<I", contents, 8 * 4, end_of_chain)
+        write_at(image, geometry, PARTITION_START + FAT_RESERVED + copy * FAT_SECTORS, contents)
 
     root = bytearray(sector)
     root[:11] = b"KITTY   TXT"
-    root[11] = 0x20
+    root[11] = (0 if unarchived else 0x20) | (1 if read_only else 0)
     struct.pack_into("<HI", root, 26, 3, 2 * sector + 4)
     if cross_linked:
         root[32:64] = root[:32]
@@ -114,10 +117,10 @@ def write_fat32(image, geometry, cross_linked=False):
     write_at(image, geometry, data_lba + 2, b"C" * 4)
 
 
-def populate(image, geometry, backup_only, cross_linked=False):
+def populate(image, geometry, args):
     image.truncate(geometry.image_bytes)
-    write_gpt(image, geometry, backup_only)
-    write_fat32(image, geometry, cross_linked)
+    write_gpt(image, geometry, args.backup_only, args.read_only_partition)
+    write_fat32(image, geometry, args.cross_linked, args.dirty, args.mirror_mismatch, args.read_only_file, args.unarchived)
     image.seek(0)
 
 
@@ -125,6 +128,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--raw", action="store_true", help="write a sparse raw disk instead of USTAR")
+    parser.add_argument("--dirty", action="store_true", help="clear FAT clean-shutdown in both copies")
+    parser.add_argument("--mirror-mismatch", action="store_true", help="change an unused entry in the second FAT")
+    parser.add_argument("--read-only-file", action="store_true", help="set READ_ONLY on KITTY.TXT")
+    parser.add_argument("--read-only-partition", action="store_true", help="set GPT attribute bit 60")
+    parser.add_argument("--unarchived", action="store_true", help="clear ARCHIVE on KITTY.TXT")
     parser.add_argument("--cross-linked", action="store_true", help="add a second file referencing the same clusters")
     parser.add_argument("--backup-only", action="store_true", help="omit the primary GPT")
     parser.add_argument("--sector-bytes", type=int, choices=(512, 1024, 2048, 4096), default=512)
@@ -134,10 +142,10 @@ def main():
         # Write metadata directly at its offsets. Native 4 KiB FAT32 needs a
         # large logical image; holes keep its zero data cheap on the host.
         with args.archive.open("w+b") as image:
-            populate(image, geometry, args.backup_only, args.cross_linked)
+            populate(image, geometry, args)
         return
     with tempfile.TemporaryFile(dir=args.archive.parent) as image:
-        populate(image, geometry, args.backup_only, args.cross_linked)
+        populate(image, geometry, args)
         entry = tarfile.TarInfo("test/storage.img")
         entry.size = geometry.image_bytes
         with tarfile.open(args.archive, "w", format=tarfile.USTAR_FORMAT) as archive:

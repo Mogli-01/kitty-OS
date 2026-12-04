@@ -11,6 +11,12 @@ use kitty_nvme::{ADMIN_DMA_BYTES, AdminQueue, Namespace, disable};
 
 const POLLS: u32 = 1_000_000;
 
+#[cfg(all(
+    feature = "selftest-nvme-fat-write",
+    not(feature = "selftest-nvme-storage")
+))]
+mod fat_write;
+
 pub(super) fn check() {
     if let Err(error) = run() {
         panic!("NVMe admin self-test failed: {error}");
@@ -74,7 +80,10 @@ fn run() -> Result<(), &'static str> {
     };
     #[cfg(feature = "selftest-nvme-read")]
     let mut read_queue = None;
-    #[cfg(all(feature = "selftest-nvme-read", not(feature = "selftest-nvme-storage")))]
+    #[cfg(all(
+        feature = "selftest-nvme-read",
+        not(any(feature = "selftest-nvme-storage", feature = "selftest-nvme-fat-write"))
+    ))]
     let mut native_bytes = 0;
     #[cfg(feature = "selftest-nvme-storage")]
     let mut header_copy = None;
@@ -102,10 +111,12 @@ fn run() -> Result<(), &'static str> {
                     .identify_namespace(&registers, 1, &mut out, POLLS)
                     .map_err(|_| "Identify Namespace")?;
                 let geometry = Namespace::from_identify(&out).map_err(|_| "namespace geometry")?;
-                if !cfg!(feature = "selftest-nvme-storage")
-                    && (!matches!(geometry.sector_bytes(), 512 | 4096)
-                        || geometry.sector_count() * u64::from(geometry.sector_bytes())
-                            != 2 * 1024 * 1024)
+                if !cfg!(any(
+                    feature = "selftest-nvme-storage",
+                    feature = "selftest-nvme-fat-write"
+                )) && (!matches!(geometry.sector_bytes(), 512 | 4096)
+                    || geometry.sector_count() * u64::from(geometry.sector_bytes())
+                        != 2 * 1024 * 1024)
                 {
                     return Err("fixture geometry");
                 }
@@ -114,7 +125,10 @@ fn run() -> Result<(), &'static str> {
         #[cfg(feature = "selftest-nvme-read")]
         {
             let geometry = Namespace::from_identify(&out).map_err(|_| "I/O geometry")?;
-            #[cfg(not(feature = "selftest-nvme-storage"))]
+            #[cfg(not(any(
+                feature = "selftest-nvme-storage",
+                feature = "selftest-nvme-fat-write"
+            )))]
             {
                 native_bytes = geometry.sector_bytes();
             }
@@ -131,11 +145,14 @@ fn run() -> Result<(), &'static str> {
             queue
                 .create_io_queues(&registers, data, POLLS)
                 .map_err(|_| "create I/O queues")?;
-            #[cfg(not(feature = "selftest-nvme-storage"))]
+            #[cfg(not(any(
+                feature = "selftest-nvme-storage",
+                feature = "selftest-nvme-fat-write"
+            )))]
             verify_reads(data, &registers)?;
             #[cfg(all(
                 feature = "selftest-nvme-write",
-                not(feature = "selftest-nvme-storage")
+                not(any(feature = "selftest-nvme-storage", feature = "selftest-nvme-fat-write"))
             ))]
             {
                 let mut writer = read_queue
@@ -143,6 +160,19 @@ fn run() -> Result<(), &'static str> {
                     .ok_or("write queue missing")?
                     .into_writable();
                 let result = verify_writes(&mut writer, &registers);
+                read_memory = Some(writer.into_dma());
+                result?;
+            }
+            #[cfg(all(
+                feature = "selftest-nvme-fat-write",
+                not(feature = "selftest-nvme-storage")
+            ))]
+            {
+                let mut writer = read_queue
+                    .take()
+                    .ok_or("FAT write queue missing")?
+                    .into_writable();
+                let result = fat_write::verify(&mut writer, &registers);
                 read_memory = Some(writer.into_dma());
                 result?;
             }
@@ -202,14 +232,20 @@ fn run() -> Result<(), &'static str> {
     crate::console::debug_print(format_args!(
         "[nvme] admin verified: 40 Identify commands, SQ/CQ reused, namespace geometry, DMA freed after disable\n"
     ));
-    #[cfg(all(feature = "selftest-nvme-read", not(feature = "selftest-nvme-storage")))]
+    #[cfg(all(
+        feature = "selftest-nvme-read",
+        not(any(feature = "selftest-nvme-storage", feature = "selftest-nvme-fat-write"))
+    ))]
     crate::console::debug_print(format_args!(
         "[nvme] reads verified: 25 sectors, {native_bytes}-byte native LBA, rings reused, DMA freed after disable\n"
     ));
     Ok(())
 }
 
-#[cfg(all(feature = "selftest-nvme-read", not(feature = "selftest-nvme-storage")))]
+#[cfg(all(
+    feature = "selftest-nvme-read",
+    not(any(feature = "selftest-nvme-storage", feature = "selftest-nvme-fat-write"))
+))]
 fn verify_reads<M: kitty_hal::DmaMemory>(
     queue: &mut kitty_nvme::ReadQueue<M>,
     registers: &impl kitty_hal::RegisterBlock,
@@ -299,7 +335,7 @@ impl<M: kitty_hal::DmaMemory, R: kitty_hal::RegisterBlock> kitty_storage::ReadSe
 
 #[cfg(all(
     feature = "selftest-nvme-write",
-    not(feature = "selftest-nvme-storage")
+    not(any(feature = "selftest-nvme-storage", feature = "selftest-nvme-fat-write"))
 ))]
 fn verify_writes<M: kitty_hal::DmaMemory>(
     queue: &mut kitty_nvme::WriteQueue<M>,
@@ -363,7 +399,7 @@ fn verify_writes<M: kitty_hal::DmaMemory>(
 
 #[cfg(all(
     feature = "selftest-nvme-write",
-    not(feature = "selftest-nvme-storage")
+    not(any(feature = "selftest-nvme-storage", feature = "selftest-nvme-fat-write"))
 ))]
 #[inline(never)]
 fn verify_byte_writes<M: kitty_hal::DmaMemory>(

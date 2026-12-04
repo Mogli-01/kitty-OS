@@ -12,6 +12,7 @@
 //!   test-display [--release] [--bios]  exercise DISPLAY through a Ring 3 program
 //!   test-ipc [--release] [--bios]  exercise shared memory and channels in Ring 3
 //!   bench-boot [--release] [--bios]    sample time to the boot-complete serial line
+//!   test-nvme-fat-write [--release] [--bios] check disposable FAT32 overwrites over NVMe
 //!   test-nvme-write [--release] [--bios] check disposable native-sector writes and flush
 //!   test-nvme-admin [--release] [--bios] check admin Identify and protected MSI-X BARs
 //!   test-usb-hid [--release] [--bios] check xHCI interrupt HID reports in QEMU
@@ -33,7 +34,7 @@
 //!                      require the marker before injecting events.
 //!
 //! Environment overrides: KITTY_QEMU (qemu binary), KITTY_QEMU_CPU (CPU model),
-//! KITTY_OVMF (UEFI code firmware), KITTY_XORRISO (xorriso binary),
+//! KITTY_OVMF (UEFI code firmware), KITTY_OVMF_VARS (matching vars template), KITTY_XORRISO (xorriso binary),
 //! KITTY_BENCH_AGAINST (baseline ELF), KITTY_SIGNING_KEY (path of a 32-byte
 //! Ed25519 seed; default: build/signing/ed25519.seed, generated once).
 //!
@@ -61,6 +62,7 @@ mod memory_tests;
 #[path = "../../kernel/src/arch/x86_64/pci/claim/msix_layout.rs"]
 mod msix_layout_tests;
 mod nvme_disk_tests;
+mod nvme_fat_tests;
 mod nvme_storage_tests;
 mod nvme_tests;
 mod nvme_write_tests;
@@ -229,6 +231,7 @@ fn main() -> ExitCode {
         "test-nvme-admin" => nvme_tests::run(&opts),
         "test-nvme-read" => nvme_tests::run_read(&opts),
         "test-nvme-write" => nvme_write_tests::run(&opts),
+        "test-nvme-fat-write" => nvme_fat_tests::run(&opts),
         "test-nvme-storage" => nvme_storage_tests::run(&opts),
         "test-nvme-disk" => nvme_disk_tests::run(&opts),
         "test-mouse" => input_tests::run(&opts, input_tests::MOUSE),
@@ -251,7 +254,7 @@ fn main() -> ExitCode {
             eprintln!("       cargo xtask test-ipc [--release] [--bios] [--cpus N]");
             eprintln!("       cargo xtask bench-boot [--release] [--bios]");
             eprintln!(
-                "       cargo xtask <test-keyboard|test-mouse|test-usb-hid|test-nvme-admin|test-nvme-read|test-nvme-write|test-nvme-storage|test-nvme-disk> [--release] [--bios] [--features a,b] [--expect text]"
+                "       cargo xtask <test-keyboard|test-mouse|test-usb-hid|test-nvme-admin|test-nvme-read|test-nvme-write|test-nvme-fat-write|test-nvme-storage|test-nvme-disk> [--release] [--bios] [--features a,b] [--expect text]"
             );
             eprintln!(
                 "       cargo xtask <bench-scheduler|bench-syscall> [--release] [--bios] [--cpus N]"
@@ -522,8 +525,9 @@ fn qemu_binary() -> PathBuf {
 
 /// Finds UEFI firmware: returns (code, optional vars template).
 fn find_ovmf(qemu: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
+    let vars_override = env::var_os("KITTY_OVMF_VARS").map(PathBuf::from);
     if let Ok(code) = env::var("KITTY_OVMF") {
-        return Ok((code.into(), None));
+        return Ok((code.into(), vars_override));
     }
     let mut candidates: Vec<(PathBuf, PathBuf)> = Vec::new();
     if let Some(dir) = qemu.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -564,7 +568,7 @@ fn find_ovmf(qemu: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
     candidates
         .into_iter()
         .find(|(c, _)| c.exists())
-        .map(|(c, v)| (c, v.exists().then_some(v)))
+        .map(|(c, v)| (c, vars_override.or_else(|| v.exists().then_some(v))))
         .ok_or_else(|| "UEFI firmware (OVMF) not found; set KITTY_OVMF or use --bios".into())
 }
 

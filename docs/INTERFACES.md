@@ -1743,6 +1743,40 @@ setores que não deviam mudar. QEMU sem BAR exclusivo anuncia os casos
 saltados e continua a exigir o caso protegido. A escrita FAT32, o VFS
 com escrita e a validação física ficam para passos separados.
 
+### Ensaio de overwrite FAT32 sobre NVMe — INSTÁVEL
+
+`selftest-nvme-fat-write` + `qemu-exit` reutiliza as duas concessões NVMe,
+converte a fila de leitura para WriteQueue e adapta-a a SectorWriter. A
+GPT é consumida por `into_writable_partition`; a FAT32 é auditada e a
+montagem gravável substitui onze bytes de KITTY.TXT atravessando dois
+clusters fragmentados. A fixture começa sem ARCHIVE. O ensaio verifica
+flush, read-back, finish e nova conversão gravável limpa. A variante
+`selftest-nvme-fat-unfinished` larga a montagem após flush, sem finish,
+e exige recusa de nova montagem gravável por UncleanVolume.
+
+`cargo xtask test-nvme-fat-write [--bios] [--release]` cria os próprios
+discos e recusa fontes externas. Testa 512 e 4096 bytes, GPT de reserva,
+recusas de clean-state/espelhos/clusters cruzados e ficheiro/partição/
+backend só de leitura. Uma falha de escrita no backend tem de inutilizar
+a montagem. Cada caso DMA exige `[nvme] teardown verified` antes de ser
+aceite e o host compara a imagem inteira com um oracle independente.
+O BAR MSI-X partilhado continua a ser recusado; QEMU sem a opção de BAR
+exclusivo anuncia os skips e mantém esse caso. As novas flags do gerador
+são verificadas também no host: --dirty, --mirror-mismatch,
+--read-only-file, --read-only-partition e --unarchived.
+
+UEFI usa armazenamento privado de variáveis; `KITTY_OVMF_VARS` permite
+fornecer o template quando KITTY_OVMF seleciona código explícito. Sem
+VARS, OVMF emulado pode criar NvVars na FAT antes do kernel; o runner
+recusa essa configuração. OVMF pode também reparar a GPT primária de uma
+imagem gravável. Só se o kernel reportar uma primária validada, o oracle
+UEFI de reserva é regenerado como GPT completa canónica. Nenhum intervalo
+é mascarado na comparação. A recuperação pela GPT de reserva continua
+exigida em BIOS e nos ensaios UEFI só de leitura.
+
+Não há novo serviço persistente de escrita nem direitos de processos;
+as features de produção e os mounts mantêm a API de leitura.
+
 ### NVMe para GPT/FAT32 — INSTÁVEL
 
 `selftest-nvme-storage` inclui a fila de leitura e adapta-a a
