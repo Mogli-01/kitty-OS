@@ -73,6 +73,28 @@ pub(super) fn verify(device: impl ReadSectors) -> Result<HeaderCopy, &'static st
         .into_partition(1)
         .map_err(|_| "missing test partition")?;
     let volume = Fat32::mount(partition).map_err(|_| "cannot mount FAT32")?;
+    let audit = volume
+        .audit_allocations(kitty_fat32::AllocationLimits {
+            max_volume_clusters: 65_525,
+            max_directory_entries: 128,
+            max_pending_directories: 8,
+        })
+        .map_err(|error| match error {
+            kitty_fat32::Error::CrossLinkedCluster => "cross-linked FAT32",
+            _ => "FAT32 allocation audit",
+        })?;
+    if (
+        audit.files,
+        audit.directories,
+        audit.clusters,
+        audit.directory_entries,
+    ) != (1, 1, 4, 2)
+    {
+        return Err("allocation audit report");
+    }
+    crate::console::debug_print(format_args!(
+        "[fat32] allocation audit verified: one file, one directory, four unique clusters\n"
+    ));
     verify_file(&volume, sector_bytes as usize)?;
     let volume = alloc::sync::Arc::new(volume);
     let file = volume

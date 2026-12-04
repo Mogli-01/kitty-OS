@@ -545,3 +545,5 @@ fn shared_file_reuses_cluster_positions_for_reads_and_seeks() {
         assert!(fs.source.fat_reads.swap(0, Ordering::Relaxed) < CHECKPOINT_INTERVAL as usize);
     }
 }
+
+mod allocation;

@@ -107,6 +107,15 @@ fn native_sizes_preserve_gpt_recovery_and_fragmented_file_reads() {
                 }
             );
             let fs = kitty_fat32::Fat32::mount(gpt.into_partition(1).unwrap()).unwrap();
+            assert_eq!(
+                fs.audit_allocations(audit_limits()).unwrap(),
+                kitty_fat32::AllocationAudit {
+                    files: 1,
+                    directories: 1,
+                    clusters: 4,
+                    directory_entries: 2,
+                }
+            );
             assert!(FileSystem::read_dir(&fs, "/").unwrap().any(|entry| {
                 let entry = entry.unwrap();
                 entry.name().eq_ignore_ascii_case("KITTY.TXT") && entry.kind() == Kind::File
@@ -175,4 +184,39 @@ fn native_4k_raw_fixture_keeps_zero_regions_sparse() {
     let metadata = fs::metadata(path).unwrap();
     assert!(metadata.len() > 256 * 1024 * 1024);
     assert!(metadata.blocks() * 512 < 1024 * 1024);
+}
+
+fn audit_limits() -> kitty_fat32::AllocationLimits {
+    kitty_fat32::AllocationLimits {
+        max_volume_clusters: 65_525,
+        max_directory_entries: 128,
+        max_pending_directories: 8,
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
+fn cross_linked_files_are_rejected_at_all_native_sizes_before_any_write() {
+    for sector in [512, 1024, 2048, 4096] {
+        let temp = Temp::new();
+        let path = temp.0.join("crosslinked.img");
+        assert!(
+            command(&path, sector)
+                .arg("--cross-linked")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let gpt = Gpt::read(Disk::open(&path), sector).unwrap();
+        let fs = kitty_fat32::Fat32::mount(gpt.into_partition(1).unwrap()).unwrap();
+        // Both files remain valid for individual read-only access. The global
+        // ownership check must detect their shared chain before enabling writes.
+        assert!(FileSystem::open(&fs, "/KITTY.TXT").is_ok());
+        assert!(FileSystem::open(&fs, "/ALIAS.TXT").is_ok());
+        assert_eq!(
+            fs.audit_allocations(audit_limits()),
+            Err(kitty_fat32::Error::CrossLinkedCluster)
+        );
+    }
 }

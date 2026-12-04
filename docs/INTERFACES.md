@@ -1457,6 +1457,39 @@ Uma leitura falhada pode alterar parte do destino. O autoteste QEMU
 larga a referência original da montagem e confirma os dados e o EOF
 através do ficheiro partilhado antes de parar o controlador.
 
+### Auditoria de alocações FAT32 — INSTÁVEL
+
+`Fat32::audit_allocations(&self, AllocationLimits)` percorre iterativamente
+os ficheiros e diretórios alcançáveis a partir da raiz, sem escrever.
+Exige que as cadeias dos ficheiros tenham o comprimento declarado e que
+nenhum cluster seja reclamado duas vezes, incluindo ciclos e cruzamentos
+ficheiro/ficheiro, ficheiro/diretório ou diretório/diretório. Reclama a
+cadeia completa dos diretórios, mesmo depois de um registo de fim.
+
+O chamador define `max_volume_clusters` (antes de reservar o bitmap de
+um bit por cluster), `max_directory_entries` e `max_pending_directories`.
+O orçamento de registos inclui nomes longos, entradas apagadas, `.`/`..`,
+labels e marcadores de fim; não pode ser contornado por registos que o
+parser ignora. A pilha não é recursiva. Diretórios são reclamados antes
+de serem enfileirados, para detetar aliases sem crescimento da pilha.
+Uma cache de 512 bytes evita reler um bloco FAT por cada ligação.
+
+`AllocationAudit` devolve `files`, `directories` (inclui a raiz), `clusters`
+e `directory_entries`. `CrossLinkedCluster` recusa clusters repetidos;
+`LimitExceeded` recusa os limites; erros de leitura, cadeias inválidas e
+falta de memória mantêm os respetivos erros. Ficheiros vazios não reclamam
+clusters. A auditoria não examina alocações inalcançáveis nem espelhos da
+FAT, não repara o volume e não concede autoridade para escrever. O relatório
+só descreve a fonte estável atual; alterações de metadados ou escritores
+externos invalidam-no. As montagens de produção continuam só de leitura.
+
+O gerador de fixtures aceita `--cross-linked`, criando ALIAS.TXT com a
+mesma cadeia de KITTY.TXT. Os testes de host verificam os quatro tamanhos
+nativos. O runner `test-nvme-storage` exige recusa em 512/4096 bytes e
+retorno das duas concessões DMA antes do panic esperado; volumes válidos
+com GPT primária ou de reserva exigem o relatório de quatro clusters únicos.
+O fuzz target FAT32 usa orçamentos fixos para esta auditoria.
+
 ### Leitura de sectores para GPT e FAT32 — INSTÁVEL
 
 `kitty_storage::ReadSectors` descreve a geometria e lê sectores completos

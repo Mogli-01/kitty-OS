@@ -195,3 +195,16 @@ os limites do pedido inteiro antes de I/O e preserva bytes fora do pedido.
 Falhas de escrita/flush inutilizam a vista: futuras leituras, escritas e
 flush não chegam ao dispositivo. Não há retry, rollback nem flush implícito;
 o estado do disco e a persistência podem ser incertos após uma falha.
+
+
+## Auditoria de alocações FAT32 (Fase 9, CODEX)
+
+A auditoria opcional deteta clusters reclamados por mais de uma cadeia
+alcançável, incluindo diretórios e caudas após marcadores de fim. Evita
+usar apenas a validação de comprimento de um ficheiro como preparação
+para futura escrita. Limites do bitmap, da pilha iterativa e dos registos
+brutos impedem que nomes longos ou entradas ignoradas escapem ao orçamento.
+O relatório não concede direitos e fica inválido se os metadados mudarem.
+Não examina espelhos ou alocações inalcançáveis, nem repara o volume. As
+montagens de produção permanecem só de leitura; o teste de recusa usa uma
+imagem sintética só de leitura e confirma o retorno de DMA.

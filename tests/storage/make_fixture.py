@@ -79,7 +79,7 @@ def write_gpt(image, geometry, backup_only):
         write_at(image, geometry, table, entries)
 
 
-def write_fat32(image, geometry):
+def write_fat32(image, geometry, cross_linked=False):
     sector = geometry.sector_bytes
     boot = bytearray(sector)
     struct.pack_into("<HBHB", boot, 11, sector, 1, FAT_RESERVED, FAT_COPIES)
@@ -104,6 +104,9 @@ def write_fat32(image, geometry):
     root[:11] = b"KITTY   TXT"
     root[11] = 0x20
     struct.pack_into("<HI", root, 26, 3, 2 * sector + 4)
+    if cross_linked:
+        root[32:64] = root[:32]
+        root[32:43] = b"ALIAS   TXT"
     data_lba = PARTITION_START + DATA_START
     write_at(image, geometry, data_lba, root)
     write_at(image, geometry, data_lba + 1, b"A" * sector)
@@ -111,10 +114,10 @@ def write_fat32(image, geometry):
     write_at(image, geometry, data_lba + 2, b"C" * 4)
 
 
-def populate(image, geometry, backup_only):
+def populate(image, geometry, backup_only, cross_linked=False):
     image.truncate(geometry.image_bytes)
     write_gpt(image, geometry, backup_only)
-    write_fat32(image, geometry)
+    write_fat32(image, geometry, cross_linked)
     image.seek(0)
 
 
@@ -122,6 +125,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--raw", action="store_true", help="write a sparse raw disk instead of USTAR")
+    parser.add_argument("--cross-linked", action="store_true", help="add a second file referencing the same clusters")
     parser.add_argument("--backup-only", action="store_true", help="omit the primary GPT")
     parser.add_argument("--sector-bytes", type=int, choices=(512, 1024, 2048, 4096), default=512)
     args = parser.parse_args()
@@ -130,10 +134,10 @@ def main():
         # Write metadata directly at its offsets. Native 4 KiB FAT32 needs a
         # large logical image; holes keep its zero data cheap on the host.
         with args.archive.open("w+b") as image:
-            populate(image, geometry, args.backup_only)
+            populate(image, geometry, args.backup_only, args.cross_linked)
         return
     with tempfile.TemporaryFile(dir=args.archive.parent) as image:
-        populate(image, geometry, args.backup_only)
+        populate(image, geometry, args.backup_only, args.cross_linked)
         entry = tarfile.TarInfo("test/storage.img")
         entry.size = geometry.image_bytes
         with tarfile.open(args.archive, "w", format=tarfile.USTAR_FORMAT) as archive:

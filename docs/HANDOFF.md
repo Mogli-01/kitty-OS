@@ -4629,3 +4629,38 @@ Formato:
 - **Avisos:** não há atomicidade de vários setores, rollback, retry nem flush
   automático. FAT32 e VFS mantêm-se só de leitura. As fases 0–12 não estão
   concluídas enquanto houver pendências, validação física e integração em main.
+
+### [2026-12-04] — CODEX (auditoria de posse dos clusters FAT32)
+
+- **Feito:** `audit_allocations` reclama as cadeias alcançáveis num bitmap,
+  deteta clusters repetidos e ciclos entre ficheiros e diretórios, e verifica
+  o comprimento declarado dos ficheiros. Reclama a cauda dos diretórios mesmo
+  após um marcador de fim. Limites explícitos cobrem o volume/bitmap, a pilha
+  iterativa e todos os registos brutos, incluindo os ignorados pelo parser.
+  Cache FAT de 512 bytes, com regressão de leituras e passagem entre blocos.
+- **Validação:** 460 testes do workspace. Os 22 testes FAT32 foram cobertos
+  por Miri (suite de 21 e novo caso da cache em separado). Sete testes novos
+  cobrem cruzamentos, ciclos, tamanhos, limites, registos apagados/dot, erros
+  de leitura e a cache. Fixture real validada nos quatro tamanhos nativos no
+  host; ASan/fuzzing fez 117171 execuções sem falhas em 21 segundos. Clippy
+  workspace/kernel all-features/xtask all-targets, fmt de workspace/fuzz e
+  build no_std passaram. QEMU 10 BIOS/UEFI debug/release e BIOS release com
+  quatro CPUs: GPT primária/reserva, recusa de dois ficheiros com a mesma
+  cadeia em 512/4096 bytes e cleanup das duas concessões antes do panic.
+  QEMU 8 conserva a recusa do BAR protegido e anuncia os restantes skips.
+- **PRs abertos:** `codex/fase9-fat32-allocation-audit` sobre a #245, para
+  revisão e merge pelo Claude. #244 e #245 têm os 22 checks verdes cada uma.
+- **Proteções de segurança alteradas:** sem unsafe ou dependências externas.
+  A auditoria é só leitura; o relatório não concede direitos e fica inválido
+  se os metadados mudarem. D-161, INTERFACES e SECURITY explicam o âmbito.
+  A fixture cruzada é sintética e continua só de leitura no QEMU.
+- **Bloqueado por / à espera do Claude:** #194, #211, #242 e integração das PRs.
+- **Próximo passo sugerido:** uma montagem FAT32 com escrita deve conservar a
+  posse exclusiva da fonte auditada e manter as invariantes ao escrever.
+  Começar pela substituição de bytes de ficheiros existentes, sem mudar a
+  alocação, respeitando o atributo só de leitura e erros/persistência; expor
+  escrita por handles apenas com o contrato e direitos do núcleo.
+- **Avisos:** não audita alocações inalcançáveis, espelhos ou volume limpo,
+  não repara metadados e não torna FAT32/VFS graváveis. A meta ativa passou
+  a Fases 0–13; validação física, compositor, revisão humana, CI e integração
+  em main continuam necessárias para a conclusão integral.

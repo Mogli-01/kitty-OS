@@ -9,6 +9,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+mod allocation;
+pub use allocation::{AllocationAudit, AllocationLimits};
 mod layout;
 mod name;
 
@@ -31,6 +33,8 @@ pub enum Error {
     NotDirectory,
     NotFile,
     NoMemory,
+    LimitExceeded,
+    CrossLinkedCluster,
 }
 
 // Bound seek work without retaining every cluster in a large file.
@@ -245,6 +249,11 @@ impl<'a, R: ReadAt> Directory<'a, R> {
     }
 
     fn next_entry(&mut self) -> Result<Option<Found>, Error> {
+        let mut entries_left = u64::MAX;
+        self.next_entry_bounded(&mut entries_left)
+    }
+
+    fn next_entry_bounded(&mut self, entries_left: &mut u64) -> Result<Option<Found>, Error> {
         loop {
             if self.offset == self.fs.layout.cluster_bytes {
                 if !self.chain.advance(self.fs)? {
@@ -252,6 +261,10 @@ impl<'a, R: ReadAt> Directory<'a, R> {
                 }
                 self.offset = 0;
             }
+            if *entries_left == 0 {
+                return Err(Error::LimitExceeded);
+            }
+            *entries_left -= 1;
             let position = self.offset as usize % self.buffer.len();
             if position == 0 {
                 let offset =
