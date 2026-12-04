@@ -4700,3 +4700,44 @@ Formato:
   conservadoramente, sem alegar semântica universal. FAT32/VFS continuam só
   de leitura. Meta 0–13 ativa; faltam escrita de ficheiros, compositor,
   hardware físico, revisão humana e integração em main.
+
+### [2026-12-04] — CODEX (overwrite FAT32 com ciclo dirty/clean)
+
+- **Feito:** `WritableFat32` consome uma fonte WriteAt exclusiva após auditoria,
+  estado FAT[1] limpo/sem erro e comparação dos blocos FAT espelhados endereçáveis.
+  Overwrite de ficheiros existentes, sem mudar tamanho/alocação/timestamps,
+  respeita READ_ONLY e marca ARCHIVE antes dos dados. Dirty markers nas FAT
+  relevantes são confirmados antes de dados/ARCHIVE. Flush não marca limpo;
+  finish confirma dados, restaura clean-shutdown e confirma os marcadores.
+- **Validação:** 472 testes do workspace; 29 testes FAT32 cobertos em Miri,
+  incluindo sete novos com falhas em cada etapa dirty/ARCHIVE/dados/finish,
+  erro de leitura após escrita parcial, inactive FAT e source teardown sem
+  clean/flush implícitos. Imagens reais de 512/1024/2048/4096 bytes, com GPT
+  primária/reserva, usam a vista GPT gravável, sync_data, ficheiro fragmentado,
+  finish, nova conversão gravável e comparação byte a byte da imagem inteira.
+  Fuzzing ASan de leitura + overwrite/flush/finish: 48837 execuções sem falhas
+  em 21 segundos. Clippy workspace/kernel all-features/xtask all-targets,
+  fmt workspace/fuzz e build no_std passaram. Regressões de leitura NVMe em
+  QEMU 10 BIOS release e UEFI debug passaram, incluindo a recusa de clusters
+  cruzados e retorno de DMA. O overwrite sobre NVMe/QEMU é o passo seguinte.
+- **PRs abertos:** `codex/fase9-fat32-overwrite` sobre a #247. #246 e #247
+  têm os 22 checks verdes. Revisão humana e merges continuam com o Claude.
+- **Proteções de segurança alteradas:** sem unsafe, dependências externas,
+  syscalls ou direitos de user space. Pedidos fora do tamanho/readonly recusados
+  antes de I/O; falhas de mutação/flush inutilizam a montagem. Ficheiros
+  emprestados impedem escrita simultânea; sem Arc de ficheiros no escritor.
+  A montagem não acrescenta flush/mark-clean ao Drop do backend. Sem rollback,
+  retry ou promessa de atomicidade multi-setor; D-163 e interfaces documentadas.
+- **Bloqueado por / à espera do Claude:** #194, #211, #242 e integração das PRs.
+- **Próximo passo sugerido:** integrar um ensaio NVMe de escrita FAT32 em imagens
+  descartáveis, em 512/4096 bytes e BIOS/UEFI. Adaptar WriteQueue a SectorWriter,
+  consumir GPT com into_writable_partition e usar into_writable/overwrite/finish.
+  Verificar bytes no host, clean remount, recusa de volume sujo/espelho divergente,
+  clusters cruzados, ficheiro/partição/backend só de leitura e teardown DMA.
+  Depois, definir a interface VFS e pedir a ligação de FILE WRITE ao núcleo.
+- **Avisos:** os mounts e handles de produção continuam só de leitura. Não há
+  criação/crescimento/remoção ou atualização de timestamps, nem journal/reparação.
+  Um finish falhado não promete o estado on-disk dos marcadores; dados são
+  confirmados antes de tentar marcar limpo. O disco encheu durante o link do
+  fuzzer: caches antigas foram limpas e a execução seguinte passou. Meta 0–13
+  ativa; compositor, hardware físico e integração final continuam pendentes.

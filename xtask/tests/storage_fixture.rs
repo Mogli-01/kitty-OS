@@ -65,6 +65,44 @@ impl ReadAt for Disk {
             .map_err(|_| ReadError)
     }
 }
+impl Disk {
+    fn open_writable(path: &Path) -> Self {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let length = file.metadata().unwrap().len();
+        Self {
+            file: Mutex::new(file),
+            length,
+        }
+    }
+}
+impl kitty_storage::WriteAt for Disk {
+    fn write_all_at(&mut self, offset: u64, input: &[u8]) -> Result<(), kitty_storage::WriteError> {
+        if offset
+            .checked_add(input.len() as u64)
+            .is_none_or(|end| end > self.length)
+        {
+            return Err(kitty_storage::WriteError::Bounds);
+        }
+        let file = self
+            .file
+            .get_mut()
+            .map_err(|_| kitty_storage::WriteError::Io)?;
+        file.seek(SeekFrom::Start(offset))
+            .and_then(|_| file.write_all(input))
+            .map_err(|_| kitty_storage::WriteError::Io)
+    }
+    fn flush(&mut self) -> Result<(), kitty_storage::WriteError> {
+        self.file
+            .get_mut()
+            .map_err(|_| kitty_storage::WriteError::Io)?
+            .sync_data()
+            .map_err(|_| kitty_storage::WriteError::Io)
+    }
+}
 fn command(path: &Path, sector: u32) -> Command {
     let mut command = Command::new("python3");
     command
@@ -218,5 +256,100 @@ fn cross_linked_files_are_rejected_at_all_native_sizes_before_any_write() {
             fs.audit_allocations(audit_limits()),
             Err(kitty_fat32::Error::CrossLinkedCluster)
         );
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
+fn fat32_overwrite_finishes_clean_and_preserves_every_other_byte_in_native_images() {
+    for sector in [512u32, 1024, 2048, 4096] {
+        for backup in [false, true] {
+            let temp = Temp::new();
+            let expected_temp = Temp::new();
+            let path = fixture(&temp, sector, backup);
+            let expected_path = fixture(&expected_temp, sector, backup);
+            let gpt = Gpt::read(Disk::open_writable(&path), sector).unwrap();
+            let first_lba = gpt
+                .partitions()
+                .iter()
+                .find(|p| p.number() == 1)
+                .unwrap()
+                .first_lba();
+            let partition = gpt
+                .into_writable_partition(1)
+                .unwrap_or_else(|_| panic!("writable partition"));
+            let fs = kitty_fat32::Fat32::mount(partition).unwrap();
+            let mut writer = fs
+                .into_writable(audit_limits())
+                .unwrap_or_else(|_| panic!("writable FAT32"));
+            writer
+                .overwrite("/KITTY.TXT", u64::from(sector - 2), b"kitty-fat32")
+                .unwrap();
+            writer.flush().unwrap();
+            let mut read_back = [0; 11];
+            writer
+                .read_only()
+                .unwrap()
+                .open("/KITTY.TXT")
+                .unwrap()
+                .read_at(u64::from(sector - 2), &mut read_back)
+                .unwrap();
+            assert_eq!(&read_back, b"kitty-fat32");
+            let finished = writer.finish().unwrap_or_else(|_| panic!("clean finish"));
+            // A second writable conversion proves the clean markers persisted
+            // and both FAT copies still agree after the first lifecycle.
+            let writer = finished
+                .into_writable(audit_limits())
+                .unwrap_or_else(|_| panic!("clean remount"));
+            let _finished = writer
+                .finish()
+                .unwrap_or_else(|_| panic!("unchanged finish"));
+            let mut expected = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&expected_path)
+                .unwrap();
+            let mut boot = [0; 512];
+            expected
+                .seek(SeekFrom::Start(first_lba * u64::from(sector)))
+                .unwrap();
+            expected.read_exact(&mut boot).unwrap();
+            let reserved = u64::from(u16::from_le_bytes([boot[14], boot[15]]));
+            let fat_sectors = u64::from(u32::from_le_bytes(boot[36..40].try_into().unwrap()));
+            let data_lba = first_lba + reserved + u64::from(boot[16]) * fat_sectors;
+            expected
+                .seek(SeekFrom::Start((data_lba + 2) * u64::from(sector) - 2))
+                .unwrap();
+            expected.write_all(b"ki").unwrap();
+            expected
+                .seek(SeekFrom::Start((data_lba + 5) * u64::from(sector)))
+                .unwrap();
+            expected.write_all(b"tty-fat32").unwrap();
+            drop(expected);
+            let mut actual = File::open(&path).unwrap();
+            let mut expected = File::open(expected_path).unwrap();
+            let mut position = 0;
+            loop {
+                let mut left = [0; 8192];
+                let mut right = [0; 8192];
+                let count = actual.read(&mut left).unwrap();
+                expected.read_exact(&mut right[..count]).unwrap();
+                if count == 0 {
+                    assert_eq!(expected.read(&mut right).unwrap(), 0);
+                    break;
+                }
+                if let Some(index) = left[..count]
+                    .iter()
+                    .zip(&right[..count])
+                    .position(|(a, b)| a != b)
+                {
+                    panic!(
+                        "unexpected changed byte at {} for native {sector}",
+                        position + index
+                    );
+                }
+                position += count;
+            }
+        }
     }
 }

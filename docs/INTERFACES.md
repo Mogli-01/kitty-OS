@@ -1457,6 +1457,53 @@ Uma leitura falhada pode alterar parte do destino. O autoteste QEMU
 larga a referência original da montagem e confirma os dados e o EOF
 através do ficheiro partilhado antes de parar o controlador.
 
+### Overwrite FAT32 com montagem exclusiva — INSTÁVEL
+
+`Fat32<R: WriteAt>::into_writable(limits)` consome a fonte exclusiva e
+executa a auditoria de alocações. Exige FAT[1] com o marcador reservado,
+clean-shutdown (bit 27) e no-error (bit 26) válidos. Com mirroring ativo,
+compara os blocos FAT que cobrem todas as entradas endereçáveis pela
+geometria, incluindo o resto do último bloco nativo. O trabalho é limitado
+por `max_volume_clusters`. Com mirroring desligado usa só a FAT ativa.
+Recusa com `UncleanVolume`, `InconsistentFat` ou os erros de auditoria/I/O;
+devolve `(Fat32<R>, Error)` sem escrever. Não repara a fonte nem concede
+capacidades a processos. Outros aliases não podem alterar a fonte.
+
+A `WritableFat32` permite `overwrite(path, offset, input)` num ficheiro
+regular existente. O pedido inteiro tem de caber no tamanho declarado;
+limites/overflow dão `Bounds`, READ_ONLY dá `ReadOnlyFile`, e caminhos
+continuam canónicos e sem ambiguidades. Recusas de preflight não escrevem.
+Um pedido vazio no EOF não modifica o volume. Não altera tamanho, cadeias,
+nomes ou timestamps. Marca ARCHIVE antes dos dados, se ainda não estiver
+marcado, e preserva os bytes fora do pedido, incluindo ficheiros fragmentados.
+
+Antes da primeira mutação, limpa clean-shutdown em todas as FAT espelhadas,
+ou só na FAT ativa se mirroring estiver desligado, e exige flush bem-sucedido
+antes de escrever ARCHIVE/dados. `flush()` confirma escritas anteriores mas
+deixa o volume sujo. `finish(self)` confirma os dados, restaura os marcadores
+de limpo e confirma os marcadores antes de devolver uma `Fat32<R>` de leitura.
+Sem mutações, finish não faz I/O. Não há flush/mark-clean implícitos na montagem
+quando é largada; o backend conserva a sua política de teardown.
+
+Falhas de escrita/flush, ou leituras de cadeia durante a escrita após começar
+a mutação, inutilizam a montagem: novas operações dão `Poisoned` sem I/O.
+A operação pode já ter alterado o disco; não existe rollback nem retry
+implícito ou atomicidade de vários setores. Uma falha de finish devolve
+`(WritableFat32<R>, Error)` inutilizável para teardown, sem prometer qual
+estado dos marcadores chegou ao disco. Os dados são confirmados antes de
+qualquer tentativa de marcar limpo. `into_source` recupera a fonte sem
+reparar, flush, mark-clean ou paragem de DMA.
+
+`read_only()` empresta a FAT32 apenas enquanto a montagem está saudável;
+ficheiros emprestados impedem um empréstimo mutável para escrita/finish.
+Não há Arc ou partilha de ficheiros pela montagem gravável. `audit_report()`
+só devolve o relatório original enquanto saudável; não é autorização de
+recuperação após erro. A integração de processos continua a usar mounts
+só de leitura. Criação, crescimento e remoção, timestamps, handles WRITE
+e a integração de overwrite sobre NVMe/QEMU ficam para etapas seguintes.
+Os testes de host escrevem imagens descartáveis em quatro tamanhos nativos,
+com GPT primária/reserva, finish/remount e comparação da imagem inteira.
+
 ### Auditoria de alocações FAT32 — INSTÁVEL
 
 `Fat32::audit_allocations(&self, AllocationLimits)` percorre iterativamente

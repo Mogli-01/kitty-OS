@@ -2100,3 +2100,27 @@ A vista pré-valida todos os limites antes de traduzir offsets para o disco.
 Falhas de escrita/flush inutilizam a vista e impedem retries de resultado
 incerto. A fonte pode ser recuperada para teardown, sem flush implícito.
 Não cria capacidades de processos nem expõe escrita nos mounts existentes.
+
+
+### D-163 — Overwrite FAT32 com dirty markers persistidos primeiro (2026-12-04, CODEX)
+
+A primeira operação FAT32 de escrita substitui bytes de ficheiros existentes,
+sem mudar tamanho ou alocação. A montagem consome uma fonte WriteAt exclusiva,
+audita a posse dos clusters, exige o estado limpo/sem erro em FAT[1] e verifica
+os blocos espelhados das entradas endereçáveis. Respeita a FAT ativa quando
+mirroring está desligado. READ_ONLY impede overwrite; ARCHIVE é marcado
+conservadoramente antes dos dados. Timestamps são preservados nesta etapa.
+
+Antes de dados/ARCHIVE, o bit clean-shutdown é limpo nas cópias relevantes
+e confirmado por flush. Um flush normal não marca o volume limpo. Só finish
+confirma dados, restaura clean-shutdown e confirma os marcadores antes de
+entregar de novo uma montagem de leitura. A montagem não faz flush/mark-clean
+implícitos ao ser largada. Falhas durante a mutação/flush inutilizam-na,
+sem retry ou rollback. O fecho falhado não promete o estado on-disk dos
+marcadores, mas nunca os escreve antes de confirmar os dados anteriores.
+
+A API read_only empresta ficheiros, para que Rust impeça escrita enquanto
+há vistas de leitura. Não permite ficheiros partilhados por Arc no escritor.
+Handles de processos e mounts de produção mantêm leitura; a futura ligação
+WRITE exige o contrato do núcleo. Não há journal nem promessa de atomicidade
+multi-setor ou reparação de volumes. Não há novo unsafe ou dependências.
