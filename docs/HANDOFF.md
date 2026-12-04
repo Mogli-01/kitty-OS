@@ -4597,3 +4597,35 @@ Formato:
 - **Avisos:** esta PR é a primitiva de bloco; FAT32 e VFS ainda só leem.
   Escritas e flush podem falhar após modificar o disco. Só libertar DMA com
   controlador e bus mastering parados; falha exige quarentena. Meta 0–12 ativa.
+
+### [2026-12-04] — CODEX (vista exclusiva de escrita por bytes)
+
+- **Feito:** `WriteSectors` define escrita de setores e flush; `WriteAt` e
+  `SectorWriter` adaptam para bytes, com geometria fixa e posse do backend.
+  Pré-validação do pedido inteiro antes de I/O; read/modify/write apenas dos
+  extremos parciais e lote sem leituras para a parte alinhada. Falhas durante
+  write/flush inutilizam a vista e bloqueiam novas leituras e escritas.
+- **Validação:** 452 testes do workspace. Os 18 testes de armazenamento passam
+  também em Miri (incluindo os cinco novos): 512/1024/2048/4096 bytes nativos,
+  preservação de todos os bytes fora do pedido, limites/overflow/EOF vazio,
+  batching, falhas em cada etapa e flush sem retry/rollback implícitos. Clippy
+  workspace/xtask all-targets/kernel all-features/features reais de teste,
+  fmt e build no_std passaram. QEMU 10 BIOS/UEFI debug/release e BIOS release
+  com quatro CPUs verificam a vista sobre NVMe; o host compara a imagem
+  inteira, incluindo vizinhos das escritas parciais. Backend só de leitura e
+  BAR MSI-X protegido continuam cobertos; QEMU 8 mantém o caso protegido.
+- **PRs abertos:** `codex/fase9-storage-writer` sobre a #244, para revisão e
+  merge pelo Claude. Os 27 testes NVMe da #244 passaram localmente em Miri;
+  a respetiva descrição foi atualizada com esse resultado.
+- **Proteções de segurança alteradas:** sem unsafe ou dependências externas.
+  O dono tem de excluir outros aliases de escrita durante read/modify/write;
+  a adaptação de teste possui um empréstimo exclusivo da fila. Sem crescimento,
+  novas syscalls ou direitos de user space. Contrato e limites em D-160,
+  INTERFACES e SECURITY. Recuperar o backend após falha serve para teardown.
+- **Bloqueado por / à espera do Claude:** #194, #211, #242 e integração das PRs.
+- **Próximo passo sugerido:** operações FAT32 de escrita com validação completa
+  da cadeia e política explícita para falhas/persistência antes de expor escrita
+  através de handles; continuar a validação física exigida no roadmap.
+- **Avisos:** não há atomicidade de vários setores, rollback, retry nem flush
+  automático. FAT32 e VFS mantêm-se só de leitura. As fases 0–12 não estão
+  concluídas enquanto houver pendências, validação física e integração em main.

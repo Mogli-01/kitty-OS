@@ -60,6 +60,12 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
                 case.expect
                     .push("[nvme] shared MSI-X BAR refused; bus mastering disabled".into());
             }
+            if exclusive && !readonly {
+                case.expect.push(
+                    "[storage] writable byte view verified: partial sectors, batched writes, flush"
+                        .into(),
+                );
+            }
             let mut command = debug_exit_command(&case, &kernel)?;
             command.args(["-nic", "none", "-drive"]).arg(format!(
                 "if=none,id=kitty-nvme,format=raw,readonly={},file={}",
@@ -97,6 +103,10 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
                         original[lba * bytes + index] = ((0x91 + lba * 13 + index) % 251) as u8;
                     }
                 }
+            }
+            if exclusive && !readonly {
+                original[bytes - 3..bytes + 11].copy_from_slice(b"kitty-storage!");
+                original[2 * bytes..2 * bytes + 4096].fill(0x6a);
             }
             let actual = fs::read(&disk).map_err(|e| format!("reading written NVMe image: {e}"))?;
             if actual != original {

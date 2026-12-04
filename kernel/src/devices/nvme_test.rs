@@ -353,9 +353,139 @@ fn verify_writes<M: kitty_hal::DmaMemory>(
             return Err("write contents");
         }
     }
+    verify_byte_writes(queue, registers)?;
     crate::console::debug_print(format_args!(
         "[nvme] writes verified: 25 sectors, {}-byte native LBA, flush and read-back\n",
         bytes
     ));
     Ok(())
+}
+
+#[cfg(all(
+    feature = "selftest-nvme-write",
+    not(feature = "selftest-nvme-storage")
+))]
+#[inline(never)]
+fn verify_byte_writes<M: kitty_hal::DmaMemory>(
+    queue: &mut kitty_nvme::WriteQueue<M>,
+    registers: &impl kitty_hal::RegisterBlock,
+) -> Result<(), &'static str> {
+    use kitty_storage::{ReadAt, WriteAt};
+    let geometry = queue.geometry();
+    let bytes = u64::from(geometry.sector_bytes());
+    let source = WritableSource {
+        queue: core::cell::RefCell::new(queue),
+        registers,
+        geometry,
+    };
+    let mut writer = kitty_storage::SectorWriter::new(source).map_err(|_| "writable geometry")?;
+    let input = [0x6a; 4096];
+    writer
+        .write_all_at(bytes - 3, b"kitty-storage!")
+        .map_err(|_| "partial byte write")?;
+    writer
+        .write_all_at(2 * bytes, &input)
+        .map_err(|_| "aligned byte write")?;
+    writer.flush().map_err(|_| "byte view flush")?;
+    let mut out = [0; 4096];
+    writer
+        .read_exact_at(bytes - 3, &mut out[..14])
+        .map_err(|_| "partial byte read-back")?;
+    if &out[..14] != b"kitty-storage!" {
+        return Err("partial byte contents");
+    }
+    writer
+        .read_exact_at(2 * bytes, &mut out)
+        .map_err(|_| "aligned byte read-back")?;
+    if out != input {
+        return Err("aligned byte contents");
+    }
+    crate::console::debug_print(format_args!(
+        "[storage] writable byte view verified: partial sectors, batched writes, flush\n"
+    ));
+    Ok(())
+}
+
+#[cfg(all(
+    feature = "selftest-nvme-write",
+    not(feature = "selftest-nvme-storage")
+))]
+struct WritableSource<'a, M, R> {
+    queue: core::cell::RefCell<&'a mut kitty_nvme::WriteQueue<M>>,
+    registers: &'a R,
+    geometry: Namespace,
+}
+#[cfg(all(
+    feature = "selftest-nvme-write",
+    not(feature = "selftest-nvme-storage")
+))]
+impl<M, R> WritableSource<'_, M, R> {
+    fn valid(&self, first: u64, length: usize) -> bool {
+        let bytes = self.geometry.sector_bytes() as usize;
+        length.is_multiple_of(bytes)
+            && first
+                .checked_add((length / bytes) as u64)
+                .is_some_and(|end| end <= self.geometry.sector_count())
+    }
+}
+#[cfg(all(
+    feature = "selftest-nvme-write",
+    not(feature = "selftest-nvme-storage")
+))]
+impl<M: kitty_hal::DmaMemory, R: kitty_hal::RegisterBlock> kitty_storage::ReadSectors
+    for WritableSource<'_, M, R>
+{
+    fn sector_bytes(&self) -> u32 {
+        self.geometry.sector_bytes()
+    }
+    fn sector_count(&self) -> u64 {
+        self.geometry.sector_count()
+    }
+    fn read_sectors(&self, first: u64, out: &mut [u8]) -> Result<(), kitty_storage::ReadError> {
+        if !self.valid(first, out.len()) {
+            return Err(kitty_storage::ReadError);
+        }
+        let mut queue = self
+            .queue
+            .try_borrow_mut()
+            .map_err(|_| kitty_storage::ReadError)?;
+        for (index, sector) in out
+            .chunks_exact_mut(self.geometry.sector_bytes() as usize)
+            .enumerate()
+        {
+            queue
+                .read_sector(self.registers, first + index as u64, sector, POLLS)
+                .map_err(|_| kitty_storage::ReadError)?;
+        }
+        Ok(())
+    }
+}
+#[cfg(all(
+    feature = "selftest-nvme-write",
+    not(feature = "selftest-nvme-storage")
+))]
+impl<M: kitty_hal::DmaMemory, R: kitty_hal::RegisterBlock> kitty_storage::WriteSectors
+    for WritableSource<'_, M, R>
+{
+    fn write_sectors(&mut self, first: u64, input: &[u8]) -> Result<(), kitty_storage::WriteError> {
+        if !self.valid(first, input.len()) {
+            return Err(kitty_storage::WriteError::Bounds);
+        }
+        for (index, sector) in input
+            .chunks_exact(self.geometry.sector_bytes() as usize)
+            .enumerate()
+        {
+            self.queue
+                .get_mut()
+                .write_sector(self.registers, first + index as u64, sector, POLLS)
+                .map_err(|_| kitty_storage::WriteError::Io)?;
+        }
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), kitty_storage::WriteError> {
+        self.queue
+            .get_mut()
+            .flush(self.registers, POLLS)
+            .map_err(|_| kitty_storage::WriteError::Io)
+    }
 }

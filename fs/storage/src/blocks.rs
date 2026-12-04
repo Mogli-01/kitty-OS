@@ -4,8 +4,12 @@ use crate::{ReadAt, ReadError};
 
 const MAX_SECTOR_BYTES: usize = 4096;
 
+mod writer;
+pub use writer::{SectorWriter, WriteAt, WriteError, WriteSectors};
+
 /// Read complete logical sectors. The geometry and contents must remain
-/// stable while they are exposed through a `SectorReader`.
+/// stable while they are exposed through a `SectorReader`. A `SectorWriter`
+/// permits mutation only through an exclusive reference between read borrows.
 pub trait ReadSectors {
     fn sector_bytes(&self) -> u32;
     fn sector_count(&self) -> u64;
