@@ -161,6 +161,8 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "kitty-crypto",
+ "kitty-fat32",
  "kitty-shell",
+ "kitty-storage",
  "kitty-vfs",
 ]

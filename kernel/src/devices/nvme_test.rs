@@ -102,14 +102,10 @@ fn run() -> Result<(), &'static str> {
                     .identify_namespace(&registers, 1, &mut out, POLLS)
                     .map_err(|_| "Identify Namespace")?;
                 let geometry = Namespace::from_identify(&out).map_err(|_| "namespace geometry")?;
-                #[cfg(feature = "selftest-nvme-storage")]
-                if geometry.sector_bytes() != 512 {
-                    return Err("filesystem fixture geometry");
-                }
-                #[cfg(not(feature = "selftest-nvme-storage"))]
-                if !matches!(geometry.sector_bytes(), 512 | 4096)
-                    || geometry.sector_count() * u64::from(geometry.sector_bytes())
-                        != 2 * 1024 * 1024
+                if !cfg!(feature = "selftest-nvme-storage")
+                    && (!matches!(geometry.sector_bytes(), 512 | 4096)
+                        || geometry.sector_count() * u64::from(geometry.sector_bytes())
+                            != 2 * 1024 * 1024)
                 {
                     return Err("fixture geometry");
                 }
@@ -139,6 +135,10 @@ fn run() -> Result<(), &'static str> {
             verify_reads(data, &registers)?;
             #[cfg(feature = "selftest-nvme-storage")]
             {
+                crate::console::debug_print(format_args!(
+                    "[nvme] native filesystem sectors: {} bytes\n",
+                    geometry.sector_bytes()
+                ));
                 header_copy = Some(super::storage_test::verify(SectorSource {
                     queue: core::cell::RefCell::new(data),
                     registers: &registers,

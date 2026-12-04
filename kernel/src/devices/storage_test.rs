@@ -73,20 +73,20 @@ pub(super) fn verify(device: impl ReadSectors) -> Result<HeaderCopy, &'static st
         .into_partition(1)
         .map_err(|_| "missing test partition")?;
     let volume = Fat32::mount(partition).map_err(|_| "cannot mount FAT32")?;
-    verify_file(&volume)?;
+    verify_file(&volume, sector_bytes as usize)?;
     let volume = alloc::sync::Arc::new(volume);
     let file = volume
         .open_shared("/KITTY.TXT")
         .map_err(|_| "cannot open shared file")?;
     drop(volume);
-    verify_open_file(file)?;
+    verify_open_file(file, sector_bytes as usize)?;
     crate::console::debug_print(format_args!(
         "[vfs] shared FAT32 file retained its mount: contents and EOF verified\n"
     ));
     Ok(copy)
 }
 
-fn verify_file(fs: &impl kitty_vfs::FileSystem) -> Result<(), &'static str> {
+fn verify_file(fs: &impl kitty_vfs::FileSystem, sector_bytes: usize) -> Result<(), &'static str> {
     use kitty_vfs::{EntryInfo, Kind};
 
     let mut found = false;
@@ -100,29 +100,47 @@ fn verify_file(fs: &impl kitty_vfs::FileSystem) -> Result<(), &'static str> {
         return Err("test file missing from VFS directory");
     }
     let file = fs.open("/KITTY.TXT").map_err(|_| "cannot open test file")?;
-    verify_open_file(file)?;
+    verify_open_file(file, sector_bytes)?;
     crate::console::debug_print(format_args!(
         "[vfs] filesystem interface verified: directory, file, length and EOF\n"
     ));
     Ok(())
 }
 
-fn verify_open_file(mut file: impl kitty_vfs::ReadOnlyFile) -> Result<(), &'static str> {
-    if file.len() != (2 * SECTOR_BYTES + 4) as u64 || file.is_empty() {
+fn verify_open_file(
+    file: impl kitty_vfs::ReadOnlyFile,
+    sector_bytes: usize,
+) -> Result<(), &'static str> {
+    match sector_bytes {
+        SECTOR_BYTES => verify_native_file::<{ SECTOR_BYTES + 8 }>(file),
+        1024 => verify_native_file::<{ 1024 + 8 }>(file),
+        2048 => verify_native_file::<{ 2048 + 8 }>(file),
+        4096 => verify_native_file::<{ 4096 + 8 }>(file),
+        _ => Err("unsupported fixture sector size"),
+    }
+}
+
+// Keep the common 512-byte path's scratch frame small, including debug kernels.
+#[inline(never)]
+fn verify_native_file<const BUFFER: usize>(
+    mut file: impl kitty_vfs::ReadOnlyFile,
+) -> Result<(), &'static str> {
+    let sector_bytes = BUFFER - 8;
+    let eof = (2 * sector_bytes + 4) as u64;
+    if file.len() != eof || file.is_empty() {
         return Err("unexpected VFS file length");
     }
-    let mut data = [0; SECTOR_BYTES + 8];
+    let mut data = [0; BUFFER];
     let count = file
-        .read_at((SECTOR_BYTES - 4) as u64, &mut data)
+        .read_at((sector_bytes - 4) as u64, &mut data)
         .map_err(|_| "cannot read test file")?;
     if count != data.len()
         || data[..4] != [b'A'; 4]
-        || data[4..4 + SECTOR_BYTES] != [b'B'; SECTOR_BYTES]
-        || data[4 + SECTOR_BYTES..] != [b'C'; 4]
+        || data[4..4 + sector_bytes].iter().any(|byte| *byte != b'B')
+        || data[4 + sector_bytes..] != [b'C'; 4]
     {
         return Err("unexpected test file contents");
     }
-    let eof = (2 * SECTOR_BYTES + 4) as u64;
     if file.read_at(eof, &mut data) != Ok(0) {
         return Err("read past the end of the test file");
     }

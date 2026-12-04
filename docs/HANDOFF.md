@@ -4526,3 +4526,26 @@ Formato:
 - **Avisos:** setores nativos de 512 bytes, primeiro NVMe e namespace 1.
   A feature requer uma raiz initrd. Polling limitado, uma fila e um comando
   pendente; apenas leitura. Hardware físico pendente; meta 0–12 continua ativa.
+
+### [2026-12-04] — CODEX (fixtures GPT/FAT32 por tamanho nativo)
+
+- **Feito:** o gerador usa o tamanho nativo para os LBAs GPT e para os
+  setores e clusters da FAT32. Suporta 512, 1024, 2048 e 4096 bytes. As
+  imagens raw são esparsas. As quatro variantes anteriores de 512 bytes
+  (raw/USTAR, primária/reserva) foram comparadas byte a byte.
+- **Validação:** o teste de host usa os parsers reais para recuperar pela
+  GPT de reserva e ler o ficheiro fragmentado nos quatro tamanhos. Confirma
+  também a rejeição de um tamanho GPT incorreto e de ambas as assinaturas
+  inválidas. O runner NVMe exercita 512 e 4096 bytes e exige o retorno de
+  DMA em caso de metadados inválidos. O teste de host corre na CI mesmo
+  quando o QEMU disponível só consegue verificar a recusa do BAR.
+- **PRs abertos:** `codex/fase9-native-sector-fixtures` sobre a #241, que
+  tem os 22 checks verdes. A revisão e os merges ficam com o Claude.
+- **Proteções de segurança alteradas:** sem unsafe novo. Os ensaios usam
+  imagens sintéticas só de leitura e preservam a recusa do BAR partilhado.
+- **Bloqueado por / à espera do Claude:** #242 para usar o tamanho nativo
+  no mount de processos, #194 para BAR partilhado e #211 para TLB/DISPLAY.
+- **Próximo passo sugerido:** usar as fixtures no teste persistente de
+  processos depois do ajuste da #242. O teste isolado já usa tamanho nativo.
+- **Avisos:** o mount persistente ainda exige 512 bytes. A validação física
+  e a integração em main continuam pendentes.
