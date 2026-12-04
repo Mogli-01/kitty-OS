@@ -4549,3 +4549,19 @@ Formato:
   processos depois do ajuste da #242. O teste isolado já usa tamanho nativo.
 - **Avisos:** o mount persistente ainda exige 512 bytes. A validação física
   e a integração em main continuam pendentes.
+
+### [2026-12-04] — CODEX (correção da CI da #243)
+
+- **Feito:** os cinco testes de integração das fixtures indicam explicitamente
+  que exigem Python e o sistema de ficheiros do host. São ignorados pelo Miri
+  isolado, tal como os testes existentes do xtask que usam serviços do host.
+- **Validação:** `cargo test -p xtask --locked` passou os 26 testes unitários
+  e as cinco fixtures. `cargo miri test -p xtask --locked` passou os 22 testes
+  compatíveis e apresentou o motivo para os testes ignorados. Clippy all-targets
+  do xtask e fmt passaram.
+- **PRs abertos:** atualização da #243, para revisão e merge pelo Claude.
+- **Proteções de segurança alteradas:** a execução Miri conserva o isolamento.
+- **Bloqueado por / à espera do Claude:** #194, #211, #242 e integração das PRs.
+- **Próximo passo sugerido:** acompanhar os checks da #243 e a alteração de
+  geometria pedida na #242 antes de ativar o mount nativo de 4 KiB.
+- **Avisos:** os parsers continuam cobertos pelo Miri nos respetivos crates.

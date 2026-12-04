@@ -91,6 +91,7 @@ fn fixture(temp: &Temp, sector: u32, backup: bool) -> PathBuf {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
 fn native_sizes_preserve_gpt_recovery_and_fragmented_file_reads() {
     for sector in [512, 1024, 2048, 4096] {
         for backup in [false, true] {
@@ -130,6 +131,7 @@ fn native_sizes_preserve_gpt_recovery_and_fragmented_file_reads() {
     }
 }
 #[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
 fn a_512_byte_gpt_unit_cannot_read_a_larger_native_disk() {
     for sector in [1024, 2048, 4096] {
         let temp = Temp::new();
@@ -138,6 +140,7 @@ fn a_512_byte_gpt_unit_cannot_read_a_larger_native_disk() {
     }
 }
 #[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
 fn both_invalid_gpt_signatures_are_rejected_at_native_offsets() {
     for sector in [512, 4096] {
         let temp = Temp::new();
@@ -152,6 +155,7 @@ fn both_invalid_gpt_signatures_are_rejected_at_native_offsets() {
     }
 }
 #[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
 fn invalid_native_sizes_do_not_overwrite_an_existing_output() {
     let temp = Temp::new();
     let path = temp.0.join("preserve.img");
@@ -163,6 +167,7 @@ fn invalid_native_sizes_do_not_overwrite_an_existing_output() {
 }
 #[cfg(unix)]
 #[test]
+#[cfg_attr(miri, ignore = "requires Python subprocesses and the host filesystem")]
 fn native_4k_raw_fixture_keeps_zero_regions_sparse() {
     use std::os::unix::fs::MetadataExt;
     let temp = Temp::new();
