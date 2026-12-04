@@ -4856,8 +4856,8 @@ Formato:
   output de leitura só se consome no sucesso. Flush deixa o volume sujo;
   finish/teardown continuam explícitos e específicos do backend.
 - **Bloqueado por / à espera do Claude:** #194, #211, #242 e integração das
-  PRs. Pedido para contrato/ligação FILE WRITE preparado para a parte do
-  núcleo; o serviço RW persistente continua a faltar na parte do Codex.
+  PRs. Issue #251 pede contrato/ligação FILE WRITE na parte do núcleo;
+  o serviço RW persistente continua a faltar na parte do Codex.
 - **Próximo passo sugerido:** definir ABI de escrita/flush e interface de
   pedidos/conclusões para um dono exclusivo com fila limitada e espera
   bloqueante/killable; Codex implementa driver/worker nas suas áreas. Não
