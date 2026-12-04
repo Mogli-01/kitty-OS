@@ -2053,3 +2053,35 @@ sem alocação ou I/O. kitty-gfx passa a usar apenas os identificadores físicos
 do crate interno kitty-ps2, sem copiar números do enum ou executar o driver.
 Sem crates externos ou unsafe novos. Testes host/Miri e fuzzing com ASan;
 integração de Ring 3, rato e compositor executável continuam pendentes.
+
+
+### D-167 — Captura do gesto inteiro e cena confiável limitada (2026-12-04, CODEX)
+
+Engolir só o botão inicial ainda permitiria que arrasto/libertação chegassem
+à aplicação errada. PointerRouter conserva captura da aplicação, controlo
+confiável ou captura muda até uma máscara completa de botões neutra. Uma
+mudança de foco, SAK, perda ou alvo destruído não transfere o gesto para uma
+janela nova. T inclui cliente e geração; a cena fornece geometria e tempos
+confiáveis, nunca pedidos de posição do cliente. A guarda compara o tempo
+do evento com a última mudança, incluindo exposição, e recusa tempos futuros.
+A pilha de desenho passa de 32 a 96 janelas para coincidir com 24 × quatro
+na D-077 e com o limite do router. O teste de cena completa compara os dois
+hit-tests. Memória fixa, sem novos crates ou unsafe; validação no host/Miri
+e fuzzing com ASan. Política completa da cena e compositor Ring 3 pendentes.
+
+
+### D-168 — Cena autoritativa e timestamps de fronteira de foco (2026-12-04, CODEX)
+
+Filtros isolados não sabem quando um evento estava na fila antes da troca
+de foco nem quem deve atualizar exposição. WindowScene possui metadados,
+ordem, identidades, foco e os dois filtros, sem recursos gráficos ou canais.
+Usa o tempo original para classificar input e now confiável para mudanças;
+empates com a fronteira são bloqueados por serem ambíguos em relógios por
+ticks. Só a SAK atravessa o filtro de teclas antigas. Capturas mudas também
+se aplicam ao entrar/sair do overlay, impedindo reinterpretar um gesto antigo
+como clique confiável. ClientId global nunca volta a ser emitido; gerações
+retiradas de cada slot permanecem registadas. Exposição é conservadora por
+interseção de frames inferiores, sem interpretar alfa do cliente. Foco,
+fallback, topo e exceção da primeira janela seguem D-077. Memória fixa,
+sem unsafe ou crates externos novos. A cena não substitui buffers, transporte,
+layout, render da UI ou validação de compositor executável em Ring 3.

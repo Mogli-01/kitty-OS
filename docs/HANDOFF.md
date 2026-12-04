@@ -4459,3 +4459,92 @@ Formato:
   rato, revisão de segurança completa e hardware físico continuam pendentes.
   Meta 0–13 ativa. Os checks do ramo main e da pilha NVMe têm contagens
   diferentes enquanto as PRs estiverem por integrar.
+
+### [2026-12-04] — CODEX (captura do rato e cliques protegidos)
+
+- **Feito:** PointerRouter recebe a cena confiável ordenada, com geometria
+  Workspace, identidade cliente/geração e tempo da última mudança. Guarda
+  de 500 ms e primeiro clique apenas para foco abrem captura muda até todos
+  os botões serem largados, sem arrasto, libertação ou fall-through para
+  outra janela. Capturas da aplicação e dos controlos confiáveis conservam
+  o alvo até máscara neutra. Destruição, perda, foco e SAK cancelam sem
+  transferir o gesto. Overlay bloqueia input das aplicações; barra e
+  decoração não entregam POINTER aos clientes. Coordenadas de arrasto podem
+  sair do conteúdo, com POINTER_LEAVE e sem limitar o cursor à janela.
+- **Validação:** 442 testes do workspace neste ramo baseado na #253. Os 90
+  testes gráficos passaram em Miri (18,76 s), com dez regressões novas.
+  O fuzzer final executou 572 159 sequências em 21 s com ASan, verificando
+  que um gesto não muda de destinatário nem reaparece após captura muda,
+  perda/foco/UI, destruição/gerações novas e alterações da cena. Clippy
+  workspace/gfx all-targets/kernel all-features/fuzzer, build gfx no_std,
+  fmt workspace/fuzz e diff-check passaram. A CI inclui 15 s do novo fuzzer.
+  São testes da biblioteca; esta ligação não está num compositor Ring 3.
+- **Capacidade:** WindowStack passa de 32 a 96 janelas para os 24 × quatro
+  da D-077, partilhando o limite com PointerRouter. Um teste cria a cena
+  completa e compara o hit-test do desenho com o do encaminhamento. Snapshots
+  excessivos, duplicados ou sobre a barra são recusados antes de mudar estado.
+- **PRs abertos:** codex/fase13-pointer-capture sobre a #253. #252 terminou
+  os 22 checks e #253 os 21 checks, verdes, ambas abertas para o Claude.
+  Não houve merges remotos; a pilha de armazenamento permanece separada.
+- **Proteções de segurança alteradas:** sem unsafe, crates, permissões ou ABI
+  novos. A seleção retangular não lê alfa de aplicações. Tempos futuros
+  bloqueiam cliques; eventos antigos não podem ser rejuvenescidos pelo relógio
+  atual. Snapshot/tempo inválido dá erro sem mutação; o chamador corrige a
+  cena e ressincroniza com lost. Falhas da fila desligam o destinatário sem
+  redirecionar eventos. Identidades têm de incluir cliente e geração.
+- **Bloqueado por / à espera do Claude:** revisão humana e integração das PRs;
+  #194, #211, #242 e #251 continuam nas áreas correspondentes do núcleo.
+- **Próximo passo sugerido:** implementar o dono da cena: criação/foco conforme
+  cliente, destruição com fallback só no mesmo cliente, empilhamento e tempos
+  de exposição/movimento/subida. Ligar KeyboardFocus e PointerRouter com
+  cancel mesmo entre amostras, FOCUS 0/1, filas D-077 e layout por destino.
+  Depois integrar o compositor executável com INPUT, MEMORY e DISPLAY.
+- **Avisos:** o router depende da cena para atualizar changed_at_ns em cada
+  exposição/movimento/subida programática; não calcula esse histórico sozinho.
+  Render da UI confiável, compositor Ring 3, revisão de segurança completa,
+  hardware físico e integração final pendentes. Meta 0–13 ativa.
+
+### [2026-12-04] — CODEX (cena autoritativa e input integrado)
+
+- **Feito:** WindowScene possui metadados, ordem, dano, foco, identidades e
+  filtros de teclado/rato, em memória fixa. ClientId opaco monotónico global
+  recusa wrap; 24 clientes e 96 janelas, com quatro slots por cliente e
+  gerações antigas/estrangeiras recusadas. Só a primeira janela que alguma
+  vez existiu, ou uma janela do cliente com foco, herda foco; as outras vão
+  para o fundo com atenção. Destruição só faz fallback no mesmo cliente;
+  disconnect não foca janelas do cliente em saída. Movimento/remoção marcam
+  exposição de frames inferiores e a cena mantém dano e subidas coerentes.
+- **Input:** key/pointer recebem timestamp original e now atual, sem
+  rejuvenescer eventos antigos. Input anterior ou empatado com a fronteira
+  foco/UI não chega a aplicações; teclas antigas atualizam estado físico e
+  continuam a reconhecer SAK, sem replay de Alt+Tab. Captura muda aplica-se
+  também ao entrar/sair do overlay, impedindo que um gesto anterior ative UI
+  confiável. Alt+Tab emite perda/ganho mesmo quando escolhe a mesma janela.
+  A retirada de um alvo não cancela gestos de outros clientes. Restore da
+  UI só conserva a seleção viva ou alternativa do mesmo cliente.
+- **Validação:** 456 testes do workspace neste ramo baseado na #254; os 104
+  testes gráficos passaram em Miri (22,68 s), incluindo 14 regressões novas.
+  Fuzzing ASan da cena: 420 100 execuções em 21 s. Regressão dos filtros:
+  teclado 1 079 495 e rato 389 326 em 16 s cada, sem falhas. Clippy workspace,
+  gfx all-targets/kernel all-features/fuzzer, build gfx no_std, fmt
+  workspace/fuzz e diff-check passaram. A CI inclui 15 s do fuzzer window_scene.
+- **PRs abertos:** codex/fase13-window-scene sobre a #254, que terminou os
+  21 checks verdes e continua aberta para o Claude. Não houve merges remotos.
+- **Proteções de segurança alteradas:** sem unsafe, crates externos, direitos
+  ou ABI novos. O fuzzer gráfico referencia diretamente o crate interno
+  kitty-ps2 já presente na árvore de dependências, para os códigos físicos.
+  Metadados e filtros da cena são privados, sem setters de foco de clientes;
+  ClientId é associado ao canal confiável, nunca vindo do wire. SceneUpdate
+  ordena leave/FOCUS 0/FOCUS 1/input, e gerações retiradas não são redirecionadas.
+- **Bloqueado por / à espera do Claude:** revisão humana e integração das PRs;
+  #194, #211, #242 e #251 continuam nas áreas correspondentes do núcleo.
+- **Próximo passo sugerido:** dispatcher D-077 com transações entre ClientSession,
+  buffers MEMORY e cena; rollback de recursos quando insert falha, fecho de
+  handles em todo o erro e desconexão quando a fila não aceita um evento.
+  Depois ligar layout por destino, render de nomes/UI confiáveis, DISPLAY e
+  INPUT no compositor executável, com ensaio assinado em Ring 3 BIOS/UEFI.
+- **Avisos:** a cena não possui buffers, píxeis ou canais e não é ainda o
+  compositor executável. Exposição é conservadora por interseção retangular;
+  pode proteger uma área ainda coberta. Cerca de 7 KiB de estado: conservar
+  em storage estático/heap. Revisão completa, hardware físico e integração
+  final pendentes; meta 0–13 ativa.

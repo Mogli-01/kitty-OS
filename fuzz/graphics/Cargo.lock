@@ -65,6 +65,7 @@ name = "kitty-graphics-fuzz"
 version = "0.0.0"
 dependencies = [
  "kitty-gfx",
+ "kitty-ps2",
  "libfuzzer-sys",
 ]
 

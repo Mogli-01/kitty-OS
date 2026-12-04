@@ -189,3 +189,36 @@ confiável, sem pedido de cliente. O chamador ainda tem de enviar FOCUS 0/1,
 validar destinos vivos, reiniciar layout, cancelar captura, bloquear rato na
 UI confiável e desligar clientes quando a fila falha. Esta biblioteca não
 é ainda o compositor em execução nem a sua revisão de segurança completa.
+
+
+## Captura de rato e cliques protegidos (Fase 13, CODEX)
+
+PointerRouter usa metadados confiáveis da cena, identidades com cliente e
+geração e hit-test retangular, sem consultar píxeis de aplicações. Recusa
+snapshots duplicados, excessivos ou com frames sobre a barra confiável.
+Cliques recentes e o primeiro clique de foco abrem captura muda até todos
+os botões serem largados, sem arrasto ou fall-through para outra janela.
+Uma captura ativa conserva o alvo, incluindo ao sair do conteúdo; destruição,
+perda, foco e SAK cancelam-na sem a transferir para outro destinatário.
+O overlay confiável suprime input das aplicações e barra/decoração capturam
+os próprios gestos. A política da cena ainda tem de atualizar tempos de
+aparecimento/movimento/exposição/subida, aplicar foco/empilhamento e chamar
+cancel nas transições mesmo entre amostras. Erros exigem ressincronização;
+falhas da fila desligam o destinatário. A biblioteca não é o compositor
+executável nem substitui a revisão de segurança completa da Fase 13.
+
+
+## Cena autoritativa e fronteiras de input (Fase 13, CODEX)
+
+WindowScene emite identidades opacas de cliente sem wrap e conserva a maior
+geração usada em cada slot de janela. IDs retirados/estrangeiros não voltam
+a criar objetos. Janelas novas de clientes sem foco entram no fundo; fechar
+a janela com foco só escolhe alternativa do mesmo cliente, sem rearmar a
+exceção de primeira janela. A cena conserva geometria/ordem privadas e
+atualiza guardas de exposição em movimento/remoção e subidas sem clique.
+O relógio atual não substitui timestamps antigos: input anterior ou empatado
+com a fronteira de foco/UI é filtrado, mantendo a SAK disponível. Um gesto
+antigo não ativa controlos do overlay ao abrir nem aplicações ao fechar a UI.
+A retirada de um cliente não cancela gestos de outros. SceneUpdate exige
+FOCUS 0/1 mesmo para a mesma janela em Alt+Tab. Buffers, transporte, layout,
+render confiável e revisão de segurança completa do compositor estão pendentes.
