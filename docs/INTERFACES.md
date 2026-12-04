@@ -1560,7 +1560,7 @@ após começar um comando inutilizam a fila. Usa o mesmo `AdminError`.
 `geometry` devolve a geometria conhecida. `into_dma` não pára DMA:
 confirmar `disable` do controlador e bus mastering desligado antes de
 libertar **ambas** as concessões; manter em quarentena se isso falhar.
-Ainda não há montagem NVMe permanente. #194 continua necessário para
+A feature `nvme-disk-fs` fornece a montagem persistente descrita abaixo. #194 continua necessário para
 BAR partilhado com MSI-X; o runner conserva o teste dessa recusa.
 
 ### NVMe para GPT/FAT32 — INSTÁVEL
@@ -1579,6 +1579,38 @@ que retém a montagem. O runner `test-nvme-storage` verifica as GPT primária
 e de reserva e recusa ambas inválidas, exigindo cleanup completo antes
 do pânico esperado. A fixture NVMe é só de leitura, com setores de 512 bytes.
 A integração ainda não cria um mount permanente nem handles em Ring 3.
+
+### NVMe persistente em /disk — INSTÁVEL
+
+A feature opt-in `nvme-disk-fs` instala o primeiro controlador PCI NVMe,
+namespace 1, quando não há um backend anterior disponível. A ordem de
+seleção em `devices::storage` é virtio, AHCI (se ativado), NVMe (se ativado).
+Guarda a função PCI, registos MMIO e ambas as concessões/filas por valor.
+Aloca as duas concessões antes de ligar bus mastering; não publica o disco
+até terminar Identify e a criação da fila de I/O. Falha parcial usa Drop
+para desativar o controlador, desligar bus mastering e devolver os recursos;
+se não confirmar quiescência, as páginas ficam em quarentena.
+
+`Disk` é uma vista copiável sem acesso direto a PCI/DMA. `ReadSectors`
+valida o intervalo e serializa um comando por vez, restaurando interrupções
+entre setores. A tentativa de instalação fica registada por boot; não
+substitui um controlador depois de falhar ou de ser retirado. O mount
+existente em `proc::fs` monta GPT/FAT32 só de leitura em /disk e conserva
+as mesmas capacidades DIR/FILE, sem expor o transporte ao processo.
+
+Este percurso aceita **apenas setores nativos de 512 bytes**, como o mount
+atual de virtio/AHCI, que interpreta os LBAs GPT com esse tamanho. Recusa
+outros formatos antes de instalar o backend e devolve as concessões.
+O driver de setores isolado continua a suportar 512–4096 bytes.
+BAR partilhado com MSI-X permanece recusado até #194.
+
+`selftest-nvme-disk-fs` usa os testes existentes de processos: dois leitores
+em Ring 3, limites, EOF, direitos e caminhos, e E_IO sem cópia depois de
+revogar o disco. Acrescenta dois leitores do kernel, valida a libertação
+de seis páginas DMA e a ausência de novas páginas perdidas. O shutdown
+retira o controlador global antes do teardown; tokens antigos não acedem
+às concessões libertadas. `selftest-nvme-failure` verifica o retorno à
+contagem inicial quando a configuração é recusada. Ambas são só de teste.
 
 ### Fila AHCI só de leitura — INSTÁVEL
 

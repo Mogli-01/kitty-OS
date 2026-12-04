@@ -367,6 +367,7 @@ jobs:
           cargo xtask test-nvme-admin "${flags[@]}"
           cargo xtask test-nvme-read "${flags[@]}"
           cargo xtask test-nvme-storage "${flags[@]}"
+          cargo xtask test-nvme-disk "${flags[@]}"
 
           msix_disk="$RUNNER_TEMP/kitty-msix.img"
           python3 tests/storage/make_fixture.py --raw "$msix_disk"
@@ -717,6 +718,7 @@ jobs:
             build/serial-mouse.log
             build/serial-usb-hid.log
             build/serial-nvme-*.log
+            build/nvme-disk/*/serial.log
             build/uart-tests/*/serial.log
             build/initrd-tests/*/*.log
             build/ipc-tests/*/serial.log

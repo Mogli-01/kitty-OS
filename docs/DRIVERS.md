@@ -345,7 +345,7 @@ entradas conforme CAP. `ReadQueue` possui outra concessão de 12 KiB e
 lê um setor nativo de cada vez, entre 512 e 4096 bytes. As duas filas
 usam o mesmo transporte de comandos e validação das conclusões. Erros
 parciais de criação exigem desativar o controlador e recuperar ambas as
-concessões. Ainda não há controlador NVMe persistente nem montagem VFS.
+concessões. A feature opt-in `nvme-disk-fs` conserva o controlador e permite a montagem VFS descrita abaixo.
 
 `cargo xtask test-nvme-admin [--release] [--bios]` cria um disco sintético
 só de leitura de 2 MiB. Em QEMU com `msix-exclusive-bar`, executa quarenta
@@ -371,8 +371,7 @@ assinaturas inválidas nas duas cópias. O caso inválido só causa o pânico
 esperado depois do marcador de teardown e da contagem DMA inicial reposta.
 O adaptador valida o intervalo completo antes de emitir leituras e limita
 cada comando a um setor; um erro posterior pode deixar os setores anteriores
-preenchidos, conforme o contrato ReadSectors. O ensaio não instala /disk
-nem um controlador persistente. QEMU 8.2 conserva apenas o caso de recusa
+preenchidos, conforme o contrato ReadSectors. Este ensaio transitório não instala /disk; a feature persistente é separada. QEMU 8.2 conserva apenas o caso de recusa
 MSI-X; QEMU recente executa as quatro variantes.
 
 Não contorna a proteção MSI-X; a integração do caso partilhado depende de #194.
@@ -383,6 +382,36 @@ cargo test -p kitty-nvme --locked
 cargo miri test -p kitty-nvme --locked
 cargo build -p kitty-nvme --target x86_64-unknown-none --release --locked
 ```
+
+### Controlador NVMe persistente e /disk
+
+`--features nvme-disk-fs` conserva as filas e a função PCI desde a
+inicialização até ao teardown. Seleciona o primeiro NVMe, namespace 1,
+após virtio/AHCI, e fornece ReadSectors ao mount existente de GPT/FAT32
+só de leitura em /disk, sobre uma raiz initrd já montada. Cada comando tem polling limitado e só mantém
+o lock do dispositivo durante um setor. Há uma tentativa de instalação
+por boot. Falhas de configuração libertam os recursos após disable e
+quiescência PCI, ou conservam páginas em quarentena se isso falhar.
+
+O mount atual usa LBAs GPT de 512 bytes, pelo que esta feature recusa
+formatos nativos diferentes. A leitura isolada suporta também 1/2/4 KiB.
+O BAR partilhado MSI-X continua a depender de #194; em QEMU recente,
+`msix-exclusive-bar=on` permite a fixture sem contornar a proteção.
+
+```sh
+cargo xtask test-nvme-disk --release --bios
+cargo xtask test-nvme-disk --release
+```
+
+O runner cria um initrd pequeno e discos GPT primário/de reserva.
+Processos reais de Ring 3 abrem e leem KITTY.TXT, verificam limites,
+EOF, direitos e caminhos. Dois leitores do kernel intercalam pedidos
+antes do shutdown. O teste confirma seis páginas DMA devolvidas e handles
+antigos com E_IO sem copiar dados após a revogação. Inclui rejeição de
+formato nativo 4 KiB com limpeza de ambas as concessões e indisponibilidade
+por BAR protegido, sem mount. Os quatro modos BIOS/UEFI debug/release
+correm na CI; QEMU 8.2 apenas executa o caso protegido. Hardware físico
+permanece pendente.
 
 ## Capacidades xHCI
 
