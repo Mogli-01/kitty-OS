@@ -2069,3 +2069,20 @@ a vista fica inutilizada, sem rollback, retry ou flush implícito. É uma
 primitiva para a futura FAT32 com escrita, sem crescimento nem alteração
 de direitos ou syscalls. Os parsers existentes só podem usar uma fonte
 enquanto esta fica estável. Não se alteram os mounts só de leitura.
+
+
+### D-161 — Auditar a posse dos clusters antes de escrita FAT32 (2026-12-04, CODEX)
+
+Validar a cadeia de um ficheiro não prova que os seus clusters não são
+usados por outro ficheiro ou diretório. `audit_allocations` percorre a
+árvore alcançável e reclama as cadeias num bitmap limitado; um cluster
+repetido é recusado. Reclama também a cauda dos diretórios após o marcador
+de fim. Limites explícitos cobrem o volume, a pilha e todos os registos
+lidos, incluindo entradas ignoradas pelo parser. Uma cache de 512 bytes
+reduz as leituras de FAT sem crescer com o volume.
+
+O relatório é uma verificação de metadados de uma fonte estável, não uma
+capacidade de escrita. Não verifica alocações inalcançáveis, espelhos ou
+o estado de volume limpo, nem repara dados. Uma futura montagem com escrita
+terá de manter posse exclusiva e as invariantes ao alterar metadados.
+Esta etapa continua sem expor escrita FAT32/VFS a processos.

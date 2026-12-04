@@ -1,6 +1,6 @@
 #![no_main]
 
-use kitty_fat32::{Fat32, Kind, ReadAt, ReadError};
+use kitty_fat32::{AllocationLimits, Fat32, Kind, ReadAt, ReadError};
 use libfuzzer_sys::fuzz_target;
 
 const SECTOR_BYTES: u64 = 512;
@@ -78,6 +78,11 @@ fuzz_target!(|data: &[u8]| {
     }
 
     let Ok(fs) = Fat32::mount(volume) else { return };
+    let _ = fs.audit_allocations(AllocationLimits {
+        max_volume_clusters: 65_525,
+        max_directory_entries: 128,
+        max_pending_directories: 8,
+    });
     let fs = std::sync::Arc::new(fs);
     if let Ok(mut file) = fs.open("/sample.bin") {
         let mut out = [0; 32];

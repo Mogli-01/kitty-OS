@@ -28,6 +28,7 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
         ("primary", "Primary", true),
         ("backup", "Backup", true),
         ("invalid", "invalid GPT", true),
+        ("crosslinked", "cross-linked FAT32", true),
         ("protected", "", false),
     ] {
         if exclusive && !configurable {
@@ -49,6 +50,9 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
                 .arg(&disk);
             if name == "backup" {
                 fixture.arg("--backup-only");
+            }
+            if name == "crosslinked" {
+                fixture.arg("--cross-linked");
             }
             crate::run_cmd(&mut fixture)?;
             if name == "invalid" {
@@ -77,11 +81,12 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
                 ));
                 case.expect
                     .push("[nvme] teardown verified: admin and I/O DMA freed".into());
-                if name == "invalid" {
+                if matches!(name, "invalid" | "crosslinked") {
                     case.expect_panic = true;
                     case.expect
                         .push(format!("NVMe admin self-test failed: {outcome}"));
                 } else {
+                    case.expect.push("[fat32] allocation audit verified: one file, one directory, four unique clusters".into());
                     case.expect
                         .push(format!("[nvme] GPT/FAT32 read verified ({outcome} GPT)"));
                     case.expect.push(
