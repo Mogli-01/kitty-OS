@@ -2143,3 +2143,18 @@ relê atributos, mantém READ_ONLY e evita repetir ARCHIVE. Futuras mudanças
 de alocação/tamanho/atributos terão de revogar ou atualizar as chaves.
 O dono serializa escritas; o núcleo continua responsável pelos direitos,
 retenção da montagem, buffers privados de user space e revogação/teardown.
+
+
+### D-165 — VFS gravável pelo dono, com chaves sem empréstimo (2026-12-04, CODEX)
+
+ReadOnlyFile possui ou empresta uma vista imutável e faz I/O sem um dono
+mutável separado. Acrescentar-lhe write permitiria misturar esse contrato
+com uma fonte modificável. O novo WritableFileSystem estende o FileSystem
+emprestado e usa chaves próprias sem fonte; cada operação requer a montagem
+atual, e só overwrite/flush exigem empréstimo mutável exclusivo. FileKey só
+expõe metadados conservados, não direitos. A implementação FAT32 preserva
+identidade/poison e erros específicos, sem alocar ou introduzir locks.
+O serviço persistente e a ABI de escrita pertencem à integração seguinte;
+flush não substitui finish. A única dependência acrescentada a kitty-vfs é
+o crate interno kitty-storage, para o limite WriteAt. Sem unsafe ou crates
+externos. Validado no host/Miri e pelo ensaio NVMe em QEMU.

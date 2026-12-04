@@ -1,4 +1,4 @@
-//! Read-only filesystem operations over validated USTAR archives and FAT32.
+//! Filesystem views and explicit fixed-size FAT32 writes through an owner.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -6,7 +6,9 @@
 extern crate alloc;
 
 mod backend;
-pub use backend::{EntryInfo, Fat32Entries, FileSystem, InitrdEntries, ReadOnlyFile};
+pub use backend::{
+    EntryInfo, Fat32Entries, FileKey, FileSystem, InitrdEntries, ReadOnlyFile, WritableFileSystem,
+};
 
 use alloc::vec::Vec;
 use core::slice;

@@ -800,7 +800,8 @@ os bytes de `/etc/kitty.txt` no arquivo de teste e emite
 ### Operações comuns do VFS (`kitty-vfs`) — INSTÁVEL
 
 Fornece: CODEX. `FileSystem` é uma interface só de leitura implementada
-por `InitrdFs` e `kitty_fat32::Fat32<R>` quando `R: ReadAt`. Usa tipos
+por `InitrdFs`, `kitty_fat32::Fat32<R>` quando `R: ReadAt` e pela vista
+emprestada de `WritableFat32<R>` quando `R: WriteAt`. Usa tipos
 associados com o tempo de vida do mount para o ficheiro, a entrada e o
 iterador de diretório. Não exige alocação adicional no adaptador.
 
@@ -825,8 +826,10 @@ genérica com `F: FileSystem` para selecionar as operações comuns.
 O kernel tem de validar capacidades e direitos antes de chamar a
 interface. Para `open_at`, conserva a validação do caminho relativo e
 o confinamento ao diretório do handle antes de resolver o caminho no
-mount. O dispositivo, a geometria e os dados têm de permanecer
-estáveis enquanto o mount e as vistas existirem. A interface não instala
+mount. Fontes imutáveis mantêm dispositivo, geometria e dados estáveis
+durante a vida do mount/ficheiros. Um dono gravável exclui mutações enquanto
+as vistas emprestadas existirem; sem essas vistas, pode usar o empréstimo
+mutável exclusivo da interface seguinte. A interface não instala
 por si um mount de disco permanente nem novos handles de processos.
 
 O autoteste GPT/FAT32 usa a interface comum para listar a raiz, abrir o
@@ -834,6 +837,51 @@ ficheiro fragmentado, validar comprimento, ler dados e confirmar EOF.
 Emite `[vfs] filesystem interface verified: directory, file, length and EOF`.
 A CI exige o marcador tanto com imagem no initrd como com dispositivo
 virtio-blk, nas cópias GPT principal e de reserva.
+
+### Operações graváveis do VFS (`kitty-vfs`) — INSTÁVEL
+
+Fornece: CODEX. `WritableFileSystem: FileSystem` acrescenta operações de
+alocação/tamanho fixos com um `type Key: FileKey` sem fonte nem empréstimo:
+
+```rust
+fn open_key(&self, path: &str) -> Result<Self::Key, Error>;
+fn read_key(&self, key: &Self::Key, offset: u64, out: &mut [u8]) -> Result<usize, Error>;
+fn overwrite_key(&mut self, key: &Self::Key, offset: u64, input: &[u8]) -> Result<(), Error>;
+fn flush(&mut self) -> Result<(), Error>;
+```
+
+Implementado para `WritableFat32<R: WriteAt>`; `FileKey` está implementado
+para `kitty_fat32::FileKey`. O trait da chave só expõe len/is_empty/is_read_only
+conservados, sem validar a montagem nem autorizar I/O. Não exige Clone ou
+alocação adicional; o dono dos handles pode partilhar o mesmo objeto. Não
+está implementado para initrd, Fat32 imutável nem SharedFile. O FileSystem
+emprestado de uma montagem gravável permite open/read_dir existentes, mas
+essas vistas excluem overwrite/flush/finish enquanto vivem.
+
+Cada operação por chave usa a validação de geração/poison do dono FAT32,
+antes de I/O, mesmo vazia ou no EOF. Erros de pesquisa/leitura seguem o
+mapeamento comum: InvalidPath, NotFound, NotDirectory, NotFile e Read.
+Bounds, ReadOnlyFile, Write, ForeignFile e Poisoned conservam-se dentro de
+`Error::Fat32`, sem serem convertidos em sucesso, leitura curta ou EOF.
+Uma leitura falhada pode ter alterado o destino parcialmente; só se consome
+no sucesso. Uma falha de I/O durante a mutação pode ter alterado parte do disco e
+inutiliza a montagem. Não há promessa de atomicidade multi-setor.
+
+flush persiste os dados e deixa o volume sujo; não é finish nem teardown.
+A conclusão limpa mantém-se específica do backend. Usar UFCS ou uma função
+genérica para escolher explicitamente o flush do VFS quando também existir
+um método inerente. Resize, criação/remoção e alteração de READ_ONLY ficam
+fora deste contrato e terão de revogar/atualizar chaves quando implementados.
+
+A integração de processos tem de conferir direitos/confinamento do diretório,
+reter o dono exclusivo, copiar input para um buffer privado limitado antes
+de I/O e serializar pedidos sem um lock que desligue IRQs durante polling.
+Não se pode ativar escrita sobre o Disk/SharedFile imutável já publicado.
+Leituras para user space só copiam bytes após sucesso. Shutdown revoga o
+serviço antes de desmontar e libertar DMA; uma chave sobrevivente não pode
+ser anexada à montagem seguinte. Esta interface não altera a ABI nem cria
+handles WRITE. O autoteste NVMe/FAT32 usa agora estes traits e exige o
+marcador `[vfs] NVMe writable file keys verified` nos casos de sucesso.
 
 ### Ecrã de arranque: empréstimo do framebuffer, relógio e progresso (#87) — INSTÁVEL
 Fornece: CLAUDE (D-062). Usa: CODEX (`kernel/src/devices`, crate `kitty-pantufa`).

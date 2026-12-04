@@ -116,6 +116,8 @@ pub(super) fn run(opts: &Opts) -> Result<()> {
                 case.expect.push(marker.into());
             }
             if matches!(name, "primary" | "backup") {
+                case.expect
+                    .push("[vfs] NVMe writable file keys verified".into());
                 case.expect.push(
                     "[fat32] NVMe file keys verified: clone, current contents, stale mount refused"
                         .into(),
