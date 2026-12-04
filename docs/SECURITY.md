@@ -243,3 +243,29 @@ persistido de uma montagem sem finish. A proteção do BAR MSI-X permanece.
 UEFI usa VARS privado para impedir que NvVars do firmware altere o disco
 da fixture; a reparação GPT conhecida é comparada com uma imagem completa
 canónica, sem mascarar regiões. As features não expõem escrita a processos.
+
+
+## Identidade de ficheiros na montagem gravável (Fase 9, CODEX)
+
+FileKey conserva metadados privados e uma geração de montagem, sem fonte
+nem Arc de uma FAT32 imutável. Toda a leitura/escrita exige o dono vivo e
+rejeita gerações estrangeiras/anteriores antes de I/O, mesmo no EOF ou em
+pedidos vazios. O contador global recusa overflow e não reutiliza identidades.
+O clone de uma chave não a revigora nem concede direitos. Poison bloqueia
+as chaves; atributos inesperados também inutilizam a montagem. As chaves
+pressupõem alocação/tamanho fixos e exclusão de escritores externos. A futura
+ligação ao VFS/núcleo tem de conservar o dono, verificar direitos e serializar
+mutações; esta API não cria handles ou permissões de processos.
+
+
+## Adaptador VFS de escrita pelo dono (Fase 9, CODEX)
+
+WritableFileSystem usa chaves de metadados sem fonte e exige o dono vivo;
+ReadOnlyFile/SharedFile continuam sem método de escrita. As vistas read-only
+emprestadas excluem mutações pelo sistema de tipos. O adaptador não publica
+um mount RW nem concede direitos de processos. A futura ligação tem de
+copiar dados de user space antes do I/O, verificar WRITE e confinamento,
+conservar posse exclusiva da fonte e serializar pedidos sem manter IRQs
+bloqueadas durante polling. Flush deixa o volume sujo; conclusão limpa e
+teardown exigem o ciclo explícito do backend. Erros/poison conservam-se no
+VFS, sem EOF/sucesso falsos nem consumo de output de uma leitura falhada.

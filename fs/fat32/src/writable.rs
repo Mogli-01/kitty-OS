@@ -1,11 +1,24 @@
 //! Exclusive in-place file overwrites with durable FAT clean-state ordering.
 use super::{AllocationAudit, AllocationLimits, Error, Fat32, Node};
+use core::sync::atomic::{AtomicU64, Ordering};
 use kitty_storage::WriteAt;
+mod key;
+pub use key::FileKey;
+static NEXT_MOUNT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_mount_id(counter: &AtomicU64) -> Result<u64, Error> {
+    counter
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+            id.checked_add(1).filter(|_| id != 0)
+        })
+        .map_err(|_| Error::LimitExceeded)
+}
 const CLEAN: u32 = 1 << 27;
 const NO_ERROR: u32 = 1 << 26;
 
 pub struct WritableFat32<R> {
     fs: Fat32<R>,
+    mount_id: u64,
     report: AllocationAudit,
     status: u32,
     dirty: bool,
@@ -31,11 +44,13 @@ impl<R: WriteAt> Fat32<R> {
                 return Err(Error::UncleanVolume);
             }
             self.verify_mirrors()?;
-            Ok((report, status))
+            let mount_id = next_mount_id(&NEXT_MOUNT_ID)?;
+            Ok((report, status, mount_id))
         })();
         match prepared {
-            Ok((report, status)) => Ok(WritableFat32 {
+            Ok((report, status, mount_id)) => Ok(WritableFat32 {
                 fs: self,
+                mount_id,
                 report,
                 status,
                 dirty: false,
@@ -124,12 +139,17 @@ impl<R: WriteAt> WritableFat32<R> {
     /// Bounds/path/attribute errors occur before writes. No multi-sector atomicity.
     pub fn overwrite(&mut self, path: &str, offset: u64, input: &[u8]) -> Result<(), Error> {
         self.healthy()?;
+        let node = self.fs.lookup(path)?;
+        self.overwrite_node(node, offset, input)
+    }
+
+    fn overwrite_node(&mut self, node: Node, offset: u64, input: &[u8]) -> Result<(), Error> {
         let Node::File {
             cluster,
             size,
             attributes,
             entry_offset,
-        } = self.fs.lookup(path)?
+        } = node
         else {
             return Err(Error::NotFile);
         };
@@ -215,5 +235,43 @@ impl<R: WriteAt> WritableFat32<R> {
     /// mark-clean action on drop; the backend retains its own teardown policy.
     pub fn into_source(self) -> R {
         self.fs.source
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    extern crate std;
+    use std::{sync::Arc, thread, vec::Vec};
+
+    #[test]
+    fn identity_exhaustion_never_wraps_or_recovers() {
+        let counter = AtomicU64::new(u64::MAX - 1);
+        assert_eq!(next_mount_id(&counter), Ok(u64::MAX - 1));
+        for _ in 0..3 {
+            assert_eq!(next_mount_id(&counter), Err(Error::LimitExceeded));
+        }
+        assert_eq!(counter.load(Ordering::Relaxed), u64::MAX);
+        assert_eq!(next_mount_id(&AtomicU64::new(0)), Err(Error::LimitExceeded));
+    }
+    #[test]
+    fn concurrent_identity_allocation_is_unique() {
+        let counter = Arc::new(AtomicU64::new(1));
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let counter = Arc::clone(&counter);
+                thread::spawn(move || {
+                    (0..8)
+                        .map(|_| next_mount_id(&counter).unwrap())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut ids: Vec<_> = threads
+            .into_iter()
+            .flat_map(|t| t.join().unwrap())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (1..=32).collect::<Vec<_>>());
     }
 }

@@ -145,8 +145,31 @@ fuzz_target!(|data: &[u8]| {
             let offset = data.get(2).map_or(510, |byte| u64::from(*byte) * 4);
             let payload = &data[..data.len().min(32)];
             let _ = writer.overwrite("/sample.bin", offset, payload);
+            let key = writer.open_file("/sample.bin").ok();
+            if let Some(key) = &key {
+                let _ = writer.overwrite_file(key, offset.saturating_sub(1), payload);
+                let mut out = [0; 32];
+                let _ = writer.read_file(key, offset, &mut out);
+                if let Ok(cloned) = key.try_clone() {
+                    let _ = writer.read_file(&cloned, 0, &mut out);
+                }
+            }
             let _ = writer.flush();
-            let _ = writer.finish();
+            if let Ok(fs) = writer.finish()
+                && let Some(key) = key
+                && let Ok(writer) = fs.into_writable(AllocationLimits {
+                    max_volume_clusters: 65_525,
+                    max_directory_entries: 128,
+                    max_pending_directories: 8,
+                })
+            {
+                let mut out = [0xa5; 32];
+                assert_eq!(
+                    writer.read_file(&key, 0, &mut out),
+                    Err(kitty_fat32::Error::ForeignFile)
+                );
+                assert_eq!(out, [0xa5; 32]);
+            }
         }
     }
 });

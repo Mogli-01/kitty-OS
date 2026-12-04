@@ -177,3 +177,5 @@ fn preserves_corruption_errors_before_exposing_a_file_or_entry() {
     ));
     assert!(entries.next().is_none());
 }
+
+mod writable;
