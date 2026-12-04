@@ -221,6 +221,7 @@ fn main() -> ExitCode {
         "test-ipc" => ipc_tests::run(&opts),
         "bench-boot" => boot_bench::run(&opts),
         "test-keyboard" => input_tests::run(&opts, input_tests::KEYBOARD),
+        "test-usb-input-user" => usb_service_tests::run_user(&opts),
         "test-usb-input" => usb_service_tests::run(&opts),
         "test-usb-hid" => usb_tests::run(&opts),
         "test-mouse" => input_tests::run(&opts, input_tests::MOUSE),
@@ -243,7 +244,7 @@ fn main() -> ExitCode {
             eprintln!("       cargo xtask test-ipc [--release] [--bios] [--cpus N]");
             eprintln!("       cargo xtask bench-boot [--release] [--bios]");
             eprintln!(
-                "       cargo xtask <test-keyboard|test-mouse|test-usb-hid|test-usb-input> [--release] [--bios] [--features a,b] [--expect text]"
+                "       cargo xtask <test-keyboard|test-mouse|test-usb-hid|test-usb-input|test-usb-input-user> [--release] [--bios] [--features a,b] [--expect text]"
             );
             eprintln!(
                 "       cargo xtask <bench-scheduler|bench-syscall> [--release] [--bios] [--cpus N]"

@@ -122,33 +122,75 @@ pub fn key_code(usage: u8) -> Option<KeyCode> {
 #[derive(Default)]
 pub struct KeyboardInput {
     keyboard: Keyboard,
+    repeat: Option<(KeyCode, u64)>,
 }
 
 impl KeyboardInput {
-    pub fn update(
+    pub fn update(&mut self, bytes: &[u8], emit: impl FnMut(KeyEvent)) -> Result<(), ReportError> {
+        self.update_at(bytes, 0, emit)
+    }
+
+    /// Use the same monotonic millisecond clock as repeat_at. A new press
+    /// starts a 500 ms delay; unchanged snapshots do not postpone it.
+    pub fn update_at(
         &mut self,
         bytes: &[u8],
+        now: u64,
         mut emit: impl FnMut(KeyEvent),
     ) -> Result<(), ReportError> {
-        let changes = self.keyboard.update(bytes)?;
+        let changes = match self.keyboard.update(bytes) {
+            Ok(changes) => changes,
+            Err(error) => {
+                self.repeat = None;
+                return Err(error);
+            }
+        };
         transitions(
             changes.previous,
             changes.current,
             KeyAction::Released,
-            &mut emit,
+            &mut |event: KeyEvent| {
+                if self.repeat.is_some_and(|(key, _)| key == event.key) {
+                    self.repeat = None;
+                }
+                emit(event);
+            },
         );
         transitions(
             changes.current,
             changes.previous,
             KeyAction::Pressed,
-            &mut emit,
+            &mut |event: KeyEvent| {
+                if repeatable(event.key) {
+                    self.repeat = now.checked_add(500).map(|deadline| (event.key, deadline));
+                }
+                emit(event);
+            },
         );
         Ok(())
+    }
+
+    /// Emit at most one repeat, then wait at least 33 ms. There is no burst
+    /// to catch up after a delayed worker. The caller publishes value=2.
+    pub fn repeat_at(&mut self, now: u64, mut emit: impl FnMut(KeyEvent)) -> bool {
+        let Some((key, deadline)) = self.repeat else {
+            return false;
+        };
+        if now < deadline {
+            return false;
+        }
+        self.repeat = now.checked_add(33).map(|deadline| (key, deadline));
+        emit(KeyEvent {
+            key,
+            action: KeyAction::Pressed,
+        });
+        true
     }
 
     /// Release every mapped key when this interface is lost. Also reset the
     /// destination's layout to discard dead accents and modifier state.
     pub fn reset(&mut self, mut emit: impl FnMut(KeyEvent)) {
+        self.repeat = None;
         let changes = self.keyboard.reset();
         transitions(
             changes.previous,
@@ -178,4 +220,24 @@ fn transitions(
         }
         emit(KeyEvent { key, action });
     }
+}
+
+fn repeatable(key: KeyCode) -> bool {
+    !matches!(
+        key,
+        KeyCode::LeftControl
+            | KeyCode::RightControl
+            | KeyCode::LeftShift
+            | KeyCode::RightShift
+            | KeyCode::LeftAlt
+            | KeyCode::RightAlt
+            | KeyCode::LeftMeta
+            | KeyCode::RightMeta
+            | KeyCode::CapsLock
+            | KeyCode::NumLock
+            | KeyCode::ScrollLock
+            | KeyCode::Pause
+            | KeyCode::PrintScreen
+            | KeyCode::Escape
+    )
 }

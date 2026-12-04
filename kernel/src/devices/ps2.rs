@@ -73,6 +73,7 @@ fn on_interrupt(_line: u8) {
             let text = text.as_ref().map_or(&[][..], |text| text.as_bytes());
             let event = input::InputEvent {
                 kind: KIND_KEY,
+                time_ns: crate::time::monotonic_ns().unwrap_or(0),
                 code,
                 value,
                 ..input::InputEvent::default()
@@ -91,6 +92,7 @@ fn on_interrupt(_line: u8) {
             *KEYBOARD.lock() = None;
             input::push(input::InputEvent {
                 kind: KIND_LOST,
+                time_ns: crate::time::monotonic_ns().unwrap_or(0),
                 ..input::InputEvent::default()
             });
         }
@@ -100,6 +102,7 @@ fn on_interrupt(_line: u8) {
 fn mouse_event(report: MouseReport) -> input::InputEvent {
     input::InputEvent {
         kind: KIND_MOUSE,
+        time_ns: crate::time::monotonic_ns().unwrap_or(0),
         value: u32::from(report.buttons.left)
             | (u32::from(report.buttons.right) << 1)
             | (u32::from(report.buttons.middle) << 2),

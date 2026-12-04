@@ -4438,3 +4438,27 @@ Formato:
 - **Avisos:** só o primeiro xHCI, portas raiz USB 2, primeira configuração e
   uma interface boot por dispositivo. Uma mudança reinicia ambos os periféricos.
   Ensaio físico pendente. A feature de teste permite parar com Escape; a normal não.
+
+### [2026-12-03] — CODEX (repetição USB e INPUT em Ring 3)
+
+- **Feito:** repetição da última tecla elegível após 500 ms, mínimo 33 ms,
+  sem rajadas; cancelamento em libertação, desconexão e relatório inválido.
+  Timestamps monotónicos nos eventos físicos PS/2 e USB. Executável Rust
+  assinado lê INPUT 2 e verifica transições, repetição, movimentos e timestamps.
+- **Validação:** 429 testes do workspace e 16 HID em Miri; fmt e Clippy
+  workspace, kernel all-features/usb-input, driver e fixture freestanding.
+  Leitor Ring 3 em QEMU BIOS/UEFI debug/release e BIOS release com quatro
+  CPUs; fixture de consola continua a passar. A CI corre ambos os modos.
+- **PRs abertos:** `codex/fase11-usb-repeat-input` depende da #235
+  (`codex/fase11-usb-service`). Deixar ambas para revisão e merge pelo Claude.
+- **Proteções de segurança alteradas:** sem unsafe nem dependências externas
+  novos. O teste recusa CONSOLE como INPUT e verifica que texto de teclas não
+  foi entregue à consola enquanto o processo Ring 3 lia INPUT. Não altera
+  permissões nem a política de entrega do núcleo.
+- **Bloqueado por / à espera do Claude:** #194 e #211; revisão das duas PRs.
+- **Próximo passo sugerido para o Claude:** rever/mergir #235 primeiro e depois
+  a PR de repetição; continuar as pendências do núcleo e a integração do compositor.
+- **Avisos:** suporte USB continua opt-in e limitado às portas raiz USB 2.
+  Timestamps de produtores concorrentes não têm garantia de ordem global;
+  marcadores sintéticos de perda do núcleo podem ter timestamp 0. Ensaio
+  físico continua pendente, pelo que a Fase 11 não está declarada a 100%.

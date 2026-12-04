@@ -604,5 +604,17 @@ pára **apenas a feature de teste** e a contagem DMA volta à inicial.
 A seleção do backend do rato do QEMU é observada antes de injetar eventos.
 Os quatro modos correm na CI e conservam os logs série e do monitor.
 Na feature normal `usb-input`, Escape continua a ser uma tecla normal e
-não há diagnóstico de teclas. Repetição por temporizador, leitura USB em
-Ring 3 e validação em hardware físico continuam pendentes.
+não há diagnóstico de teclas.
+
+A thread repete a última tecla elegível após 500 ms, com pelo menos 33 ms
+entre eventos (arredondados pelo scheduler), sem rajadas de recuperação.
+Libertação, desconexão e relatório inválido cancelam a repetição. Eventos
+USB e PS/2 levam o timestamp monotónico da publicação.
+
+`cargo xtask test-usb-input-user [--release] [--bios]` arranca um executável
+Rust assinado como `/sbin/init`. O programa lê o handle INPUT 2, verifica
+pressões/libertações/repetição (`value=2`), movimentos e timestamps positivos
+e ordenados nesta fixture de produtor USB único. Recusa um handle CONSOLE
+como INPUT. A feature de teste confirma também que o texto não ficou
+na consola enquanto o leitor de Ring 3 era dono do INPUT. Corre nos quatro
+modos da CI. A validação em hardware físico continua pendente.

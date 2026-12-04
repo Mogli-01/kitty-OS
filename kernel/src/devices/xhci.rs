@@ -65,6 +65,8 @@ fn worker() {
     }
     #[cfg(feature = "selftest-usb-input")]
     let dma_before = crate::arch::x86_64::pci::claim::dma::stats();
+    #[cfg(feature = "selftest-usb-input")]
+    let _console_before = crate::console::input_pending();
     let mut controller = match Controller::open() {
         Ok(controller) => controller,
         Err(error) => {
@@ -85,6 +87,10 @@ fn worker() {
             let stopped = controller.shutdown();
             assert!(stopped, "USB service teardown failed");
             assert_eq!(crate::arch::x86_64::pci::claim::dma::stats(), dma_before);
+            // A Ring 3 reader owns the input stream when this marker was
+            // active; generated keyboard text must not reach the console.
+            #[cfg(feature = "selftest-usb-input-user")]
+            assert_eq!(crate::console::input_pending(), _console_before);
             crate::kprintln!("[usb-service-test] stopped: DMA freed after reset");
             return;
         }
@@ -100,6 +106,11 @@ fn worker() {
                 log_error("report failed", &error);
                 controller.shutdown();
                 return;
+            }
+        }
+        for device in controller.devices.iter_mut().flatten() {
+            if device.protocol == BootProtocol::Keyboard {
+                device.keyboard.repeat();
             }
         }
         let Some(now) = crate::time::monotonic_ms() else {

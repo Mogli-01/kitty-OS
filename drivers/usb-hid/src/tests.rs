@@ -180,3 +180,74 @@ fn mapped_usb_keys_use_the_existing_portuguese_layout() {
     }
     assert_eq!(&output[..count], "éç@".as_bytes());
 }
+
+#[test]
+fn repeats_start_after_delay_and_never_catch_up_in_a_burst() {
+    let mut keyboard = KeyboardInput::default();
+    keyboard
+        .update_at(&[0, 0, 4, 0, 0, 0, 0, 0], 100, |_| {})
+        .unwrap();
+    keyboard
+        .update_at(&[0, 0, 4, 0, 0, 0, 0, 0], 500, |_| panic!("unchanged key"))
+        .unwrap();
+    assert!(!keyboard.repeat_at(599, |_| panic!("early repeat")));
+    let mut count = 0;
+    assert!(keyboard.repeat_at(600, |event| {
+        assert_eq!(event.key, kitty_ps2::KeyCode::A);
+        count += 1;
+    }));
+    assert!(!keyboard.repeat_at(632, |_| panic!("fast repeat")));
+    assert!(keyboard.repeat_at(10_000, |_| count += 1));
+    assert!(!keyboard.repeat_at(10_000, |_| panic!("catch-up burst")));
+    assert_eq!(count, 2);
+}
+
+#[test]
+fn releases_disconnects_and_invalid_reports_cancel_repeats() {
+    let mut keyboard = KeyboardInput::default();
+    for cancel in 0..3 {
+        keyboard
+            .update_at(&[0, 0, 4, 0, 0, 0, 0, 0], 0, |_| {})
+            .unwrap();
+        match cancel {
+            0 => {
+                keyboard.update_at(&[0; 8], 1, |_| {}).unwrap();
+            }
+            1 => keyboard.reset(|_| {}),
+            _ => {
+                assert!(keyboard.update_at(&[0; 7], 1, |_| {}).is_err());
+            }
+        }
+        assert!(!keyboard.repeat_at(1000, |_| panic!("cancelled key repeated")));
+        keyboard.reset(|_| {});
+    }
+}
+
+#[test]
+fn modifiers_and_locks_do_not_repeat_or_postpone_a_held_key() {
+    let mut keyboard = KeyboardInput::default();
+    keyboard
+        .update_at(&[0, 0, 4, 0, 0, 0, 0, 0], 0, |_| {})
+        .unwrap();
+    keyboard
+        .update_at(&[2, 0, 4, 0, 0, 0, 0, 0], 400, |_| {})
+        .unwrap();
+    assert!(keyboard.repeat_at(500, |event| assert_eq!(event.key, kitty_ps2::KeyCode::A)));
+    keyboard.reset(|_| {});
+    for usage in [0, 0x39, 0x47, 0x53, 0x48, 0x46, 0x29] {
+        keyboard
+            .update_at(&[0xff, 0, usage, 0, 0, 0, 0, 0], 0, |_| {})
+            .unwrap();
+        assert!(!keyboard.repeat_at(1000, |_| panic!("modifier or lock repeated")));
+        keyboard.reset(|_| {});
+    }
+}
+
+#[test]
+fn repeat_deadlines_do_not_wrap() {
+    let mut keyboard = KeyboardInput::default();
+    keyboard
+        .update_at(&[0, 0, 4, 0, 0, 0, 0, 0], u64::MAX, |_| {})
+        .unwrap();
+    assert!(!keyboard.repeat_at(u64::MAX, |_| panic!("overflow repeated")));
+}
