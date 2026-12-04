@@ -4497,3 +4497,32 @@ Formato:
   suporta até 4096. O QEMU 8.2 da CI só verifica a recusa; QEMU com BAR
   exclusivo executa os casos DMA. Não instala ainda um mount permanente.
   A validação física continua pendente e a meta das Fases 0–12 permanece ativa.
+
+### [2026-12-04] — CODEX (NVMe persistente e montagem /disk)
+
+- **Feito:** feature opt-in `nvme-disk-fs` retém função PCI, registos,
+  fila administrativa e fila de leitura. Namespace 1 do primeiro NVMe,
+  após virtio/AHCI, fornece setores à montagem GPT/FAT32 existente em /disk.
+  Uma tentativa por boot; Drop conserva ou devolve corretamente as duas
+  concessões também em configuração parcial.
+- **Validação:** 438 testes do workspace, fmt e Clippy workspace/kernel
+  all-features/feature de produção. QEMU 10 BIOS/UEFI debug/release e BIOS
+  release com quatro CPUs: GPT primária e de reserva, dois processos em
+  Ring 3, direitos/caminhos/EOF, dois leitores do kernel e revogação com E_IO
+  sem cópia para o processo. Verificados retorno de seis páginas e ausência
+  de novas fugas. Formato nativo 4 KiB e BAR protegido recusados com limpeza.
+  QEMU 8 conserva o caso protegido; o ensaio transitório GPT/FAT32 passa.
+- **PRs abertos:** `codex/fase9-nvme-disk-fs`, sobre a #240, para revisão e
+  merge pelo Claude. #237, #238, #239 e #240 já têm todos os checks verdes.
+- **Proteções de segurança alteradas:** sem unsafe nem dependências novas.
+  Limites verificados antes de I/O; lock por setor; controlador retirado
+  da vista global antes do teardown; sem reutilização posterior. Falha de
+  quiescência conserva as páginas. Não contorna a proteção MSI-X.
+- **Bloqueado por / à espera do Claude:** #194, #211 e revisão/merge das PRs.
+  O mount em proc::fs ainda usa 512 para os LBAs da GPT; formatos nativos
+  maiores são explicitamente recusados neste backend.
+- **Próximo passo sugerido:** tornar o tamanho GPT do mount dependente do
+  leitor no núcleo e validar fixtures nativas maiores, além de hardware físico.
+- **Avisos:** setores nativos de 512 bytes, primeiro NVMe e namespace 1.
+  A feature requer uma raiz initrd. Polling limitado, uma fila e um comando
+  pendente; apenas leitura. Hardware físico pendente; meta 0–12 continua ativa.

@@ -10,6 +10,8 @@ enum Backend {
     Virtio(super::virtio_block::Disk),
     #[cfg(feature = "ahci-disk-fs")]
     Ahci(super::ahci_block::Disk),
+    #[cfg(feature = "nvme-disk-fs")]
+    Nvme(super::nvme_block::Disk),
 }
 
 pub fn disk() -> Option<Disk> {
@@ -19,6 +21,10 @@ pub fn disk() -> Option<Disk> {
     #[cfg(feature = "ahci-disk-fs")]
     if let Some(device) = super::ahci_block::disk() {
         return Some(Disk(Backend::Ahci(device)));
+    }
+    #[cfg(feature = "nvme-disk-fs")]
+    if let Some(device) = super::nvme_block::disk() {
+        return Some(Disk(Backend::Nvme(device)));
     }
     None
 }
@@ -30,6 +36,8 @@ impl Disk {
             Backend::Virtio(_) => super::virtio_block::shutdown().map_err(|_| ReadError),
             #[cfg(feature = "ahci-disk-fs")]
             Backend::Ahci(device) => device.shutdown(),
+            #[cfg(feature = "nvme-disk-fs")]
+            Backend::Nvme(device) => device.shutdown(),
         }
     }
 }
@@ -40,6 +48,8 @@ impl ReadSectors for Disk {
             Backend::Virtio(device) => device.sector_bytes(),
             #[cfg(feature = "ahci-disk-fs")]
             Backend::Ahci(device) => device.sector_bytes(),
+            #[cfg(feature = "nvme-disk-fs")]
+            Backend::Nvme(device) => device.sector_bytes(),
         }
     }
 
@@ -48,6 +58,8 @@ impl ReadSectors for Disk {
             Backend::Virtio(device) => device.sector_count(),
             #[cfg(feature = "ahci-disk-fs")]
             Backend::Ahci(device) => device.sector_count(),
+            #[cfg(feature = "nvme-disk-fs")]
+            Backend::Nvme(device) => device.sector_count(),
         }
     }
 
@@ -56,6 +68,8 @@ impl ReadSectors for Disk {
             Backend::Virtio(device) => device.read_sectors(first, out),
             #[cfg(feature = "ahci-disk-fs")]
             Backend::Ahci(device) => device.read_sectors(first, out),
+            #[cfg(feature = "nvme-disk-fs")]
+            Backend::Nvme(device) => device.read_sectors(first, out),
         }
     }
 }

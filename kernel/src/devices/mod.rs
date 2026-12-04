@@ -22,6 +22,8 @@ mod ahci_test;
 #[cfg(feature = "xapic")]
 mod apic;
 mod initrd;
+#[cfg(feature = "nvme-disk-fs")]
+mod nvme_block;
 #[cfg(all(feature = "qemu-exit", feature = "selftest-nvme-admin"))]
 mod nvme_test;
 #[cfg(feature = "pantufa")]
@@ -114,7 +116,9 @@ pub fn init(_platform: &Platform<'_>) {
         apic::init(madt);
     }
     #[cfg(all(feature = "qemu-exit", feature = "selftest-nvme-admin"))]
-    nvme_test::check();
+    if !cfg!(feature = "nvme-disk-fs") {
+        nvme_test::check();
+    }
     init_scheduler_timer();
     ps2::init();
     uart::init();
@@ -123,6 +127,13 @@ pub fn init(_platform: &Platform<'_>) {
         match ahci_block::install() {
             Ok(()) => crate::kprintln!("[storage] AHCI read-only controller ready"),
             Err(error) => crate::kprintln!("[storage] AHCI controller unavailable ({error})"),
+        }
+    }
+    #[cfg(feature = "nvme-disk-fs")]
+    if storage::disk().is_none() {
+        match nvme_block::install() {
+            Ok(()) => crate::kprintln!("[storage] NVMe read-only controller ready"),
+            Err(error) => crate::kprintln!("[storage] NVMe controller unavailable ({error})"),
         }
     }
     #[cfg(feature = "selftest-ahci-read")]
