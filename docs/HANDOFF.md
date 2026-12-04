@@ -4788,3 +4788,42 @@ Formato:
   ensaios são transitórios. Não há criação/crescimento/remoção, timestamps,
   journal ou reparação. Hardware físico e compositor/integração da Fase 13
   continuam pendentes; meta 0–13 ativa.
+
+### [2026-12-04] — CODEX (chaves de ficheiro FAT32 sem fonte)
+
+- **Feito:** FileKey privado contém geração da montagem, metadados fixos,
+  checkpoints e um hint atómico índice/cluster, sem fonte nem Arc de Fat32.
+  open_file resolve/valida uma vez; read_file/overwrite_file exigem o dono
+  vivo. try_clone copia metadados de forma falível. Toda a operação recusa
+  identidades estrangeiras/anteriores antes de I/O, mesmo vazia ou no EOF.
+  A geração global recusa overflow e nunca reutiliza identidades. Overwrite
+  relê apenas os atributos e aceita a alteração esperada de ARCHIVE; outras
+  alterações inutilizam a montagem. A API por caminho mantém uma só lookup.
+- **Validação:** 480 testes do workspace; 36 testes FAT32 nativos e os mesmos
+  36 em Miri (138 s); 65 785 execuções do fuzzer FAT32 com ASan em 21 s.
+  Clippy FAT32 all-targets, workspace, kernel all-features/features reais e
+  xtask all-targets, build FAT32 no_std, fmt e diff-check passaram. QEMU 10
+  BIOS/UEFI debug/release passou a matriz NVMe/FAT32 de 512/4096 bytes, com
+  leitura dos dados atuais pela chave original após overwrite pela cópia,
+  recusa de chaves após finish/remount e comparação da imagem inteira.
+  A mesma matriz BIOS release passou com quatro CPUs.
+- **PRs abertos:** codex/fase9-fat32-file-keys sobre a #249, que tem os 22
+  checks verdes. Revisão humana e merges continuam com o Claude.
+- **Proteções de segurança alteradas:** sem unsafe, crates externos ou
+  permissões de processos. Chaves não são capacidades e não autorizam I/O
+  sem o dono. Uma chave antiga, mesmo clonada, não volta a ficar válida.
+  Poison bloqueia operações antes de tocar na fonte. Testes cobrem limites,
+  READ_ONLY, ARCHIVE, atributos inesperados, falhas de escrita, fontes
+  estrangeiras, geração concorrente/esgotada e checkpoints de procura.
+- **Bloqueado por / à espera do Claude:** #194, #211, #242 e integração das PRs.
+- **Próximo passo sugerido:** adaptar a interface VFS a chaves sem empréstimo
+  e preparar issue para FILE WRITE no núcleo. O dono/serviço deve serializar
+  pedidos sem manter IRQs desligadas durante I/O; copiar os dados de user
+  space para um buffer privado limitado antes da operação, verificar WRITE
+  e revogar chaves/handles após shutdown. Duplicar handles pode partilhar o
+  objeto do núcleo em vez de copiar os checkpoints.
+- **Avisos:** alocação, tamanho e READ_ONLY permanecem fixos. Futuras APIs
+  de resize/delete/atributos terão de revogar ou atualizar chaves; exclusão
+  de escritores externos continua obrigatória. Produção/handles continuam
+  só de leitura, sem criação/crescimento/remoção ou journal. Hardware físico,
+  compositor, revisão humana e integração final pendentes; meta 0–13 ativa.

@@ -1500,9 +1500,56 @@ Não há Arc ou partilha de ficheiros pela montagem gravável. `audit_report()`
 só devolve o relatório original enquanto saudável; não é autorização de
 recuperação após erro. A integração de processos continua a usar mounts
 só de leitura. Criação, crescimento e remoção, timestamps, handles WRITE
-e a integração de overwrite sobre NVMe/QEMU ficam para etapas seguintes.
-Os testes de host escrevem imagens descartáveis em quatro tamanhos nativos,
+ficam para etapas seguintes. A integração de overwrite sobre NVMe/QEMU está
+coberta pelo runner transitório test-nvme-fat-write. Os testes de host
+escrevem imagens descartáveis em quatro tamanhos nativos,
 com GPT primária/reserva, finish/remount e comparação da imagem inteira.
+
+### Chaves de ficheiro FAT32 para um dono gravável — INSTÁVEL
+
+`WritableFat32::open_file(path)` resolve o caminho canónico uma vez e
+produz `FileKey`, sem emprestar ou reter a fonte. A chave contém metadados
+privados de alocação fixa, uma identidade de montagem e checkpoints da FAT.
+Não é um handle de processo nem concede direitos. O dono do VFS tem de
+conservar a montagem e verificar capacidades antes de usar a chave.
+
+Cada conversão bem-sucedida para montagem gravável recebe uma identidade
+monotónica global, partilhada entre tipos de backend. Zero e o estado de
+esgotamento nunca são atribuídos. O contador recusa overflow com LimitExceeded
+e não volta a reutilizar identidades. Depois de finish e nova conversão,
+chaves antigas dão ForeignFile, mesmo que o disco e os ficheiros sejam iguais.
+A verificação de estado saudável/identidade acontece antes de I/O, incluindo
+pedidos vazios e EOF. Uma montagem inutilizada dá Poisoned antes de usar chaves.
+
+`read_file(&self, key, offset, out)` lê pela fonte atual, sem nova pesquisa
+de diretório. A alocação imutável permite conservar um checkpoint a cada
+128 clusters e um par atómico índice/cluster da última posição, como no
+SharedFile de leitura. As procuras a partir de um checkpoint seguem no máximo
+127 ligações FAT. O cursor de cada chamada é local; uma falha pode deixar
+leitura parcial no destino, que só se deve consumir no sucesso.
+
+`overwrite_file(&mut self, key, offset, input)` mantém os limites, READ_ONLY,
+dirty/flush/clean e poison de overwrite. Não repete a pesquisa de diretório;
+relê só os atributos antes da mutação para não repetir escritas de ARCHIVE.
+Alterações inesperadas de atributos fora de ARCHIVE inutilizam a montagem.
+Alocação, tamanho e READ_ONLY não podem mudar durante a vida das chaves pela
+API atual; futuras operações de resize/delete/atributos terão de revogar ou
+atualizar as chaves. A API de overwrite por caminho mantém a pesquisa simples,
+sem construir checkpoints desnecessários para uma única escrita.
+
+`FileKey::len/is_empty/is_read_only` fornecem os metadados conservados;
+não validam uma montagem nem permitem I/O sem o dono vivo. `try_clone` faz
+uma cópia falível dos metadados/checkpoints e conserva a identidade; não
+revigora chaves antigas. NoMemory é devolvido em falta de reserva. A chave
+não possui nem partilha uma Arc de Fat32/R; pode sobreviver ao teardown
+mas não pode ser anexada a outra montagem. O chamador serializa as operações
+mutáveis; referências partilhadas só permitem leituras se o backend for Sync.
+
+O ensaio NVMe exige leitura pela chave original após overwrite pela cópia,
+recusa da chave anterior após finish/remount e leitura por uma nova chave,
+além de comparar a imagem inteira. Testes no host/Miri cobrem montagens
+estrangeiras, EOF vazio, esgotamento/concorrência da identidade, atributos,
+poison e checkpoints. Processos continuam sem novos direitos de escrita.
 
 ### Auditoria de alocações FAT32 — INSTÁVEL
 

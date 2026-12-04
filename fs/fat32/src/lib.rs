@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 mod writable;
-pub use writable::WritableFat32;
+pub use writable::{FileKey, WritableFat32};
 mod allocation;
 pub use allocation::{AllocationAudit, AllocationLimits};
 mod layout;
@@ -43,6 +43,7 @@ pub enum Error {
     Bounds,
     Write,
     Poisoned,
+    ForeignFile,
 }
 
 // Bound seek work without retaining every cluster in a large file.

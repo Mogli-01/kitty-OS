@@ -243,3 +243,16 @@ persistido de uma montagem sem finish. A proteção do BAR MSI-X permanece.
 UEFI usa VARS privado para impedir que NvVars do firmware altere o disco
 da fixture; a reparação GPT conhecida é comparada com uma imagem completa
 canónica, sem mascarar regiões. As features não expõem escrita a processos.
+
+
+## Identidade de ficheiros na montagem gravável (Fase 9, CODEX)
+
+FileKey conserva metadados privados e uma geração de montagem, sem fonte
+nem Arc de uma FAT32 imutável. Toda a leitura/escrita exige o dono vivo e
+rejeita gerações estrangeiras/anteriores antes de I/O, mesmo no EOF ou em
+pedidos vazios. O contador global recusa overflow e não reutiliza identidades.
+O clone de uma chave não a revigora nem concede direitos. Poison bloqueia
+as chaves; atributos inesperados também inutilizam a montagem. As chaves
+pressupõem alocação/tamanho fixos e exclusão de escritores externos. A futura
+ligação ao VFS/núcleo tem de conservar o dono, verificar direitos e serializar
+mutações; esta API não cria handles ou permissões de processos.

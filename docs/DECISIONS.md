@@ -2124,3 +2124,22 @@ há vistas de leitura. Não permite ficheiros partilhados por Arc no escritor.
 Handles de processos e mounts de produção mantêm leitura; a futura ligação
 WRITE exige o contrato do núcleo. Não há journal nem promessa de atomicidade
 multi-setor ou reparação de volumes. Não há novo unsafe ou dependências.
+
+
+### D-164 — Chaves de ficheiro sem fonte e com geração de montagem (2026-12-04, CODEX)
+
+O VFS gravável não pode conservar SharedFile/Arc de uma FAT32 cuja fonte
+se declara imutável e ao mesmo tempo escrever nessa fonte. FileKey conserva
+só identidade da montagem, metadados fixos e checkpoints. Todo o I/O recebe
+também o dono WritableFat32 vivo e valida identidade antes de tocar no backend.
+As identidades vêm de um contador global monotónico que recusa overflow;
+finish/reconversão não revive chaves anteriores. Não são endereços nem dados
+derivados do disco. As chaves não conferem autoridade de processos.
+
+A alocação fixa permite reutilizar os checkpoints de 128 clusters e um hint
+atómico de índice/cluster sem conservar dados antigos do ficheiro. try_clone
+reserva memória de forma falível e só copia metadados. O overwrite por chave
+relê atributos, mantém READ_ONLY e evita repetir ARCHIVE. Futuras mudanças
+de alocação/tamanho/atributos terão de revogar ou atualizar as chaves.
+O dono serializa escritas; o núcleo continua responsável pelos direitos,
+retenção da montagem, buffers privados de user space e revogação/teardown.
