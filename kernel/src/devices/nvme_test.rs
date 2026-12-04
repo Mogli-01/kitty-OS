@@ -133,6 +133,19 @@ fn run() -> Result<(), &'static str> {
                 .map_err(|_| "create I/O queues")?;
             #[cfg(not(feature = "selftest-nvme-storage"))]
             verify_reads(data, &registers)?;
+            #[cfg(all(
+                feature = "selftest-nvme-write",
+                not(feature = "selftest-nvme-storage")
+            ))]
+            {
+                let mut writer = read_queue
+                    .take()
+                    .ok_or("write queue missing")?
+                    .into_writable();
+                let result = verify_writes(&mut writer, &registers);
+                read_memory = Some(writer.into_dma());
+                result?;
+            }
             #[cfg(feature = "selftest-nvme-storage")]
             {
                 crate::console::debug_print(format_args!(
@@ -173,7 +186,7 @@ fn run() -> Result<(), &'static str> {
     {
         return Err("DMA teardown/retirement");
     }
-    #[cfg(feature = "selftest-nvme-storage")]
+    #[cfg(any(feature = "selftest-nvme-storage", feature = "selftest-nvme-write"))]
     crate::console::debug_print(format_args!(
         "[nvme] teardown verified: admin and I/O DMA freed\n"
     ));
@@ -282,4 +295,67 @@ impl<M: kitty_hal::DmaMemory, R: kitty_hal::RegisterBlock> kitty_storage::ReadSe
         }
         Ok(())
     }
+}
+
+#[cfg(all(
+    feature = "selftest-nvme-write",
+    not(feature = "selftest-nvme-storage")
+))]
+fn verify_writes<M: kitty_hal::DmaMemory>(
+    queue: &mut kitty_nvme::WriteQueue<M>,
+    registers: &impl kitty_hal::RegisterBlock,
+) -> Result<(), &'static str> {
+    let geometry = queue.geometry();
+    let bytes = geometry.sector_bytes() as usize;
+    let mut input = [0; 4096];
+    for lba in [geometry.sector_count(), u64::MAX] {
+        if queue.write_sector(registers, lba, &input[..bytes], POLLS)
+            != Err(kitty_nvme::AdminError::Bounds)
+        {
+            return Err("write LBA bounds");
+        }
+    }
+    if queue.write_sector(registers, 0, &input[..bytes - 1], POLLS)
+        != Err(kitty_nvme::AdminError::Bounds)
+    {
+        return Err("write payload bounds");
+    }
+    if cfg!(feature = "selftest-nvme-write-refused") {
+        if !matches!(
+            queue.write_sector(registers, 0, &input[..bytes], POLLS),
+            Err(kitty_nvme::AdminError::DeviceStatus(_))
+        ) || queue.flush(registers, POLLS) != Err(kitty_nvme::AdminError::Poisoned)
+        {
+            return Err("read-only namespace accepted write or retried");
+        }
+        crate::console::debug_print(format_args!(
+            "[nvme] read-only write refused: device status, queue poisoned\n"
+        ));
+        return Ok(());
+    }
+    let mut out = [0; 4096];
+    for lba in (0..12)
+        .cycle()
+        .take(24)
+        .chain(core::iter::once(geometry.sector_count() - 1))
+    {
+        for (index, byte) in input[..bytes].iter_mut().enumerate() {
+            *byte = ((0x91 + lba * 13 + index as u64) % 251) as u8;
+        }
+        queue
+            .write_sector(registers, lba, &input[..bytes], POLLS)
+            .map_err(|_| "NVM Write")?;
+        queue.flush(registers, POLLS).map_err(|_| "NVM Flush")?;
+        queue
+            .read_sector(registers, lba, &mut out[..bytes], POLLS)
+            .map_err(|_| "write read-back")?;
+        if out[..bytes] != input[..bytes] {
+            return Err("write contents");
+        }
+    }
+    crate::console::debug_print(format_args!(
+        "[nvme] writes verified: 25 sectors, {}-byte native LBA, flush and read-back\n",
+        bytes
+    ));
+    Ok(())
 }

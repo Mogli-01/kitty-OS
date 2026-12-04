@@ -4565,3 +4565,35 @@ Formato:
 - **Próximo passo sugerido:** acompanhar os checks da #243 e a alteração de
   geometria pedida na #242 antes de ativar o mount nativo de 4 KiB.
 - **Avisos:** os parsers continuam cobertos pelo Miri nos respetivos crates.
+
+### [2026-12-04] — CODEX (escrita e flush NVMe explícitos)
+
+- **Feito:** `ReadQueue::into_writable` entrega uma `WriteQueue` que escreve
+  um setor nativo com cópia privada em DMA, lê de volta e envia NVM Flush.
+  A fila persistente de /disk conserva a API de leitura. D-159 e o contrato
+  distinguem conclusão de Write de persistência e resultados desconhecidos.
+- **Validação:** 447 testes do workspace, incluindo 27 NVMe no host; fmt e
+  Clippy workspace, kernel all-features, features de teste com qemu-exit,
+  feature de produção e xtask all-targets. Build no_std do driver. O job Miri
+  dedicado inclui os novos testes de escrita, flush, limites e falhas.
+  QEMU 10 BIOS/UEFI debug/release e BIOS release com quatro CPUs confirmam
+  25 escritas, flush, read-back, recusa de backend só de leitura e teardown
+  das duas concessões. O host compara a imagem inteira depois de sair do
+  QEMU. Regressão GPT/FAT32 nativa passou; QEMU 8 conserva o caso protegido
+  e anuncia os casos saltados por não expor BAR exclusivo.
+- **PRs abertos:** `codex/fase9-nvme-write` sobre a #243. A #243 tem os 22
+  checks verdes. A combinação local da #243 com #236/#235 (6dda779) passou
+  em BIOS/UEFI release: INPUT em Ring 3, repetição, hotplug e /disk NVMe.
+  Os merges e a revisão humana continuam com o Claude.
+- **Proteções de segurança alteradas:** sem unsafe ou dependências externas.
+  Limites antes de I/O; staging integral antes do doorbell; falha de staging,
+  submissão ou conclusão inutiliza a fila. Sem rollback ou retry automático.
+  O runner cria uma imagem descartável e recusa --disk externo. Não altera
+  as capacidades de user space nem a proteção do BAR MSI-X.
+- **Bloqueado por / à espera do Claude:** #194, #211, #242 e integração das PRs.
+- **Próximo passo sugerido:** abstração de escrita por setores e política de
+  persistência/erros antes de modificar FAT32 e expor escrita por handles.
+  Validar hardware físico nas áreas em que o roadmap o exige.
+- **Avisos:** esta PR é a primitiva de bloco; FAT32 e VFS ainda só leem.
+  Escritas e flush podem falhar após modificar o disco. Só libertar DMA com
+  controlador e bus mastering parados; falha exige quarentena. Meta 0–12 ativa.

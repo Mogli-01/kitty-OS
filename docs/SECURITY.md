@@ -174,3 +174,16 @@ Ctrl+Alt+Del como secure attention key.
 - Nunca pôr segredos no repositório (é público).
 - Todo o input externo é validado; erros com `Result`, nunca `unwrap`.
 - Novas proteções ou mudanças de estado: atualizar esta tabela no mesmo PR.
+
+
+## Limites de escrita NVMe (Fase 9, CODEX)
+
+A fila persistente usada pelo VFS conserva a API de leitura. A escrita
+exige a conversão explícita para `WriteQueue` por código confiável do
+driver e não cria autoridade de user space. Os limites são verificados
+antes de I/O; o payload é copiado para DMA privada antes da submissão.
+Uma falha de cópia, comando ou flush inutiliza a fila e impede retries
+com resultado desconhecido. Não há promessa de rollback. A DMA só pode
+ser libertada após quiescência do controlador e PCI; a proteção do BAR
+MSI-X mantém-se. O runner de escrita usa uma imagem descartável criada
+pelo próprio e recusa um caminho de disco fornecido por `--disk`.

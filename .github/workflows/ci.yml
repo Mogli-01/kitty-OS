@@ -149,7 +149,7 @@ jobs:
       - run: cargo build -p kitty-xhci --target x86_64-unknown-none --release --locked
 
   nvme:
-    name: NVMe admin queue (host and Miri)
+    name: NVMe queues (host and Miri)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -367,6 +367,7 @@ jobs:
 
           cargo xtask test-nvme-admin "${flags[@]}"
           cargo xtask test-nvme-read "${flags[@]}"
+          cargo xtask test-nvme-write "${flags[@]}"
           cargo xtask test-nvme-storage "${flags[@]}"
           cargo xtask test-nvme-disk "${flags[@]}"
 

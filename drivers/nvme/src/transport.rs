@@ -44,6 +44,11 @@ pub(crate) enum State {
     Poisoned,
 }
 
+pub(crate) enum Transfer<'a> {
+    Zero(u64),
+    Input(&'a [u8]),
+}
+
 pub(crate) struct Ring {
     pub state: State,
     pub doorbells: QueueDoorbells,
@@ -84,13 +89,31 @@ impl Ring {
         memory: &mut impl DmaMemory,
         io: &impl RegisterBlock,
         mut command: [u32; 16],
-        clear_bytes: u64,
+        transfer: Transfer<'_>,
         polls: u32,
     ) -> Result<(), AdminError> {
         self.require(State::Running)?;
+        let bytes = match transfer {
+            Transfer::Zero(bytes) => bytes,
+            Transfer::Input(bytes) => bytes.len() as u64,
+        };
+        if bytes > 4096 || !bytes.is_multiple_of(8) {
+            return Err(AdminError::Bounds);
+        }
         self.state = State::Poisoned;
-        for at in (DATA..DATA + clear_bytes).step_by(8) {
-            memory.write64(at, 0).ok_or(AdminError::Memory)?;
+        match transfer {
+            Transfer::Zero(bytes) => {
+                for at in (DATA..DATA + bytes).step_by(8) {
+                    memory.write64(at, 0).ok_or(AdminError::Memory)?;
+                }
+            }
+            Transfer::Input(bytes) => {
+                for (index, word) in bytes.as_chunks::<8>().0.iter().enumerate() {
+                    memory
+                        .write64(DATA + index as u64 * 8, u64::from_le_bytes(*word))
+                        .ok_or(AdminError::Memory)?;
+                }
+            }
         }
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
