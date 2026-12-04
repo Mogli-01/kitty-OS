@@ -1292,6 +1292,23 @@ retém ambas as concessões por valor; em erro devolve `(registers, memory, erro
 `prepare` e `into_dma` mantêm as assinaturas anteriores. A posse dos registos
 não altera os requisitos de teardown e libertação pelo dono PCI.
 
+`PortProtocols::empty` cria um mapa vazio e `load(io, window_bytes)` preenche
+um mapa existente, sem passar o array completo por valor. Uma falha limpa
+todas as entradas, incluindo as lidas parcialmente. `read` mantém a API
+anterior. A representação compacta guarda dois bits por identificador de
+velocidade e o mapa completo fica limitado a 4 KiB pelo teste de regressão.
+
+A feature `usb-input` inicia uma thread que aguarda o fim do arranque e
+reclama o primeiro xHCI disponível. O serviço usa apenas portas raiz USB 2,
+a primeira configuração e uma interface boot por dispositivo, até um teclado
+e um rato. Ambos mantêm pedidos interrupt pendentes. A thread percorre os
+slots e bloqueia na fila do temporizador, sem locks presos, entre rondas.
+Após mudança de ligação, liberta o estado de input e reinicia o controlador
+inteiro, reutilizando a concessão DMA; a enumeração espera 100 ms de estabilidade.
+O teardown terminal só liberta DMA após paragem, quiescência PCI e reset.
+A feature de teste `selftest-usb-input` acrescenta diagnóstico e uma paragem
+por Escape exclusivamente para o ensaio QEMU; não é a configuração de produção.
+
 ### Ficheiros, ELF e `process_spawn` (Fase 6d) — INSTÁVEL (ABI de user)
 Fornece: CLAUDE (`kernel/src/proc/{elf,fs,spawn}.rs`, D-064). Usa: CODEX (`/sbin/init`, shell, biblioteca de syscalls).
 - **O `/sbin/init`** é lido do initrd e arranca com o handle `0` = CONSOLE (`READ|WRITE|DUP|TRANSFER`), o handle `1` = DIR da raiz (`READ|EXEC|DUP|TRANSFER`) e o handle `2` = INPUT (`READ|TRANSFER`).

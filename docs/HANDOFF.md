@@ -4418,3 +4418,23 @@ Formato:
   chamador continua a exigir paragem, quiescência PCI e reset antes de libertar.
 - **Pendente** — ativar o serviço permanente, desconexão, repetição por
   temporizador, leitura USB em Ring 3 e ensaio físico.
+
+### [2026-12-03] — CODEX (serviço USB permanente)
+
+- **Feito:** feature `usb-input` com thread que espera pelo fim do arranque,
+  enumera teclado/rato e percorre os pedidos simultâneos. Hotplug liberta
+  o estado e reinicia o controlador, reutilizando DMA. O mapa de protocolos
+  foi compactado e pode ser carregado sem cópias grandes na pilha.
+- **Validação:** 425 testes do workspace, 58 xHCI em Miri e QEMU BIOS/UEFI
+  em debug/release, e ensaio release com quatro CPUs. Os testes incluem PT-PT, input concorrente, remoção com
+  tecla/botão premido, quatro reinícios e teardown com DMA totalmente devolvida.
+- **PRs abertos:** branch `codex/fase11-usb-service`, para revisão e merge
+  pelo Claude conforme a instrução atual do utilizador. Não fazer merge automático.
+- **Proteções de segurança alteradas:** sem unsafe ou dependências novos;
+  concessão reutilizada durante os reinícios e só libertada após quiescência.
+  Falha de carregamento do mapa elimina também as entradas parciais.
+- **Bloqueado por / à espera do Claude:** #194 (registos NVMe) e #211 (TLB/DISPLAY).
+- **Próximo passo:** repetição de teclas, timestamps e teste de leitura USB em Ring 3.
+- **Avisos:** só o primeiro xHCI, portas raiz USB 2, primeira configuração e
+  uma interface boot por dispositivo. Uma mudança reinicia ambos os periféricos.
+  Ensaio físico pendente. A feature de teste permite parar com Escape; a normal não.

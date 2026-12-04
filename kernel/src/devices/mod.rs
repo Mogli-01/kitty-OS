@@ -55,6 +55,8 @@ pub mod virtio_block;
     )
 ))]
 mod virtio_block_test;
+#[cfg(feature = "usb-input")]
+mod xhci;
 #[cfg(all(feature = "qemu-exit", feature = "selftest-xhci-pci"))]
 mod xhci_test;
 
@@ -113,6 +115,8 @@ pub fn init(_platform: &Platform<'_>) {
     init_scheduler_timer();
     ps2::init();
     uart::init();
+    #[cfg(feature = "usb-input")]
+    xhci::init();
     #[cfg(feature = "ahci-disk-fs")]
     if virtio_block::disk().is_none() {
         match ahci_block::install() {
