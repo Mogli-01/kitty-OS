@@ -12,6 +12,7 @@ mod damage;
 pub mod font;
 pub mod window_input;
 pub mod window_protocol;
+pub mod window_scene;
 pub mod window_session;
 mod windows;
 pub use buffering::DoubleBuffer;

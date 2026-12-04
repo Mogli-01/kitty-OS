@@ -135,6 +135,23 @@ impl<T: Copy + Eq> KeyboardFocus<T> {
         self.transition(None)
     }
     pub fn push(&mut self, code: u16, state: KeyState) -> Result<KeyRoute<T>, InputError> {
+        self.push_filtered(code, state, true)
+    }
+    /// Update physical keys queued before the focus boundary. Only secure
+    /// attention may escape this filter; no app delivery or Alt+Tab replay.
+    pub fn push_before_focus(
+        &mut self,
+        code: u16,
+        state: KeyState,
+    ) -> Result<KeyRoute<T>, InputError> {
+        self.push_filtered(code, state, false)
+    }
+    fn push_filtered(
+        &mut self,
+        code: u16,
+        state: KeyState,
+        admit: bool,
+    ) -> Result<KeyRoute<T>, InputError> {
         if usize::from(code) >= KEYS {
             return Err(InputError::CodeOutOfRange);
         }
@@ -166,7 +183,10 @@ impl<T: Copy + Eq> KeyboardFocus<T> {
             if code == K::Tab as u16 && alt {
                 self.tab_reserved = true;
                 let fresh = state == KeyState::Pressed && !was_down;
-                if self.quarantine.contains(code) || (!fresh && !self.admitted.contains(code)) {
+                if !admit
+                    || self.quarantine.contains(code)
+                    || (!fresh && !self.admitted.contains(code))
+                {
                     return Ok(KeyRoute::Ignored);
                 }
                 let previous = self.transition(None).previous;
@@ -174,7 +194,7 @@ impl<T: Copy + Eq> KeyboardFocus<T> {
             }
         }
         let admitted = self.admitted.contains(code);
-        if self.trusted_ui || reserved || self.quarantine.contains(code) {
+        if !admit || self.trusted_ui || reserved || self.quarantine.contains(code) {
             self.admitted.set(code, false);
             return Ok(KeyRoute::Ignored);
         }

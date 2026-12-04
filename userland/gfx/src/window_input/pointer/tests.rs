@@ -191,7 +191,7 @@ fn focus_change_sak_and_explicit_cancellation_never_retarget_a_held_click() {
         .push(sample(220, 80, 1, OLD), &windows, None, true)
         .unwrap();
     assert_eq!(out.leave, Some(2));
-    assert_eq!(out.trusted, Some(TrustedArea::Overlay));
+    assert_eq!(out.trusted, None);
     no_app(out);
     no_app(
         r.push(sample(220, 80, 1, OLD), &windows, Some(2), false)
@@ -367,4 +367,63 @@ fn full_protocol_scene_has_the_same_topmost_hit_in_rendering_and_pointer_routing
         .unwrap();
     assert_eq!(out.pointer.unwrap().target, top);
     assert_eq!(stack.windows().len(), MAX_POINTER_WINDOWS);
+}
+
+#[test]
+fn ui_mode_switches_quarantine_old_gestures_but_allow_fresh_overlay_capture() {
+    let windows = [window(1, 20, 40)];
+    let mut r = router();
+    r.push(sample(40, 80, 1, OLD), &windows, Some(1), false)
+        .unwrap();
+    assert!(
+        r.push(sample(40, 80, 1, OLD), &windows, Some(1), true)
+            .unwrap()
+            .trusted
+            .is_none()
+    );
+    assert!(
+        r.push(sample(40, 80, 0, OLD), &windows, Some(1), true)
+            .unwrap()
+            .trusted
+            .is_none()
+    );
+    for buttons in [1, 1, 0] {
+        assert_eq!(
+            r.push(sample(40, 80, buttons, OLD), &windows, Some(1), true)
+                .unwrap()
+                .trusted,
+            Some(TrustedArea::Overlay)
+        );
+    }
+    r.push(sample(40, 80, 1, OLD), &windows, Some(1), true)
+        .unwrap();
+    no_app(
+        r.push(sample(40, 80, 1, OLD), &windows, Some(1), false)
+            .unwrap(),
+    );
+    no_app(
+        r.push(sample(40, 80, 0, OLD), &windows, Some(1), false)
+            .unwrap(),
+    );
+}
+#[test]
+fn retirement_leaves_unrelated_gestures_live() {
+    let windows = [window(1, 20, 40), window(2, 200, 40)];
+    let mut r = router();
+    r.push(sample(40, 80, 1, OLD), &windows, Some(1), false)
+        .unwrap();
+    assert_eq!(r.retire(2).leave, None);
+    assert_eq!(
+        r.push(sample(40, 80, 1, OLD), &windows, Some(1), false)
+            .unwrap()
+            .pointer
+            .unwrap()
+            .target,
+        1
+    );
+    assert_eq!(r.retire(1).leave, Some(1));
+    no_app(
+        r.push(sample(40, 80, 1, OLD), &windows, Some(1), false)
+            .unwrap(),
+    );
 }
