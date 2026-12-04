@@ -34,6 +34,9 @@ dependencies = [
 [[package]]
 name = "kitty-gfx"
 version = "0.1.0"
+dependencies = [
+ "kitty-ps2",
+]
 
 [[package]]
 name = "kitty-hal"

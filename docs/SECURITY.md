@@ -174,3 +174,18 @@ Ctrl+Alt+Del como secure attention key.
 - Nunca pôr segredos no repositório (é público).
 - Todo o input externo é validado; erros com `Result`, nunca `unwrap`.
 - Novas proteções ou mudanças de estado: atualizar esta tabela no mesmo PR.
+
+
+## Filtragem do teclado por foco (Fase 13, CODEX)
+
+KeyboardFocus em kitty-gfx conserva separadamente teclas físicas e teclas
+admitidas no foco atual. Não encaminha libertações/repetições antigas nem
+modificadores de outro foco. Alt+Tab e Ctrl+Alt+Del são intercetados por
+código físico e retiram foco; as teclas reservadas ficam bloqueadas até
+largar. A UI confiável bloqueia a entrega de teclado. Perda de INPUT retira
+foco e põe todos os códigos em quarentena até libertação, sem interpretar
+repetições desconhecidas como novas pressões. A seleção de foco é uma API
+confiável, sem pedido de cliente. O chamador ainda tem de enviar FOCUS 0/1,
+validar destinos vivos, reiniciar layout, cancelar captura, bloquear rato na
+UI confiável e desligar clientes quando a fila falha. Esta biblioteca não
+é ainda o compositor em execução nem a sua revisão de segurança completa.
