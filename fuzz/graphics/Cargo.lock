@@ -56,6 +56,9 @@ dependencies = [
 [[package]]
 name = "kitty-gfx"
 version = "0.1.0"
+dependencies = [
+ "kitty-ps2",
+]
 
 [[package]]
 name = "kitty-graphics-fuzz"
@@ -63,6 +66,25 @@ version = "0.0.0"
 dependencies = [
  "kitty-gfx",
  "libfuzzer-sys",
+]
+
+[[package]]
+name = "kitty-hal"
+version = "0.1.0"
+
+[[package]]
+name = "kitty-i8042"
+version = "0.1.0"
+dependencies = [
+ "kitty-hal",
+]
+
+[[package]]
+name = "kitty-ps2"
+version = "0.1.0"
+dependencies = [
+ "kitty-hal",
+ "kitty-i8042",
 ]
 
 [[package]]

@@ -3,3 +3,6 @@ name = "kitty-gfx"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
+
+[dependencies]
+kitty-ps2 = { path = "../../drivers/ps2" }

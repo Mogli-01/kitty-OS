@@ -2037,3 +2037,19 @@ Rollover e relatórios inválidos conservam o estado anterior e a
 desligação física permite largar as teclas desse estado.
 
 Referência [USB HID 1.11, apêndice B](https://www.usb.org/document-library/device-class-definition-hid-111).
+
+
+### D-166 — Teclas físicas separadas das admitidas por foco (2026-12-04, CODEX)
+
+Os atalhos confiáveis têm de reconhecer modificadores mantidos desde outra
+janela, enquanto a aplicação nova não os pode receber. KeyboardFocus guarda
+estado físico e admissões separados, em bitmaps fixos, e retira o foco ao
+intercetar Alt+Tab/SAK. A perda do fluxo não permite saber quais as teclas
+fisicamente premidas: todos os códigos ficam bloqueados até uma libertação,
+uma escolha conservadora que pode engolir o primeiro gesto após a perda.
+O alvo genérico é escolhido por política confiável e deve incluir cliente e
+geração; não há RPC de foco. O estado é independente de transporte/layout,
+sem alocação ou I/O. kitty-gfx passa a usar apenas os identificadores físicos
+do crate interno kitty-ps2, sem copiar números do enum ou executar o driver.
+Sem crates externos ou unsafe novos. Testes host/Miri e fuzzing com ASan;
+integração de Ring 3, rato e compositor executável continuam pendentes.

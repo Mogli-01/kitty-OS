@@ -4418,3 +4418,44 @@ Formato:
   chamador continua a exigir paragem, quiescência PCI e reset antes de libertar.
 - **Pendente** — ativar o serviço permanente, desconexão, repetição por
   temporizador, leitura USB em Ring 3 e ensaio físico.
+
+### [2026-12-04] — CODEX (teclado isolado por foco na Fase 13)
+
+- **Feito:** KeyboardFocus<T> em kitty-gfx conserva separadamente teclas
+  físicas e admitidas no foco atual. Trocas excluem repetições/libertações
+  antigas e os modificadores anteriores. Alt+Tab e Ctrl+Alt+Del ficam
+  reservados até libertação e retiram foco, devolvendo o alvo anterior para
+  FOCUS 0. A SAK mantém um estado de UI confiável sem entrega a aplicações;
+  só o compositor a pode fechar com um destino vivo escolhido pelo utilizador.
+  KIND_LOST retira foco e põe todos os códigos em quarentena até libertação.
+  Um Tab repetido sem pressão admitida ou em quarentena não escolhe janelas.
+- **Validação:** 432 testes do workspace neste ramo independente baseado em
+  main; os 80 testes gráficos passaram também em Miri (15,58 s), incluindo
+  nove regressões novas. O fuzzer final executou 1 101 805 sequências em
+  21 s com ASan, verificando destino/foco, estado de teclas, atalhos e UI.
+  Clippy workspace, gfx all-targets e novo fuzzer, build gfx no_std,
+  fmt workspace/fuzz e diff-check passaram. A CI passa a executar também
+  o Clippy e 15 s do fuzzer keyboard_focus. Os ensaios são da biblioteca;
+  não há ainda validação desta ligação num compositor executável em Ring 3.
+- **PRs abertos:** codex/fase13-keyboard-focus sobre main, independente da
+  pilha NVMe/FAT32/VFS. #250 e #252 continuam abertas para o Claude; #251
+  pede o contrato FILE WRITE do núcleo. Não houve merges remotos.
+- **Proteções de segurança alteradas:** sem unsafe, crates externos ou ABI
+  nova. Dependência apenas do crate interno kitty-ps2 para os identificadores
+  físicos, sem executar driver/transportes. A seleção de foco é uma API de
+  código confiável, sem pedido de cliente. O destino deve incluir cliente e
+  geração. Não se reutilizam caracteres/layout de outro foco. Perda pode
+  engolir o primeiro gesto de uma tecla até se observar uma libertação.
+- **Bloqueado por / à espera do Claude:** revisão humana e integração das PRs;
+  #194, #211, #242 e #251 continuam nas áreas correspondentes do núcleo.
+- **Próximo passo sugerido:** implementar a política de foco/empilhamento e
+  captura do rato, incluindo cliques recentes de 500 ms e captura muda.
+  Depois ligar INPUT, layout por destino, fila D-077, buffers MEMORY e DISPLAY
+  no compositor e validar em Ring 3. O chamador tem de enviar FOCUS 0/1,
+  cancelar captura e desligar o cliente se falhar o enfileiramento, sem
+  redirecionar um evento para outra janela. Enquanto há UI confiável, também
+  tem de bloquear o rato; esta biblioteca filtra apenas o teclado.
+- **Avisos:** compositor executável, rendering da UI confiável, captura do
+  rato, revisão de segurança completa e hardware físico continuam pendentes.
+  Meta 0–13 ativa. Os checks do ramo main e da pilha NVMe têm contagens
+  diferentes enquanto as PRs estiverem por integrar.

@@ -33,3 +33,10 @@ path = "fuzz_targets/window_protocol.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "keyboard_focus"
+path = "fuzz_targets/keyboard_focus.rs"
+test = false
+doc = false
+bench = false

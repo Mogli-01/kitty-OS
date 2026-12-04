@@ -1588,6 +1588,54 @@ das tabelas `hhea` e `hmtx`, nas unidades da fonte.
 [Contornos OpenType](https://learn.microsoft.com/en-us/typography/opentype/spec/glyf) ·
 [Métricas horizontais](https://learn.microsoft.com/en-us/typography/opentype/spec/hmtx)
 
+### Filtro de teclado do compositor (`kitty-gfx::window_input`) — INSTÁVEL
+
+Fornece: CODEX. KeyboardFocus<T: Copy + Eq> recebe códigos físicos INPUT
+(u16 abaixo de 256) e KeyState já validado, antes de traduzir caracteres.
+O alvo T deve incluir identidade do cliente e geração da janela, escolhidos
+por política confiável do compositor, nunca por um pedido livre do cliente.
+O filtro tem memória fixa, sem I/O, alocação ou direitos próprios.
+
+set_focus devolve FocusChange { previous, current }. O chamador envia FOCUS 0
+à janela anterior e FOCUS 1 à nova quando diferentes. Uma troca limpa as
+teclas admitidas, conservando as fisicamente premidas: repetições, pressões
+duplicadas e libertações antigas não chegam à nova janela. Um alvo igual
+conserva o estado. Repetição sem pressão inicial é ignorada; uma pressão
+duplicada de uma tecla admitida passa a Repeated.
+
+push devolve Ignored, Application { target, code, state, modifiers },
+NextWindow { previous } ou SecureAttention { previous }. Application só é
+produzido para o foco atual. Modifiers conta apenas teclas admitidas desde
+a troca: bits 0/1 Shift esquerda/direita, 2/3 Control esquerda/direita,
+4/5 Alt esquerda/direita, 6/7 Meta esquerda/direita. A tradução do layout e
+o char de KEY usam só eventos aprovados e estado próprio do destino; não
+se reutilizam texto ou dead keys de outro foco. Códigos fora do intervalo
+falham sem modificar estado, com CodeOutOfRange.
+
+Alt+Tab e Ctrl+Alt+Del usam o estado físico, mesmo que os modificadores
+venham de um foco anterior. A tecla reservada fica engolida até largar,
+mesmo depois de largar os modificadores ou fechar a UI confiável. Ambos
+os atalhos retiram o foco e devolvem a janela anterior, que tem de receber
+FOCUS 0; isto também limpa uma tecla Tab/Delete que já estivesse premida
+antes de se tornar atalho. NextWindow pede uma seleção confiável seguida
+de set_focus. Uma repetição Tab sem pressão admitida ou um Tab ainda em
+quarentena fica engolido e não pede uma troca de janela. SecureAttention
+abre o estado trusted_ui_active, durante o
+qual não há Application e set_focus falha com TrustedUiActive. O chamador
+renderiza a UI e bloqueia também o rato. close_trusted_ui exige a UI ativa,
+recebe o alvo ainda vivo escolhido na UI e devolve a transição de foco.
+Não guarda um alvo antigo que possa ser reutilizado depois de destruído.
+
+KIND_LOST chama lost: retira foco, limpa admissões e põe todos os códigos
+em quarentena até cada um receber uma libertação. Isto impede transformar
+um estado desconhecido numa pressão nova; após perda pode ser necessário
+largar e voltar a premir uma tecla para a usar. Um novo foco requer política
+confiável. A UI confiável, se aberta, permanece aberta. O chamador repõe o
+layout e cancela a captura do rato em perda, atalhos e mudanças de foco.
+Falhas de enfileiramento dos eventos de foco/input exigem desligar o cliente,
+sem redirecionar o evento para outra janela. A biblioteca não implementa
+a seleção/empilhamento, captura do rato, transporte nem compositor executável.
+
 ### Protocolo de janelas: compositor ↔ aplicações (Fase 13, D-077) — DESENHO
 Fornece: CLAUDE (especificação). Implementa: CODEX: o compositor, a biblioteca do cliente e um crate partilhado de codificação (por exemplo `kitty-wm-proto`, com fuzzing), com **tipos separados** para o canal de controlo e para os canais de cliente, para não se poderem confundir.
 
