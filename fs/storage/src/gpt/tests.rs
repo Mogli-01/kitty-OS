@@ -440,3 +440,150 @@ fn missing_owned_partition_returns_the_backup_table_and_reader_for_retry() {
     assert_eq!(view.read_exact_at(1024, &mut []), Ok(()));
     assert_eq!(view.read_exact_at(1024, &mut [0; 1]), Err(ReadError));
 }
+
+struct WritableImage {
+    image: Image,
+    writes: usize,
+    flushes: usize,
+    fail: bool,
+}
+impl WritableImage {
+    fn new(sector: usize) -> Self {
+        Self {
+            image: Image::new(sector),
+            writes: 0,
+            flushes: 0,
+            fail: false,
+        }
+    }
+}
+impl ReadAt for WritableImage {
+    fn byte_len(&self) -> u64 {
+        self.image.byte_len()
+    }
+    fn read_exact_at(&self, at: u64, out: &mut [u8]) -> Result<(), ReadError> {
+        self.image.read_exact_at(at, out)
+    }
+}
+impl WriteAt for WritableImage {
+    fn write_all_at(&mut self, at: u64, input: &[u8]) -> Result<(), WriteError> {
+        self.writes += 1;
+        let at = usize::try_from(at).map_err(|_| WriteError::Bounds)?;
+        let end = at.checked_add(input.len()).ok_or(WriteError::Bounds)?;
+        self.image
+            .bytes
+            .get_mut(at..end)
+            .ok_or(WriteError::Bounds)?
+            .copy_from_slice(input);
+        // A failed operation may already have modified its destination.
+        if self.fail {
+            Err(WriteError::Io)
+        } else {
+            Ok(())
+        }
+    }
+    fn flush(&mut self) -> Result<(), WriteError> {
+        self.flushes += 1;
+        if self.fail {
+            Err(WriteError::Io)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[test]
+fn writable_partition_preserves_every_other_byte_and_delegates_explicit_flush() {
+    for sector in [512, 1024, 2048, 4096] {
+        let source = WritableImage::new(sector);
+        let start = source.image.sector_offset(source.image.first_usable() + 2);
+        let mut expected = source.image.bytes.clone();
+        let table = Gpt::read(source, sector as u32).unwrap();
+        let mut view = table
+            .into_writable_partition(1)
+            .unwrap_or_else(|_| panic!("writable partition"));
+        view.write_all_at(1, b"kitty").unwrap();
+        view.write_all_at(view.byte_len() - 2, b"OS").unwrap();
+        expected[start + 1..start + 6].copy_from_slice(b"kitty");
+        expected[start + 4 * sector - 2..start + 4 * sector].copy_from_slice(b"OS");
+        let mut read = [0; 5];
+        view.read_exact_at(1, &mut read).unwrap();
+        assert_eq!(&read, b"kitty");
+        assert_eq!(view.view.disk.flushes, 0);
+        view.flush().unwrap();
+        let source = view.into_inner();
+        assert_eq!(source.image.bytes, expected);
+        assert_eq!((source.writes, source.flushes), (2, 1));
+    }
+}
+
+#[test]
+fn writable_partition_checks_all_bounds_before_backend_io_and_allows_empty_eof() {
+    let source = WritableImage::new(512);
+    let table = Gpt::read(source, 512).unwrap();
+    let mut view = table
+        .into_writable_partition(1)
+        .unwrap_or_else(|_| panic!("partition"));
+    for (offset, input) in [
+        (2048, &[1][..]),
+        (2047, &[1, 2][..]),
+        (u64::MAX, &[1][..]),
+        (2049, &[][..]),
+    ] {
+        assert_eq!(view.write_all_at(offset, input), Err(WriteError::Bounds));
+    }
+    view.write_all_at(2048, &[]).unwrap();
+    assert_eq!(view.view.disk.writes, 0);
+    view.write_all_at(2047, &[1]).unwrap();
+    assert_eq!(view.into_inner().writes, 1);
+}
+
+#[test]
+fn missing_or_read_only_partition_returns_the_table_without_writes_or_flushes() {
+    let mut source = WritableImage::new(512);
+    for copy in [HeaderCopy::Primary, HeaderCopy::Backup] {
+        let entry = source.image.table_offset(copy) + 48;
+        qword_at(&mut source.image.bytes, entry, READ_ONLY_ATTRIBUTE);
+        source.image.write_header(copy);
+    }
+    let table = Gpt::read(source, 512).unwrap();
+    let (table, error) = table.into_writable_partition(2).err().unwrap();
+    assert_eq!(error, Error::InvalidPartition);
+    let (table, error) = table.into_writable_partition(1).err().unwrap();
+    assert_eq!(error, Error::ReadOnlyPartition);
+    assert_eq!((table.disk.writes, table.disk.flushes), (0, 0));
+    assert!(table.partition(1).is_some());
+    let mut other = table
+        .into_writable_partition(17)
+        .unwrap_or_else(|_| panic!("other partition"));
+    other.write_all_at(0, b"ok").unwrap();
+}
+
+#[test]
+fn failed_write_or_flush_poisoned_without_retry_or_implicit_flush() {
+    for flush in [false, true] {
+        let table = Gpt::read(WritableImage::new(512), 512).unwrap();
+        let mut view = table
+            .into_writable_partition(1)
+            .unwrap_or_else(|_| panic!("partition"));
+        view.view.disk.fail = true;
+        assert_eq!(
+            if flush {
+                view.flush()
+            } else {
+                view.write_all_at(0, b"kitty")
+            },
+            Err(WriteError::Io)
+        );
+        assert_eq!(view.write_all_at(0, b"again"), Err(WriteError::Poisoned));
+        assert_eq!(view.flush(), Err(WriteError::Poisoned));
+        let mut out = [0xa5; 1];
+        assert_eq!(view.read_exact_at(0, &mut out), Err(ReadError));
+        assert_eq!(out, [0xa5]);
+        let source = view.into_inner();
+        assert_eq!(
+            (source.writes, source.flushes),
+            if flush { (0, 1) } else { (1, 0) }
+        );
+    }
+}

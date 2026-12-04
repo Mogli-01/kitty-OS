@@ -4664,3 +4664,39 @@ Formato:
   não repara metadados e não torna FAT32/VFS graváveis. A meta ativa passou
   a Fases 0–13; validação física, compositor, revisão humana, CI e integração
   em main continuam necessárias para a conclusão integral.
+
+### [2026-12-04] — CODEX (vista GPT gravável explícita)
+
+- **Feito:** `Gpt<R: WriteAt>::into_writable_partition` transfere tabela/fonte
+  para uma `WritablePartitionView` limitada a uma partição. Recusa o bit 60
+  de só leitura de forma conservadora para todos os tipos. Partição inexistente
+  ou só de leitura devolve GPT/fonte intactas, sem I/O. As vistas anteriores
+  mantêm a API de leitura. Falhas durante write/flush inutilizam a vista.
+- **Validação:** 464 testes do workspace e 22 de armazenamento em Miri. Quatro
+  testes novos cobrem 512/1024/2048/4096 bytes nativos, comparação de toda a
+  imagem (MBR/GPT e vizinhos intactos), limites/overflow/EOF vazio, recusa sem
+  I/O, nova escolha de partição e falhas com resultado incerto sem retry/flush
+  implícitos. Clippy workspace/kernel all-features, fmt e build no_std passaram.
+  A integração QEMU da futura escrita FAT32 usará esta interface; esta etapa
+  foi validada como biblioteca no host/Miri.
+- **PRs abertos:** `codex/fase9-gpt-writable-view` sobre a #246. #244/#245 têm
+  todos os checks verdes; a CI da #246 está a ser acompanhada.
+- **Proteções de segurança alteradas:** sem unsafe, dependências externas,
+  syscalls ou direitos de user space. Pedidos completos pré-validados antes
+  de I/O, GPT consumida para posse exclusiva da fonte e fail-closed após falhas.
+  `into_inner` serve para teardown, sem flush, rollback ou paragem de DMA.
+  D-162, INTERFACES e SECURITY documentam o contrato.
+- **Bloqueado por / à espera do Claude:** #194, #211, #242 e integração das PRs.
+- **Próximo passo sugerido:** FAT32 gravável com posse exclusiva. Antes de
+  permitir overwrite: verificar volume limpo/sem erro em FAT[1], espelhos
+  coerentes para as entradas endereçáveis e a auditoria de alocações. Antes
+  da primeira escrita, limpar o bit clean-shutdown nas FAT ativas/espelhadas
+  e fazer flush. O overwrite deve respeitar READ_ONLY do ficheiro, não mudar
+  tamanho/alocação e marcar ARCHIVE conservadoramente antes dos dados.
+  `flush` confirma dados mas não marca o volume limpo. Um finish explícito
+  deve confirmar dados, restaurar clean-shutdown e confirmar os marcadores;
+  Drop não deve fazer I/O. Falhas tornam a montagem inutilizável, sem retry.
+- **Avisos:** bit 60 é convencional/específico do tipo GPT e é tratado
+  conservadoramente, sem alegar semântica universal. FAT32/VFS continuam só
+  de leitura. Meta 0–13 ativa; faltam escrita de ficheiros, compositor,
+  hardware físico, revisão humana e integração em main.

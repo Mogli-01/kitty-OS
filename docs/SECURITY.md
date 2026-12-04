@@ -208,3 +208,14 @@ O relatório não concede direitos e fica inválido se os metadados mudarem.
 Não examina espelhos ou alocações inalcançáveis, nem repara o volume. As
 montagens de produção permanecem só de leitura; o teste de recusa usa uma
 imagem sintética só de leitura e confirma o retorno de DMA.
+
+
+## Limites de partição gravável (Fase 9, CODEX)
+
+`WritablePartitionView` possui uma fonte exclusiva e só nasce por conversão
+explícita da GPT validada. Recusa conservadoramente o bit 60 de só leitura.
+Valida o pedido inteiro antes de I/O para proteger MBR, GPT e partições
+vizinhas. Falhas de escrita/flush inutilizam a vista, bloqueando novas
+operações. Sem rollback, retry ou flush implícito. A interface é de código
+confiável, sem novos handles ou direitos de user space; as vistas e mounts
+existentes continuam só de leitura.
