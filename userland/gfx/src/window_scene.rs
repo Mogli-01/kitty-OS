@@ -159,6 +159,16 @@ impl WindowScene {
             saved_focus: None,
         })
     }
+    /// Seal a completed focus/UI transition using a fresh clock reading taken
+    /// after the mutation. Do not call for unrelated background requests.
+    pub fn seal_focus_boundary(&mut self, now: u64) -> Result<(), SceneError> {
+        self.time(now)?;
+        if self.focus_at.is_some() {
+            self.focus_at = Some(now);
+        }
+        self.now = now;
+        Ok(())
+    }
     pub fn register_client(&mut self) -> Result<ClientId, SceneError> {
         let slot = self
             .clients

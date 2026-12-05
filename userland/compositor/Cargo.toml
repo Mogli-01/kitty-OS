@@ -1,0 +1,9 @@
+[package]
+name = "kitty-compositor"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+kitty-gfx = { path = "../gfx" }
+kitty-syscall = { path = "../syscall" }

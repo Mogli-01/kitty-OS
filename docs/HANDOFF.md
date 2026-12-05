@@ -4548,3 +4548,52 @@ Formato:
   pode proteger uma área ainda coberta. Cerca de 7 KiB de estado: conservar
   em storage estático/heap. Revisão completa, hardware físico e integração
   final pendentes; meta 0–13 ativa.
+
+### [2026-12-05] — CODEX (dispatcher D-077 e posse de recursos)
+
+- **Feito:** novo crate interno kitty-compositor liga ClientSession,
+  WindowBuffers e WindowScene com backends de canais/handles com posse.
+  Admissão exclusiva do init confiável; tipo/direitos exatos de CHANNEL e
+  MEMORY, tamanho real e rollback/Drop em rejeições, substituição e saída.
+  Tabela de 24 clientes reservada uma vez de forma falível, sem alocação
+  por mensagem no dispatcher. Cada cliente tem 16 envios/16 receções por
+  ronda; respostas pendentes suspendem leituras. A vista para object_wait
+  omite esses canais, e o relatório sinaliza retry com timeout para envio
+  bloqueado e nova ronda quando esgota um orçamento. Erros de receção além
+  de E_AGAIN desligam o cliente, incluindo E_NOMEM, conforme D-077.
+- **Input:** entrega leave/perda/ganho/input, desliga a fila que falha sem
+  transferir eventos, conserva ganho de foco vivo mesmo se o destinatário
+  anterior cair. Leitura de clock após mudanças de foco/UI/perda sela a
+  fronteira contra input acumulado durante preempção. Pedidos de fundo
+  não podem engolir teclas de outro cliente. Clock falhado ou regressivo
+  fecha todos os recursos e impede reutilização do servidor.
+- **Validação:** 473 testes do workspace neste ramo baseado na #254; 17
+  regressões do dispatcher, incluindo erros de transporte/clock com handles
+  já recebidos, direitos/tamanho, substituição falhada, limites, gerações,
+  contrapressão, orçamento, filas cheias e foco durante preempção. Miri
+  passou nos 17 testes do dispatcher e nos 104 gráficos. Fuzzer final ASan:
+  177 745 sequências em 31 s, com ledger independente de close/unmap; primeira
+  passagem 176 012 em 31 s. Clippy workspace, kernel all-features, compositor
+  all-targets e novo fuzzer, build compositor no_std, fmt e diff-check passaram.
+  A CI inclui host/Miri/no_std e 15 s do fuzzer window_dispatch.
+- **PRs abertos:** codex/fase13-window-dispatch sobre a #254. O Claude já
+  incorporou #255 na #254, ainda fora de main. #235 está em main ce397e8;
+  #237, #239, #250, #253 e #254 continuam abertas à última consulta. Não
+  houve merges remotos pelo Codex; manter revisão/integração pelo Claude.
+- **Proteções de segurança alteradas:** sem unsafe, crates externos ou ABI
+  novos. Dependências internas kitty-gfx/kitty-syscall; o backend nativo tem
+  de impor Drop/close/unmap e não bloqueio, ainda só simulados nestes testes.
+  Não há acesso mutável público às sessões ou cena. InputOutcome.interrupted
+  obriga os futuros controlos confiáveis a cancelar o gesto.
+- **Bloqueado por / à espera do Claude:** revisão humana e integração das PRs;
+  #194, #211, #242 e #251 continuam abertas nas áreas correspondentes do núcleo.
+- **Próximo passo sugerido:** transação de desenho/apresentação ligada ao
+  DISPLAY real, conclusão de buffers e RELEASE/FRAME_DONE só após apresentar.
+  Contabilizar visibilidade real de geometria/UI: a marca de mutação da cena
+  não basta se o desenho se atrasar. Depois layout por destino, nomes/UI
+  completos, allocator/adaptadores nativos, INPUT e executável Ring 3 assinado.
+- **Avisos:** COMMIT fica pendente e só há vistas de leitura; sem apresentação
+  concluída nem ACKs prematuros. KEY.character é None até ligar layout. Este
+  crate exige allocator; tabela completa não cabe na pilha Ring 3 de 64 KiB.
+  Não é ainda desktop/compositor executável, nem validação em hardware ou
+  revisão de segurança completa. Meta 0–13 ativa, sem declarar fases a 100%.
