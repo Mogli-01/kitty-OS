@@ -9,6 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 kitty-gfx = { path = "../../userland/gfx" }
+kitty-ps2 = { path = "../../drivers/ps2" }
 libfuzzer-sys = "0.4"
 
 [workspace]
@@ -37,6 +38,20 @@ bench = false
 [[bin]]
 name = "keyboard_focus"
 path = "fuzz_targets/keyboard_focus.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pointer_capture"
+path = "fuzz_targets/pointer_capture.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "window_scene"
+path = "fuzz_targets/window_scene.rs"
 test = false
 doc = false
 bench = false

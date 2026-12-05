@@ -2,7 +2,8 @@
 
 use crate::{Damage, Error, Point, Rect};
 
-pub const MAX_WINDOWS: usize = 32;
+// D-077: at most 24 clients with four windows each.
+pub const MAX_WINDOWS: usize = 24 * 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Window {
