@@ -4597,3 +4597,55 @@ Formato:
   crate exige allocator; tabela completa não cabe na pilha Ring 3 de 64 KiB.
   Não é ainda desktop/compositor executável, nem validação em hardware ou
   revisão de segurança completa. Meta 0–13 ativa, sem declarar fases a 100%.
+
+### [2026-12-05] — CODEX (conclusão transacional dos buffers)
+
+- **Feito:** present_with dá uma Frame imutável a código confiável do
+  compositor. buffer(target) seleciona a submissão seguinte, ou a imagem
+  atual sem inventar uma submissão. Metadados/displayed não selecionam.
+  Não há recibo público nem conclusão separada que possa sobreviver ao
+  quadro. Só o Ok depois de apresentar permite consumir as selecionadas,
+  com RELEASE do slot anterior antes de FRAME_DONE e clock final confiável.
+  Seleção repetida é idempotente; sem slot anterior ou com atualização do
+  mesmo slot não há RELEASE. Janelas ignoradas e segunda submissão inicial
+  conservam o dano. Sem alocação por apresentação ou leitura de pedidos
+  entre seleção/conclusão.
+- **Falhas:** erro do backend conserva buffers, mapeamentos e eventos
+  anteriores e invalida o ecrã completo para redesenhar na tentativa
+  seguinte. Não desfaz uma cópia física parcial. Falha/regressão do clock
+  final fecha os recursos sem inventar timestamp/ACK. O dano novo de
+  disconnect não é apagado. O contrato de confiança do callback e de
+  leitura concorrente da memória tem de ser imposto pelo backend nativo.
+- **Validação:** 483 testes do workspace; 27 testes do compositor passam em
+  Miri, incluindo dez regressões da apresentação. Um ensaio copia pixels
+  reais com Canvas/DoubleBuffer no host e só depois confirma o quadro;
+  outros cobrem slots iniciais, RELEASE/FRAME_DONE, falha após seleção,
+  gerações antigas, seleção parcial, clock final, dano e eventos anteriores
+  pendentes. Fuzzer ASan: 164 800 sequências em 31 s, com ledger de recursos
+  e oracle independente para adoção/rollback e ACKs depois de apresentação.
+  Clippy workspace/kernel all-features/compositor all-targets/fuzzer, build
+  no_std release, fmt e diff-check passaram. A CI do #256 já cobre os
+  mesmos testes/fuzzer, sem precisar de novas dependências ou jobs.
+- **PRs abertos:** codex/fase13-frame-completion sobre #256. O #256 terminou
+  os 21 checks verdes e continua aberto para o Claude. Sem merges remotos
+  pelo Codex. O roadmap distingue agora o dispatcher das ligações nativas
+  ainda pendentes.
+- **Proteções de segurança alteradas:** sem unsafe, crates, permissões ou
+  ABI novos. A posse exclusiva do servidor impede trocar clientes, gerações
+  ou buffers durante o callback. Um cliente não pode fornecer o callback.
+  A confirmação depende do futuro backend nativo devolver Ok só depois
+  de concluir DISPLAY; esta API não certifica hardware por si própria.
+- **Bloqueado por / à espera do Claude:** #257 pede o contrato de texto
+  D-077: acento + X produz dois escalares (´x), mas KEY.char só transporta
+  um. Não descartar caracteres nem inventar pressões físicas. #194, #211,
+  #242 e #251 continuam abertas. Revisão humana/integração da pilha pendentes.
+- **Próximo passo sugerido:** carimbar a visibilidade real de geometria/UI
+  após apresentação e impedir cliques em alterações que ainda não foram
+  mostradas. Depois renderer de nomes/UI confiáveis, leituras MEMORY
+  definidas perante escritor concorrente, adaptadores INPUT/DISPLAY e
+  allocator. Ligar o contrato de texto do #257 e executar compositor
+  assinado em Ring 3, BIOS/UEFI.
+- **Avisos:** callback e testes host não são ainda DISPLAY nativo, desktop
+  utilizável, validação física ou revisão completa de segurança. A marca
+  de mutação de metadados não basta para os 500 ms se o desenho se atrasar;
+  esta integração é obrigatória antes do executável. Meta 0–13 ativa.
