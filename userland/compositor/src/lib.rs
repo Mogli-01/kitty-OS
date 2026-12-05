@@ -20,6 +20,7 @@ mod dispatch;
 mod events;
 mod presentation;
 pub use presentation::{Frame, PresentError, PresentReport};
+pub mod render;
 
 pub const ROUND_BUDGET: usize = 16;
 /// Own the handle and close it on every rejected/unmapped path. A successful

@@ -1,5 +1,6 @@
 extern crate std;
 mod presentation;
+mod render;
 mod visibility;
 use super::*;
 use kitty_gfx::window_protocol::{BufferSlot, DamageRects, Request, decode_event, encode_request};
@@ -18,6 +19,8 @@ struct Memory {
     info: Result<HandleInfo, Error>,
     size: Result<u64, Error>,
     fail_map: bool,
+    read_limit: Option<usize>,
+    color: Rc<Cell<[u8; 4]>>,
 }
 impl Drop for Memory {
     fn drop(&mut self) {
@@ -122,6 +125,8 @@ fn memory(id: u32, log: &Log) -> Memory {
         }),
         size: Ok(4096),
         fail_map: false,
+        read_limit: None,
+        color: Rc::new(Cell::new([0, 0, 0, 255])),
     }
 }
 fn packet(w: &Rc<RefCell<Wire>>, body: Request<'_>, serial: u32, handles: [Option<Memory>; 8]) {

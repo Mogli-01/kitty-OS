@@ -273,3 +273,28 @@ pixels e processar também dano/foco/UI mesmo sem COMMIT. Esta obrigação e as
 leituras concorrentes MEMORY ainda não estão validadas em Ring 3. Rendering,
 layout, adaptadores nativos e revisão completa da Fase 13 continuam pendentes.
 Sem unsafe ou dependências externas novas.
+
+## Renderer privado e identidade visual (Fase 13, CODEX)
+
+SceneRenderer copia pixels para blocos privados de até 512 B antes de
+compor; não usa uma slice imutável das páginas que o cliente pode escrever.
+A geometria vem da cena, não dos pixels, e o tamanho MEMORY foi verificado
+pelo servidor. O backend nativo de PixelSource ainda tem de impor leitura
+definida/limites e a posse da mapping. Read { target, error } permite ao
+dono isolar o cliente com erro sem confundir outra geração/identidade.
+
+Nomes confiáveis usam aliases Unicode, largura completa verificada e estilo
+próprio, sem corte/substituição. Títulos são recortados ao espaço restante e
+podem usar `?` num glifo ausente, para não bloquear o serviço. A barra opaca
+é desenhada depois das janelas; conteúdo só ocupa a geometria correspondente.
+A cache de índices é fixa e construída numa passagem da fonte confiável,
+evita procuras de tabela no caminho de desenho e conserva o primeiro alias.
+
+O backbuffer tem alocação falível limitada a 64 MiB, sem alocação por quadro
+no renderer. Uma cache nova/inválida exige redesenho e cópia completos; as
+regiões efetivas acompanham a superfície emprestada. Imagem parcialmente
+escrita por erro não é exposta como completa. Só depois de copiar para
+DISPLAY o callback pode confirmar o quadro. Fontes dos testes são sintéticas
+e a cópia é no host, sem certificação de hardware. UI ativa devolve
+TrustedUiRequired em vez de confirmar um overlay inexistente. Controlos/UI,
+cursor, recursos reais/TrueType e backends nativos continuam pendentes.

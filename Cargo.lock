@@ -25,6 +25,7 @@ name = "kitty-compositor"
 version = "0.1.0"
 dependencies = [
  "kitty-gfx",
+ "kitty-ps2",
  "kitty-syscall",
 ]
 

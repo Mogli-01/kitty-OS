@@ -233,6 +233,12 @@ impl WindowScene {
     pub fn damage(&self) -> &Damage {
         &self.damage
     }
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.bar.width, self.bar.height + self.workspace.height)
+    }
+    pub fn top_bar(&self) -> Rect {
+        self.bar
+    }
     pub fn damage_mut(&mut self) -> &mut Damage {
         &mut self.damage
     }

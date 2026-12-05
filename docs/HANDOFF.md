@@ -4701,3 +4701,59 @@ Formato:
 - **Avisos:** o callback nativo tem de devolver Ok só depois dos pixels; esta
   biblioteca e os testes host/Miri/fuzz não provam essa integração de hardware.
   Ainda não há desktop/compositor nativo utilizável nem fases antigas a 100%.
+
+### [2026-12-05] — CODEX (renderer da cena e cópias privadas de pixels)
+
+- **Feito:** SceneRenderer compõe fundo, conteúdo alfa, decorações, nomes
+  confiáveis e barra de foco na paleta kitty, com backbuffer BGRA privado.
+  PixelSource copia para blocos privados de até 512 B, com erro atribuído
+  ao WindowTarget. Sem slices imutáveis sobre páginas escritas pelo cliente.
+  Geometria vem da cena, bytes MEMORY só são cores. Barra é desenhada no
+  fim, e conteúdo/título não entram no badge do nome confiável.
+- **Fonte:** PSF2 Unicode, medição por escalares e nomes completos, sem
+  corte/substituição. Usar label_width na admissão e reverificar antes de
+  desenhar. Títulos são recortados e podem usar ? se faltar um glifo. A
+  fonte tem de fornecer ?. Cache fixa de 128 índices (512 B), construída
+  numa passagem dos aliases, conserva a primeira entrada e não interpreta
+  sequências como aliases escalares. Psf2Font expõe glyph_index_for_char e
+  unicode_aliases; TEXT_ACCENTS partilha o charset com o protocolo.
+- **Dano/erros:** renderização só recompõe as zonas alteradas; primeira
+  imagem/cache inválida recompõe tudo. RenderedFrame empresta superfície
+  e regiões efetivas: copiar ESSAS regiões, não apenas Frame.damage, antes
+  de devolver Ok ao present_with. Cache parcialmente escrita não é exposta
+  como completa (NotRendered). Não há alocação por quadro dentro do renderer;
+  alocação única falível até 64 MiB. Submissões ocultas/no-op podem ser
+  adotadas como imagem atual para futura exposição. Native DISPLAY ausente.
+- **Validação:** 510 testes do workspace neste ramo baseado na #259; Miri
+  final nos 45 testes do compositor (156,91 s) e 113 gráficos (24,44 s).
+  Dezasseis regressões novas cobrem nomes Unicode reais na fixture,
+  cobertura do charset/cache, título cortado/fallback, dimensões, alfa entre
+  clientes, recorte/dano, nome/barra protegidos, leitura falhada sem cópia
+  parcial/ACK, atribuição ao cliente, cache nova/recuperada, no-op e recusa
+  de certificar UI não implementada. As fontes são sintéticas de teste,
+  com glifos distinguíveis, não um recurso de produto. ASan final: servidor
+  com renderer e display simulado 70 156 em 31 s; PSF2/aliases 824 481 em
+  21 s. Clippy workspace/kernel all-features/gfx-compositor all-targets/fuzz,
+  builds no_std, fmt e diff-check passaram. A CI também faz Clippy do psf2.
+- **PRs abertos:** codex/fase13-scene-renderer sobre #259. #259 terminou os
+  21 checks verdes; #256/#258 já estavam verdes. Não houve merges remotos
+  pelo Codex; deixar a pilha para revisão/integração pelo Claude.
+- **Proteções de segurança alteradas:** sem unsafe, crates externos, direitos
+  ou ABI novos. kitty-ps2 é só dependência interna de testes para ativar SAK
+  com códigos físicos nomeados. Fonte vem de configuração confiável; novo
+  nome sem glyph/largura falha antes de desenhar. Um título ausente na fonte
+  não prende o serviço. Renderização não é confirmação de hardware.
+- **Bloqueado por / à espera do Claude:** revisão humana/integração; #257
+  (texto D-077 com múltiplos escalares), #194, #211, #242 e #251 continuam
+  abertas. Meta 0–13 ativa, sem declarar fases antigas a 100%.
+- **Próximo passo sugerido:** UI confiável/SAK e controlos, cursor e recursos
+  reais de fontes/TrueType; adaptadores MEMORY/INPUT/DISPLAY e allocator;
+  compositor assinado Ring 3, BIOS/UEFI/hardware e revisão de segurança.
+  UI deve conservar hitboxes/identidades da ÚLTIMA imagem apresentada, sem
+  usar a lista viva de janelas modificada por pedidos de fundo para ativar
+  uma linha ainda não redesenhada. Validar gerações antes de aplicar ações.
+- **Avisos:** UI ativa devolve TrustedUiRequired: a base não pode certificar
+  um overlay que não desenha. Cursor ainda sem ligação ao renderer. O
+  backend nativo tem de impor leitura concorrente definida, posse/revogação
+  e finalização da cópia DISPLAY antes do Ok. Testes são host/Miri/fuzz;
+  ainda não há desktop nativo utilizável nem certificação física.
