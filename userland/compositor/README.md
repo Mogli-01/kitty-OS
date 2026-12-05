@@ -65,8 +65,23 @@ do clock final fecha os recursos sem inventar timestamp nem novos ACKs.
 A API não impõe sozinha que um backend cumpra a sua confirmação; os testes
 usam backends simulados e um ensaio de DoubleBuffer real **no host**.
 
-Continuam pendentes o renderer nativo, a visibilidade real da geometria/UI
-antes de admitir cliques, layout por destino (#257; KEY.character fica None),
+A cena distingue geometria alterada de geometria apresentada. O sucesso do
+callback, seguido do clock final, confirma presented e inicia os 500 ms das
+janelas que mudaram. Janelas inalteradas conservam a marca anterior. Até ao
+quadro que mostra um novo foco/UI, o teclado só atualiza estado físico e
+SAK, e o rato mantém o gesto mudo. O overlay ainda não mostrado não pode ser
+selecionado/fechado. Pedidos de fundo sem troca de foco não engolem teclas.
+Uma janela ainda não apresentada também não recebe hover/clicks. Captura de
+aplicação inválida fica muda; um arrasto confiável já iniciado pode continuar
+na mesma decoração, sem ativar outro controlo.
+
+O ciclo nativo tem de servir dano de cena e input_awaiting_presentation,
+mesmo se has_pending_frames for false: a primeira decoração, foco/UI e
+barra também precisam de um quadro, mesmo sem COMMIT. Um Ok prematuro do
+backend continua a quebrar esse contrato, pelo que a integração nativa tem
+de o validar. Erro de desenho não confirma visibilidade.
+
+Continuam pendentes o renderer nativo, layout por destino (#257; KEY.character fica None),
 fonte/nomes completos, controlos confiáveis, adaptadores nativos, allocator
 de userland e ensaio assinado em Ring 3. O backend MEMORY tem de fornecer
 leituras definidas sob escrita concorrente da aplicação, sem fabricar uma

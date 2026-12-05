@@ -65,6 +65,7 @@ pub enum SceneError {
     ResizeUnsupported,
     TimeWentBackwards,
     FutureInput,
+    PresentationPending,
     Input(InputError),
     Pointer(PointerError),
     Graphics(Error),
@@ -88,7 +89,7 @@ fn client_id(counter: &AtomicU64) -> Result<ClientId, SceneError> {
         .map(ClientId)
         .map_err(|_| SceneError::IdentityExhausted)
 }
-/// Fixed storage, about 7 KiB; retain in compositor-owned static/heap storage.
+/// Fixed storage; retain in compositor-owned static/heap storage.
 /// Client IDs are minted here; use the ID bound to the authenticated channel,
 /// never a wire field. Window IDs come from that client's ClientSession.
 /// Register session buffers before insert, rolling them back on rejection.
@@ -106,6 +107,7 @@ pub struct WindowScene {
     now: u64,
     last_input: Option<u64>,
     focus_at: Option<u64>,
+    input_awaiting_presentation: bool,
     saved_focus: Option<WindowTarget>,
 }
 impl WindowScene {
@@ -128,6 +130,7 @@ impl WindowScene {
             },
             geometry,
             changed_at_ns: 0,
+            presented: false,
         };
         let mut damage = Damage::new(width, height).map_err(SceneError::Graphics)?;
         damage.invalidate_all();
@@ -156,6 +159,7 @@ impl WindowScene {
             now: 0,
             last_input: None,
             focus_at: None,
+            input_awaiting_presentation: true,
             saved_focus: None,
         })
     }
@@ -168,6 +172,28 @@ impl WindowScene {
         }
         self.now = now;
         Ok(())
+    }
+    /// Confirm only after the trusted presenter completed the scene/damage.
+    /// Unchanged windows keep their old click-guard timestamp. Selection of
+    /// pixel buffers is independent: occluded geometry is still part of the
+    /// scene, and a later uncover will require another presentation.
+    pub fn presented(&mut self, now: u64) -> Result<(), SceneError> {
+        self.time(now)?;
+        for window in &mut self.windows[..self.len] {
+            if !window.presented {
+                window.presented = true;
+                window.changed_at_ns = now;
+            }
+        }
+        if self.input_awaiting_presentation {
+            self.focus_at = Some(now);
+        }
+        self.input_awaiting_presentation = false;
+        self.now = now;
+        Ok(())
+    }
+    pub fn input_awaiting_presentation(&self) -> bool {
+        self.input_awaiting_presentation
     }
     pub fn register_client(&mut self) -> Result<ClientId, SceneError> {
         let slot = self
@@ -249,6 +275,7 @@ impl WindowScene {
             target,
             geometry,
             changed_at_ns: now,
+            presented: false,
         };
         self.attention[index] = !focus;
         self.len += 1;
@@ -292,6 +319,7 @@ impl WindowScene {
             self.damage.record(geometry.frame());
             self.windows[index].geometry = geometry;
             self.windows[index].changed_at_ns = now;
+            self.windows[index].presented = false;
         }
         Ok(SceneUpdate::default())
     }
@@ -331,12 +359,13 @@ impl WindowScene {
         if code >= 256 {
             return Err(SceneError::Input(InputError::CodeOutOfRange));
         }
-        let route = if self.focus_at.is_some_and(|at| time_ns <= at) {
-            self.keyboard.push_before_focus(code, state)
-        } else {
-            self.keyboard.push(code, state)
-        }
-        .map_err(SceneError::Input)?;
+        let route =
+            if self.input_awaiting_presentation || self.focus_at.is_some_and(|at| time_ns <= at) {
+                self.keyboard.push_before_focus(code, state)
+            } else {
+                self.keyboard.push(code, state)
+            }
+            .map_err(SceneError::Input)?;
         self.now = now;
         self.last_input = Some(time_ns);
         let mut out = SceneUpdate::default();
@@ -360,6 +389,7 @@ impl WindowScene {
                 out.leave = self.pointer.cancel().leave;
                 out.lost = previous;
                 self.focus_at = Some(now);
+                self.input_awaiting_presentation = true;
                 let selected = if self.len == 0 {
                     None
                 } else {
@@ -374,6 +404,7 @@ impl WindowScene {
             KeyRoute::SecureAttention { previous } => {
                 self.saved_focus = previous;
                 self.focus_at = Some(now);
+                self.input_awaiting_presentation = true;
                 out.leave = self.pointer.cancel().leave;
                 out.lost = previous;
                 out.trusted_ui_changed = Some(true);
@@ -385,7 +416,8 @@ impl WindowScene {
     pub fn pointer(&mut self, sample: PointerSample, now: u64) -> Result<SceneUpdate, SceneError> {
         self.input_time(sample.time_ns, now)?;
         let mut out = SceneUpdate::default();
-        if self.focus_at.is_some_and(|at| sample.time_ns <= at) {
+        if self.input_awaiting_presentation || self.focus_at.is_some_and(|at| sample.time_ns <= at)
+        {
             out.leave = self.pointer.lost().leave;
         }
         let routed = self
@@ -415,6 +447,7 @@ impl WindowScene {
         self.now = now;
         self.last_input = None;
         self.focus_at = Some(now);
+        self.input_awaiting_presentation = true;
         self.damage.record(self.bar);
         if let Some(old) = change.previous {
             self.decor_damage(old);
@@ -434,6 +467,9 @@ impl WindowScene {
         if !self.trusted_ui_active() {
             return Err(SceneError::Input(InputError::TrustedUiInactive));
         }
+        if self.input_awaiting_presentation {
+            return Err(SceneError::PresentationPending);
+        }
         let target = match choice {
             UiChoice::Restore => self.saved_focus,
             UiChoice::Select(target) => target,
@@ -452,9 +488,16 @@ impl WindowScene {
         };
         self.now = now;
         self.focus_at = Some(now);
+        self.input_awaiting_presentation = true;
         self.saved_focus = None;
         if let Some(target) = target {
             self.raise(target, now, false);
+        }
+        // Removing the overlay uncovers the application scene, including
+        // background windows that did not move while the overlay was open.
+        for window in &mut self.windows[..self.len] {
+            window.presented = false;
+            window.changed_at_ns = now;
         }
         self.damage.invalidate_all();
         out.lost = None;
@@ -511,6 +554,7 @@ impl WindowScene {
         out.lost = out.lost.or(old);
         out.gained = target;
         self.focus_at = Some(now);
+        self.input_awaiting_presentation = true;
         if let Some(old) = old {
             self.decor_damage(old);
         }
@@ -533,6 +577,7 @@ impl WindowScene {
             self.attention[self.len - 1] = false;
             if !click {
                 self.windows[self.len - 1].changed_at_ns = now;
+                self.windows[self.len - 1].presented = false;
             }
             self.decor_damage(target);
         }
@@ -541,6 +586,7 @@ impl WindowScene {
         for w in &mut self.windows[..index] {
             if w.geometry.frame().intersection(bounds).is_some() {
                 w.changed_at_ns = now;
+                w.presented = false;
             }
         }
     }

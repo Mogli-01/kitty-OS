@@ -2127,3 +2127,27 @@ concorrente de MEMORY têm de ser impostas pelos adaptadores nativos; esta
 API e os ensaios host/Miri/fuzz não substituem o renderer/DISPLAY em Ring 3.
 Carimbar visibilidade real e bloquear input até a UI aparecer permanece
 obrigatório antes do executável. Texto com múltiplos escalares aguarda #257.
+
+### D-171 — Visibilidade confirmada e espera de input por quadro (2026-12-05, CODEX)
+
+Um timestamp de mutação não prova que os pixels chegaram ao ecrã. Com
+preempção/desenho atrasado, a guarda de 500 ms podia expirar antes de a
+janela aparecer e KEY podia ir para um foco ainda invisível. PointerWindow
+passa a ter presented=false até o apresentador confiável concluir a cena.
+WindowScene::presented carimba apenas janelas alteradas e sela a fronteira
+global de foco/UI, incluindo a SAK e perda de input. Até lá, só se atualiza
+estado físico/quarentena/SAK e cursor/máscaras, sem input de app ou controlos
+confiáveis. A UI ainda não apresentada não pode ser selecionada/fechada.
+
+A confirmação acontece depois do Ok e do clock final de present_with, antes
+de limpar dano e enfileirar ACKs. Uma alteração nova durante ACKs não fica
+certificada por esse quadro. Fundo sem troca de foco não bloqueia teclas de
+outro cliente, e quadros sem mudanças não prolongam a guarda. O primeiro
+clique de foco conserva a exceção à subida programática; a captura muda
+impede herdar o gesto. Captura de app com geometria pendente é cancelada;
+um arrasto confiável já iniciado pode continuar na mesma decoração, sem
+ativação adicional. Fechar o overlay expõe toda a cena de aplicações e
+rearma a guarda também das janelas de fundo que ficaram imóveis. As fixtures antigas apresentam explicitamente, sem
+modo permissivo. Sem unsafe, dependências ou ABI novos. A implementação
+nativa tem de cumprir o Ok após os pixels e servir dano/UI mesmo sem COMMIT;
+essa validação de hardware permanece pendente.

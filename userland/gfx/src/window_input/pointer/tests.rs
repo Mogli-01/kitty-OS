@@ -10,6 +10,7 @@ fn window(target: u32, x: i32, y: i32) -> PointerWindow<u32> {
             .place_window((100, 100), Point { x, y }, 0)
             .unwrap(),
         changed_at_ns: 0,
+        presented: true,
     }
 }
 fn sample(x: i32, y: i32, buttons: u32, time_ns: u64) -> PointerSample {
@@ -59,6 +60,7 @@ fn recent_and_future_windows_swallow_click_drag_and_release_without_fallthrough(
             window(1, 20, 40),
             PointerWindow {
                 changed_at_ns: changed,
+                presented: true,
                 ..window(2, 20, 40)
             },
         ];
@@ -90,6 +92,7 @@ fn recent_and_future_windows_swallow_click_drag_and_release_without_fallthrough(
     let mut r = router();
     let windows = [PointerWindow {
         changed_at_ns: OLD - CLICK_GUARD_NS,
+        presented: true,
         ..window(1, 20, 40)
     }];
     let out = r
@@ -249,6 +252,7 @@ fn trusted_controls_capture_their_own_sequence_and_recent_extra_clicks_are_muted
             .unwrap();
         let windows = [PointerWindow {
             changed_at_ns: OLD,
+            presented: true,
             ..window(1, 20, 40)
         }];
         let out = r
