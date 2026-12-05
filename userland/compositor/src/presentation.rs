@@ -24,9 +24,13 @@ pub struct PresentReport {
 pub struct Frame<'a, C: ClientChannel> {
     server: &'a WindowServer<C>,
     selected: [Cell<bool>; MAX_WINDOWS],
+    pub(crate) ui_layout: Cell<Option<trusted_ui::Layout>>,
 }
 
 impl<C: ClientChannel> Frame<'_, C> {
+    pub(crate) fn chooser(&self) -> &trusted_ui::Chooser {
+        &self.server.ui
+    }
     pub fn scene(&self) -> &WindowScene {
         &self.server.scene
     }
@@ -84,15 +88,21 @@ impl<C: ClientChannel> WindowServer<C> {
         for (slot, window) in targets.iter_mut().zip(self.scene.windows()) {
             *slot = Some(window.metadata.target);
         }
-        let (result, selected) = {
+        let (result, selected, ui_layout) = {
             let frame = Frame {
                 server: self,
                 selected: core::array::from_fn(|_| Cell::new(false)),
+                ui_layout: Cell::new(None),
             };
             let result = present(&frame);
-            (result, frame.selected.map(Cell::into_inner))
+            (
+                result,
+                frame.selected.map(Cell::into_inner),
+                frame.ui_layout.get(),
+            )
         };
         if let Err(error) = result {
+            self.ui.invalidate();
             self.scene.damage_mut().invalidate_all();
             return Err(PresentError::Backend(error));
         }
@@ -103,6 +113,7 @@ impl<C: ClientChannel> WindowServer<C> {
             self.shutdown();
             return Err(PresentError::Service(ServiceError::Scene(error)));
         }
+        self.ui.presented(ui_layout, now);
         let before = self.clients.len();
         let mut report = PresentReport::default();
         self.scene.damage_mut().clear();
@@ -161,6 +172,9 @@ impl<C: ClientChannel> WindowServer<C> {
     }
 
     pub(super) fn record_pending_damage(&mut self, target: WindowTarget) -> Result<(), SceneError> {
+        if self.scene.trusted_ui_active() {
+            return Ok(());
+        }
         let index = self.index(target.client).ok_or(SceneError::UnknownClient)?;
         let content = self
             .scene

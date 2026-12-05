@@ -500,6 +500,7 @@ fuzz_target!(|data: &[u8]| {
                 let front = display.get_or_insert_with(|| vec![0; 96 * 64 * 4]);
                 let mut reference =
                     SceneRenderer::new(Psf2Font::parse(&FONT).unwrap(), 96, 64).unwrap();
+                let hidden = server.scene().trusted_ui_active();
                 let before: Vec<_> = server
                     .scene()
                     .windows()
@@ -553,14 +554,27 @@ fuzz_target!(|data: &[u8]| {
                         report.adopted,
                         before
                             .iter()
-                            .filter(|(_, pending, _)| pending.is_some())
+                            .filter(|(_, pending, _)| !hidden && pending.is_some())
                             .count()
                     );
+                    if hidden {
+                        assert!(!server.needs_presentation(painter));
+                    }
                     for (target, pending, displayed) in before {
                         assert_eq!(
                             server.displayed(target).map(|m| m.0.id),
-                            pending.or(displayed)
+                            if hidden {
+                                displayed
+                            } else {
+                                pending.or(displayed)
+                            }
                         );
+                        if hidden {
+                            assert_eq!(
+                                server.pending_frame(target).map(|f| f.mapping.0.id),
+                                pending
+                            );
+                        }
                         if let Some(i) = ids.iter().position(|id| *id == Some(target.client)) {
                             let mut w = wires[i].borrow_mut();
                             if !w.confirmed.contains(&target.window) {

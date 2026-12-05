@@ -65,6 +65,11 @@ impl<C: ClientChannel> WindowServer<C> {
         Ok(false)
     }
     pub(super) fn emit(&mut self, update: SceneUpdate, now: u64) -> Result<bool, ServiceError> {
+        match update.trusted_ui_changed {
+            Some(true) => self.ui.open(&self.scene),
+            Some(false) => self.ui = trusted_ui::Chooser::new(),
+            None => {}
+        }
         let mut changed = false;
         if let Some(t) = update.leave {
             changed |= self.queue(t, Event::PointerLeave { window: t.window }, false, now)?;

@@ -3,9 +3,8 @@
 `render::SceneRenderer` compõe a cena D-077 num backbuffer privado BGRA8888.
 Desenha fundo, conteúdo com alfa, decorações, nomes confiáveis e barra de
 foco com a paleta kitty e cursor próprio acima dessas camadas.
-Ainda não desenha a UI da SAK; ao
-receber uma cena com UI confiável ativa devolve `TrustedUiRequired`, para
-não certificar uma UI que não foi mostrada.
+Na SAK desenha um seletor opaco de janelas sem ler buffers de aplicações.
+Controlos e limites estão em [TRUSTED_UI.md](TRUSTED_UI.md).
 
 ## Fonte e nomes
 
@@ -61,9 +60,10 @@ no primeiro sample aceite e desaparece em `lost`, até ao próximo sample.
 Eventos recusados não alteram essa posição.
 
 `SceneRenderer::needs_render(scene)` inclui cache inválida, dano da cena e
-mudança de posição/visibilidade do cursor. O ciclo deve apresentar quando
-esse método **ou** `WindowServer::has_pending_frames()` forem verdadeiros:
-um COMMIT sem dano também precisa de conclusão. Não depender apenas de
+mudança de posição/visibilidade do cursor. O ciclo deve usar
+`WindowServer::needs_presentation(&renderer)`, que inclui COMMIT sem dano
+fora da UI, mas não gira continuamente por buffers ocultos na SAK.
+Não depender apenas de
 `scene.damage()`, pois o movimento do cursor não altera conteúdo da cena.
 Consultar após INPUT e entre rondas limitadas de pedidos; não há ciclo nativo
 neste PR.
@@ -85,9 +85,6 @@ não é apresentação. Uma falha impede novos ACKs e a certificação de
 visibilidade. O backend real ainda tem de cumprir a cópia/finalização do
 framebuffer e a posse/revogação da lease; os testes copiam buffers no host.
 
-Faltam UI/gestos confiáveis, recursos de fonte reais,
+Faltam navegação por teclado/atualização/fecho de aplicações na UI, recursos de fonte reais,
 adaptadores MEMORY/INPUT/DISPLAY e allocator, texto (#257), executável
-assinado Ring 3, hardware e revisão completa da Fase 13. Os controlos da
-futura UI devem usar o layout da última imagem apresentada, com identidades
-geracionais, em vez de hitboxes calculadas de uma lista viva alterada por
-pedidos de fundo antes de ser redesenhada.
+assinado Ring 3, hardware e revisão completa da Fase 13.

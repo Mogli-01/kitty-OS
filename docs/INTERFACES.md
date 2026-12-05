@@ -2088,12 +2088,10 @@ valor para verificar o viewport sem alterar a política.
 
 Dentro do callback, copiar RenderedFrame.surface nas RenderedFrame.regions
 para DISPLAY e só depois devolver Ok; renderização não certifica hardware.
-Uma cena com UI confiável ativa dá TrustedUiRequired: esta base não pode
-certificar um overlay ainda não implementado. UI/controlos, fontes
-reais, adaptação TrueType, MEMORY/INPUT/DISPLAY nativos e Ring 3 pendentes.
-A futura UI deve conservar hitboxes/identidades da última imagem apresentada,
-sem usar uma lista viva alterada por pedidos de fundo para ativar controlos
-que ainda não apareceram. Os testes usam fontes sintéticas e display no host.
+Uma cena com UI confiável ativa desenha o seletor opaco D-174, sem ler/adotar
+buffers de aplicações. Fontes reais, adaptação TrueType, navegação de teclado/
+fecho de aplicações na UI, MEMORY/INPUT/DISPLAY nativos e Ring 3 pendentes.
+Os testes usam fontes sintéticas e display no host.
 
 **Cursor da cena** (D-173, CODEX): `WindowScene::pointer_position() ->
 Option<Point>` é só de leitura: None no arranque/perda de input, Some com a
@@ -2103,15 +2101,38 @@ cliente D-077. SceneRenderer tem sprite original constante 16×16, hotspot
 recompõem limites antigos/novos sem rasto; regiões locais preservam o
 alinhamento usando `kitty_gfx::Cursor::{bounds,draw_in_local}`.
 
-O ciclo apresenta quando `renderer.needs_render(server.scene())` ou
-`server.has_pending_frames()` forem verdadeiros. O primeiro inclui cache
-inválida, dano da cena e cursor; o segundo inclui COMMIT sem dano. Cursor
+O ciclo usa `server.needs_presentation(&renderer)`: inclui cache inválida,
+dano e cursor, e COMMIT sem dano quando a UI não oculta as aplicações. Cursor
 não suja `scene.damage()`: as regiões efetivas do RenderedFrame incluem o
 seu dano próprio. Copiar sempre essas regiões. Não alternar apresentadores
 que limpam o dano mantendo uma cache antiga: recriar o renderer nesse caso.
 Falha de cópia DISPLAY invalida toda a cena no servidor antes da tentativa
 seguinte. Sem ABI, unsafe ou alocação por movimento/quadro novos; não há
 certificação do cursor no DISPLAY nativo.
+
+**Seletor SAK com rato** (D-174, CODEX): a abertura congela até 96
+WindowTarget por ordem topo→fundo. Remover uma janela mantém uma linha
+desativada; criar outra não altera a posição nem a identidade desse controlo.
+Reabrir atualiza a lista. Nomes vêm do init, completos; títulos ficam noutra
+linha e podem ser omitidos quando só cabe o nome. Viewport >=92 pixels de
+largura, 15 pixels de cabeçalho/rodapé e espaço para ao menos um nome completo.
+Voltar restaura o foco anterior válido, < e > paginam, linha escolhe janela.
+
+O renderer nunca chama Frame.buffer/PixelSource durante a UI. Buffers
+pendentes conservam-se sem ACK; não se repõe o seu dano enquanto ocultos,
+para não provocar redesenho infinito. A UI recompõe o ecrã completo. O
+layout candidato vive apenas no Frame, sem recibo público. present_with
+publica-o só após Ok e clock final; falha ou callback sem candidato desativa
+os controlos. A próxima pintura real pode reativá-los.
+
+Hit-test usa o layout confirmado, com identidade reverificada antes da ação.
+Nova página/layout exige pintura e rejeita eventos <= à fronteira temporal;
+repintar o mesmo layout conserva captura/tempo. Só um clique esquerdo após
+neutralidade, solto no mesmo controlo, ativa. Botões adicionais, input
+perdido e falha de apresentação cancelam a captura. Não há ação D-077 de
+cliente para injetar estes controlos. Teclado, refresh explícito e
+CLOSE_REQUEST na UI continuam por ligar. Sem unsafe, ABI ou alocação por
+evento/quadro/página novos; DISPLAY nativo e hardware por validar.
 
 **Pré-requisitos do kernel** (CLAUDE, antes do compositor final):
 - **esperar em vários objetos:** o compositor dorme até haver input **ou** uma mensagem de qualquer cliente;
