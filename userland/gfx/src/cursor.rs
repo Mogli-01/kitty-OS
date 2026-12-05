@@ -58,6 +58,15 @@ impl<'a> Cursor<'a> {
     /// Composites the sprite only where it intersects a freshly redrawn region.
     /// Use the same screen coordinates for movement, damage and the canvas.
     pub fn draw_in(&self, canvas: &mut Canvas<'_>, region: Rect) {
+        self.draw_at(canvas, region, Point { x: 0, y: 0 });
+    }
+
+    /// Like draw_in, but canvas (0, 0) represents region.origin on screen.
+    pub fn draw_in_local(&self, canvas: &mut Canvas<'_>, region: Rect) {
+        self.draw_at(canvas, region, region.origin);
+    }
+
+    fn draw_at(&self, canvas: &mut Canvas<'_>, region: Rect, origin: Point) {
         let bounds = self.bounds();
         let Some(visible) = bounds.intersection(region) else {
             return;
@@ -72,11 +81,15 @@ impl<'a> Cursor<'a> {
                 width: visible.width,
                 height: visible.height,
             },
-            visible.origin,
+            Point {
+                x: visible.origin.x.saturating_sub(origin.x),
+                y: visible.origin.y.saturating_sub(origin.y),
+            },
         );
     }
 
-    fn bounds(&self) -> Rect {
+    /// Unclipped screen bounds, including any pixels outside the display.
+    pub fn bounds(&self) -> Rect {
         Rect {
             origin: Point {
                 x: self.position.x - self.hotspot.x,
