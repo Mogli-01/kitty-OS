@@ -6,6 +6,8 @@ use crate::{
 use kitty_gfx::{Canvas, Color, Surface, font::Psf2Font};
 use kitty_ps2::KeyCode as K;
 
+mod cursor;
+
 const WIDTH: u32 = 96;
 const HEIGHT: u32 = 64;
 const PITCH: usize = WIDTH as usize * 4;

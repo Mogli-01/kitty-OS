@@ -2089,11 +2089,29 @@ valor para verificar o viewport sem alterar a política.
 Dentro do callback, copiar RenderedFrame.surface nas RenderedFrame.regions
 para DISPLAY e só depois devolver Ok; renderização não certifica hardware.
 Uma cena com UI confiável ativa dá TrustedUiRequired: esta base não pode
-certificar um overlay ainda não implementado. Cursor, UI/controlos, fontes
+certificar um overlay ainda não implementado. UI/controlos, fontes
 reais, adaptação TrueType, MEMORY/INPUT/DISPLAY nativos e Ring 3 pendentes.
 A futura UI deve conservar hitboxes/identidades da última imagem apresentada,
 sem usar uma lista viva alterada por pedidos de fundo para ativar controlos
 que ainda não apareceram. Os testes usam fontes sintéticas e display no host.
+
+**Cursor da cena** (D-173, CODEX): `WindowScene::pointer_position() ->
+Option<Point>` é só de leitura: None no arranque/perda de input, Some com a
+posição limitada do último PointerSample aceite. Não é uma propriedade de
+cliente D-077. SceneRenderer tem sprite original constante 16×16, hotspot
+(0,0), escala 1:1, desenhado acima das janelas e da barra. Movimento e perda
+recompõem limites antigos/novos sem rasto; regiões locais preservam o
+alinhamento usando `kitty_gfx::Cursor::{bounds,draw_in_local}`.
+
+O ciclo apresenta quando `renderer.needs_render(server.scene())` ou
+`server.has_pending_frames()` forem verdadeiros. O primeiro inclui cache
+inválida, dano da cena e cursor; o segundo inclui COMMIT sem dano. Cursor
+não suja `scene.damage()`: as regiões efetivas do RenderedFrame incluem o
+seu dano próprio. Copiar sempre essas regiões. Não alternar apresentadores
+que limpam o dano mantendo uma cache antiga: recriar o renderer nesse caso.
+Falha de cópia DISPLAY invalida toda a cena no servidor antes da tentativa
+seguinte. Sem ABI, unsafe ou alocação por movimento/quadro novos; não há
+certificação do cursor no DISPLAY nativo.
 
 **Pré-requisitos do kernel** (CLAUDE, antes do compositor final):
 - **esperar em vários objetos:** o compositor dorme até haver input **ou** uma mensagem de qualquer cliente;

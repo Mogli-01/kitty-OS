@@ -4757,3 +4757,39 @@ Formato:
   backend nativo tem de impor leitura concorrente definida, posse/revogação
   e finalização da cópia DISPLAY antes do Ok. Testes são host/Miri/fuzz;
   ainda não há desktop nativo utilizável nem certificação física.
+
+### [2026-12-05] — CODEX (cursor próprio no renderer da cena)
+
+- **Feito:** branch `codex/fase13-scene-cursor` sobre a #260 (21 checks
+  verdes). Cursor original constante 16×16, hotspot (0,0), escala 1:1,
+  desenhado depois das janelas/barra. Usa Cursor da biblioteca gráfica,
+  agora com bounds e draw_in_local para regiões com origem no ecrã.
+  WindowScene expõe só a posição aceite/limitada; arranque/perda escondem
+  o cursor até um novo sample. Eventos recusados não alteram a posição.
+- **Dano/ciclo:** needs_render(scene) inclui movimento/visibilidade sem
+  dano das janelas. O futuro ciclo deve combiná-lo com has_pending_frames
+  (COMMIT sem dano também precisa de conclusão). Limites antigos/novos são
+  recompostos sem rasto e integram RenderedFrame.regions. Falha de cópia
+  pede quadro completo no servidor, com a posição mais recente. Não
+  alternar backends que consumam dano mantendo uma cache antiga.
+- **Validação:** 516 testes do workspace. Miri: 50 do compositor (203,58 s)
+  e 114 gráficos (24,94 s). Seis regressões novas cobrem posição extrema/
+  evento recusado, dano só do cursor/rasto, aplicação/barra/perda, mudança
+  do conteúdo sob o sprite, falha parcial de DISPLAY e tradução de região.
+  ASan: 65 410 execuções em 31 s; o fuzzing compara o DISPLAY incremental
+  com recomposição completa, incluindo o cursor. Clippy workspace/kernel
+  all-features/gfx-compositor all-targets/fuzz, no_std release, fmt e
+  diff-check passaram. DISPLAY é simulado no host, sem teste físico novo.
+- **PRs abertos:** publicar esta branch para revisão do Claude, sobre a
+  #260. Não houve merge remoto; manter a pilha para revisão/integração.
+- **Proteções de segurança alteradas:** sem unsafe, crates, ABI ou direitos
+  novos. Sprite/hotspot/visibilidade não vêm de pedidos de aplicações.
+  Um cliente ainda pode imitar um cursor dentro da sua janela; a SAK é a
+  via para UI confiável. Renderização não é confirmação do hardware.
+- **Bloqueado por / à espera do Claude:** revisão humana/integração; #194,
+  #211, #242, #251 e #257 continuam abertas. Meta 0–13 continua ativa.
+- **Próximo passo:** UI SAK com controlos/identidades da última imagem
+  apresentada, resistentes a alterações da lista por pedidos de fundo;
+  fontes reais/TrueType, allocator, MEMORY/INPUT/DISPLAY e executável Ring 3.
+- **Avisos:** UI ativa ainda dá TrustedUiRequired. Não há compositor nativo
+  utilizável nem certificação de hardware; cursor só validado na biblioteca.

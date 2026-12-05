@@ -56,6 +56,25 @@ fn rejects_hotspots_outside_the_image() {
 }
 
 #[test]
+fn region_local_canvas_uses_screen_bounds_without_misaligning_sprite() {
+    let sprite = Surface::new(&[1, 2, 3, 255, 4, 5, 6, 255], 2, 1, 8).unwrap();
+    let mut cursor = Cursor::new(sprite, ZERO).unwrap();
+    let mut damage = Damage::new(40, 30).unwrap();
+    cursor.move_to(Point { x: 20, y: 10 }, &mut damage);
+    assert_eq!(cursor.bounds(), rect(20, 10, 2, 1));
+    let mut bytes = [0; 8];
+    let mut canvas = Canvas::new(&mut bytes, 2, 1, 8).unwrap();
+    cursor.draw_in_local(&mut canvas, rect(21, 10, 2, 1));
+    assert_eq!(canvas.as_surface().pixel(ZERO), Some(Color::rgb(6, 5, 4)));
+    assert_eq!(
+        canvas.as_surface().pixel(Point { x: 1, y: 0 }),
+        Some(Color::rgba(0, 0, 0, 0))
+    );
+    // An arbitrary region need not be representable as a canvas offset.
+    cursor.draw_in_local(&mut canvas, rect(i32::MIN, 0, u32::MAX, 30));
+}
+
+#[test]
 fn draws_only_inside_the_redrawn_region_and_keeps_sprite_alignment() {
     let pixels = [1, 2, 3, 255, 10, 20, 30, 255, 4, 5, 6, 255, 7, 8, 9, 255];
     let sprite = Surface::new(&pixels, 2, 2, 8).unwrap();
