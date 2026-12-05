@@ -1,5 +1,5 @@
 #![no_main]
-use kitty_compositor::{ClientChannel, MemoryHandle, WindowServer};
+use kitty_compositor::{ClientChannel, MemoryHandle, PresentError, WindowServer};
 use kitty_gfx::{
     Point,
     window_input::pointer::PointerSample,
@@ -96,6 +96,7 @@ struct Wire {
     rx: VecDeque<Packet>,
     send_error: Option<Error>,
     windows: Vec<u32>,
+    confirmed: Vec<u32>,
     closed: bool,
     sent: usize,
 }
@@ -144,7 +145,10 @@ impl ClientChannel for Channel {
             | Event::Pointer { window, .. }
             | Event::PointerLeave { window }
             | Event::Focus { window, .. } => assert!(w.windows.contains(&window)),
-            Event::FrameDone { .. } | Event::Release { .. } => panic!("No presentation occurred"),
+            Event::FrameDone { window, .. } | Event::Release { window, .. } => {
+                assert!(w.windows.contains(&window));
+                assert!(w.confirmed.contains(&window));
+            }
             _ => {}
         }
         w.sent += 1;
@@ -196,6 +200,35 @@ fuzz_target!(|data: &[u8]| {
     }
     poll(&mut server, &now);
     poll(&mut server, &now);
+    for w in &wires {
+        let window = w.borrow().windows[0];
+        let mut handles = core::array::from_fn(|_| None);
+        handles[0] = Some(Memory::new(&ledger, 0));
+        w.borrow_mut().rx.push_back(Packet {
+            bytes: request(
+                Request::AttachBuffer {
+                    window,
+                    slot: BufferSlot::First,
+                },
+                3,
+            ),
+            handles,
+            error: None,
+        });
+        w.borrow_mut().rx.push_back(Packet {
+            bytes: request(
+                Request::Commit {
+                    window,
+                    slot: BufferSlot::First,
+                    damage: DamageRects::from_slice(&[]),
+                },
+                4,
+            ),
+            handles: core::array::from_fn(|_| None),
+            error: None,
+        });
+    }
+    poll(&mut server, &now);
     for c in data.as_chunks::<16>().0.iter().take(512) {
         now.set(now.get() + u64::from(c[15]) * 10_000_000 + 1);
         let i = usize::from(c[1] % 4);
@@ -213,7 +246,7 @@ fuzz_target!(|data: &[u8]| {
         };
         let mut handles = core::array::from_fn(|_| None);
         let mut error = None;
-        let body = match c[0] % 16 {
+        let body = match c[0] % 17 {
             0 => Some(request(Request::Hello, 3)),
             1 => Some(request(
                 Request::CreateWindow {
@@ -315,6 +348,82 @@ fuzz_target!(|data: &[u8]| {
                 if w.borrow().closed {
                     wires[i] = Rc::new(RefCell::new(Wire::default()));
                     ids[i] = server.admit("Editor", 32, Channel(wires[i].clone())).ok();
+                }
+                None
+            }
+            16 => {
+                let before: Vec<_> = server
+                    .scene()
+                    .windows()
+                    .map(|w| {
+                        let t = w.metadata.target;
+                        (
+                            t,
+                            server.pending_frame(t).map(|f| f.mapping.0.id),
+                            server.displayed(t).map(|m| m.0.id),
+                        )
+                    })
+                    .collect();
+                let mut selected = Vec::new();
+                let result = server.present_with(
+                    |frame| {
+                        for (n, window) in frame.scene().windows().enumerate() {
+                            let target = window.metadata.target;
+                            if c[4] & (1 << (n % 8)) != 0 && frame.buffer(target).is_some() {
+                                selected.push(target);
+                            }
+                        }
+                        if c[5] & 1 == 0 {
+                            Ok(())
+                        } else {
+                            Err(Error::IO)
+                        }
+                    },
+                    || {
+                        now.set(now.get() + 1);
+                        Ok(now.get())
+                    },
+                );
+                if let Ok(report) = result {
+                    assert_eq!(
+                        report.adopted,
+                        before
+                            .iter()
+                            .filter(|(t, pending, _)| pending.is_some() && selected.contains(t))
+                            .count()
+                    );
+                    for (target, pending, displayed) in before {
+                        if selected.contains(&target) {
+                            assert_eq!(
+                                server.displayed(target).map(|m| m.0.id),
+                                pending.or(displayed)
+                            );
+                        } else {
+                            assert_eq!(
+                                server.pending_frame(target).map(|f| f.mapping.0.id),
+                                pending
+                            );
+                            assert_eq!(server.displayed(target).map(|m| m.0.id), displayed);
+                        }
+                    }
+                    // Sends happen in the following poll, after the mock
+                    // presenter has confirmed success independently.
+                    for target in selected {
+                        if let Some(i) = ids.iter().position(|id| *id == Some(target.client)) {
+                            let mut w = wires[i].borrow_mut();
+                            if !w.confirmed.contains(&target.window) {
+                                w.confirmed.push(target.window);
+                            }
+                        }
+                    }
+                } else if matches!(result, Err(PresentError::Backend(_))) {
+                    for (target, pending, displayed) in before {
+                        assert_eq!(
+                            server.pending_frame(target).map(|f| f.mapping.0.id),
+                            pending
+                        );
+                        assert_eq!(server.displayed(target).map(|m| m.0.id), displayed);
+                    }
                 }
                 None
             }

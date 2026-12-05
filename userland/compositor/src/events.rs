@@ -16,7 +16,7 @@ impl<C: ClientChannel> WindowServer<C> {
         }
         Ok(false)
     }
-    fn queue(
+    pub(super) fn queue(
         &mut self,
         target: WindowTarget,
         event: Event,

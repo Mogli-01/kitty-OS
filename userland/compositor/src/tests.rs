@@ -1,4 +1,5 @@
 extern crate std;
+mod presentation;
 use super::*;
 use kitty_gfx::window_protocol::{BufferSlot, DamageRects, Request, decode_event, encode_request};
 use std::{

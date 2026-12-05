@@ -1991,13 +1991,39 @@ uma fila falha. `InputOutcome::interrupted` obriga o consumidor dos
 controlos confiáveis a cancelar o gesto. Só se expõem vistas de leitura
 da cena, nomes, títulos e buffers.
 
-COMMIT só conserva o buffer pendente e o dano. Ainda não há conclusão
-pública de apresentação, FRAME_DONE/RELEASE, desenho, adaptador de layout
-por destino (`KEY.character = None`), allocator/adaptadores nativos ou
-executável Ring 3. A futura apresentação tem de confirmar DISPLAY e
-carimbar a **visibilidade real** das mudanças de geometria/UI antes de
-permitir cliques; o tempo da mutação de metadados não basta se o desenho
-se atrasar. Estes testes de biblioteca não validam essa integração.
+**Conclusão de apresentação** (`kitty-compositor`, D-170):
+`present_with(callback, clock)` fornece uma `Frame` imutável e mantém a
+posse exclusiva do servidor durante o callback. `Frame::scene`, `damage`,
+`trusted_label` e `title` são vistas de leitura. `buffer(target)` seleciona
+a submissão seguinte para esse quadro ou devolve o buffer atual; chamadas
+repetidas selecionam no máximo uma vez. `displayed(target)` só inspeciona
+a imagem anterior. Não se expõe um recibo nem uma operação de ACK separada.
+
+O callback é código confiável do compositor e **só devolve Ok depois de
+renderizar a cena/dano e concluir DISPLAY**. Um cliente não o fornece. Só
+as submissões selecionadas são consumidas, com RELEASE do slot anterior
+antes de FRAME_DONE. O clock consultado após apresentar dá o time_ns;
+falha/regressão fecha os recursos sem novos ACKs. Sem slot anterior ou
+com atualização do mesmo slot, não há RELEASE. Janelas ignoradas e a
+segunda submissão antes do primeiro quadro conservam o seu dano. O dano
+criado por desconexões durante a conclusão também não é apagado.
+
+Erro do backend conserva slots, mapeamentos e eventos anteriores e
+invalida o ecrã inteiro para repetir o desenho, sem tentar desfazer uma
+escrita física parcial. `PresentReport` indica adopted/closed/pending.
+Não há alocação nesta transação, nem leitura de pedidos entre seleção e
+conclusão. As marcas de seleção vivem só nessa chamada; identidades de
+clientes/gerações nunca são substituídas por uma janela com o mesmo índice.
+
+O callback e as leituras de MEMORY ainda precisam de adaptadores nativos,
+com semântica definida perante escrita concorrente da aplicação; não
+criar uma slice Rust que prometa imutabilidade dessa memória partilhada.
+A integração DISPLAY nativa e o executável Ring 3 não estão feitos. Também
+faltam layout por destino (#257; KEY.character = None), allocator e render
+confiável. A futura apresentação tem de carimbar a **visibilidade real**
+das mudanças de geometria/UI antes de permitir cliques; o tempo da mutação
+de metadados não basta se o desenho se atrasar. Os testes de biblioteca e
+DoubleBuffer no host não validam essa integração de hardware.
 
 **Pré-requisitos do kernel** (CLAUDE, antes do compositor final):
 - **esperar em vários objetos:** o compositor dorme até haver input **ou** uma mensagem de qualquer cliente;

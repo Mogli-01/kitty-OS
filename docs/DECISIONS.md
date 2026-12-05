@@ -2106,3 +2106,24 @@ ligar a proteção contra cliques à visibilidade efetiva. Não é ainda um
 compositor executável, e KEY não produz caracteres sem layout por destino.
 Só dependências internas kitty-gfx/kitty-syscall; o fuzzer referencia os
 mesmos crates, sem acrescentar bibliotecas externas.
+
+### D-170 — Conclusão síncrona de buffers após apresentação (2026-12-05, CODEX)
+
+Um ACK separado poderia confirmar um buffer antigo, de outra janela ou
+que ainda não apareceu. present_with conserva a posse exclusiva do servidor
+e fornece uma Frame imutável com seleção local por janela. Só o callback
+confiável pode selecionar buffer(target), e só o seu Ok, depois de concluir
+DISPLAY, permite consumir essas submissões. Sem recibo público que sobreviva
+à chamada. A seleção repetida é idempotente; metadados e displayed não
+consomem pendentes. RELEASE precede FRAME_DONE com clock final confiável.
+
+Uma falha do backend conserva slots, mapeamentos e eventos anteriores,
+mas invalida todo o ecrã: uma cópia física parcial não pode ser desfeita
+pela biblioteca e o retry tem de repintar. Janelas ignoradas, segunda
+submissão inicial e dano de disconnect continuam pendentes. Clock final
+inválido fecha recursos e não inventa timestamp/ACK. Memória fixa por quadro,
+sem novas dependências ou unsafe. As obrigações do callback e da leitura
+concorrente de MEMORY têm de ser impostas pelos adaptadores nativos; esta
+API e os ensaios host/Miri/fuzz não substituem o renderer/DISPLAY em Ring 3.
+Carimbar visibilidade real e bloquear input até a UI aparecer permanece
+obrigatório antes do executável. Texto com múltiplos escalares aguarda #257.

@@ -241,7 +241,16 @@ clock fecha todos os recursos. Uma leitura posterior à mudança sela a
 fronteira de foco contra input acumulado durante preempção; pedidos de
 fundo não podem usar essa fronteira para engolir teclas de outro cliente.
 
-Esta etapa só guarda COMMIT, sem apresentar nem gerar FRAME_DONE/RELEASE.
+A conclusão de buffers usa present_with e uma Frame imutável. Só são
+confirmadas as submissões selecionadas por buffer(target) num callback
+confiável que concluiu a apresentação; não há um recibo público reutilizável.
+Falha do backend conserva a posse e os eventos anteriores e força redesenho
+total. O clock final inválido fecha os recursos sem inventar ACKs. RELEASE
+precede FRAME_DONE. A garantia de que o Ok corresponde a DISPLAY é uma
+obrigação do futuro backend nativo, ainda sem ensaio Ring 3 nesta etapa.
+As leituras de MEMORY também têm de tolerar o escritor concorrente sem
+prometer a imutabilidade de uma slice Rust sobre esses bytes.
+
 Antes do executável, a proteção de cliques tem de contar os 500 ms desde
 **a apresentação real** das mudanças e bloquear gestos antigos na entrada
 da UI confiável antes de ela aparecer. As marcas de mutação da cena, por

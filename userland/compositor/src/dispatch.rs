@@ -129,30 +129,7 @@ impl<C: ClientChannel> WindowServer<C> {
                     return Ok(Effect::error(serial, code));
                 }
                 let target = WindowTarget { client: id, window };
-                let content = self
-                    .scene
-                    .window(target)
-                    .ok_or(())?
-                    .metadata
-                    .geometry
-                    .content();
-                if let Some(frame) = self.clients[index]
-                    .session
-                    .window(window)
-                    .and_then(|b| b.frame())
-                {
-                    for rect in frame.damage {
-                        // Both rectangles are fitted/clipped within the same i32-sized display.
-                        self.scene.damage_mut().record(Rect {
-                            origin: Point {
-                                x: content.origin.x + rect.origin.x,
-                                y: content.origin.y + rect.origin.y,
-                            },
-                            width: rect.width,
-                            height: rect.height,
-                        });
-                    }
-                }
+                self.record_pending_damage(target).map_err(|_| ())?;
                 Ok(Effect::empty())
             }
             Request::SetTitle { window, title } => {
