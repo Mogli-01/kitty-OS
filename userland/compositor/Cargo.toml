@@ -7,3 +7,6 @@ repository.workspace = true
 [dependencies]
 kitty-gfx = { path = "../gfx" }
 kitty-syscall = { path = "../syscall" }
+
+[dev-dependencies]
+kitty-ps2 = { path = "../../drivers/ps2" }

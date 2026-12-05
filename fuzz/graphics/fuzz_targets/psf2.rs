@@ -9,6 +9,14 @@ fn draw_and_check(font: Psf2Font<'_>) {
     assert!(glyph_count > 0);
     let glyph = bitmap.glyph(glyph_count - 1).unwrap();
     assert!(bitmap.glyph(glyph_count).is_none());
+    for (alias, index) in font.unicode_aliases().take(16) {
+        assert!(index < glyph_count);
+        assert!(
+            font.glyph_index_for_char(alias)
+                .is_some_and(|first| first <= index)
+        );
+        assert!(font.glyph_for_char(alias).is_some());
+    }
 
     let mut pixels = [0xa5; 35];
     let mut canvas = Canvas::new(&mut pixels, 3, 2, 16).unwrap();
