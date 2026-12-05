@@ -4793,3 +4793,48 @@ Formato:
   fontes reais/TrueType, allocator, MEMORY/INPUT/DISPLAY e executável Ring 3.
 - **Avisos:** UI ativa ainda dá TrustedUiRequired. Não há compositor nativo
   utilizável nem certificação de hardware; cursor só validado na biblioteca.
+
+### [2026-12-05] — CODEX (seletor SAK com rato e layout confirmado)
+
+- **Feito:** branch `codex/fase13-trusted-chooser` sobre a #261 (21 checks
+  verdes). SAK desenha seletor opaco, com nome completo do init, título em
+  linha separada, páginas e Voltar. Clique numa linha escolhe a janela;
+  Voltar restaura o foco anterior válido. Viewport >=92 pixels e espaço
+  para cabeçalho/rodapé de 15 pixels e ao menos um nome completo. Modo
+  compacto omite título. D-174 e TRUSTED_UI.md descrevem os contratos.
+- **Controlos:** congelar até 96 identidades topo→fundo ao abrir. Pedidos
+  de fundo não mudam as linhas; janela removida deixa Fechada desativada.
+  Reabrir atualiza a lista. A identidade é reverificada antes de mudar foco,
+  sem selecionar um índice reciclado. Layout candidato privado no Frame só
+  é publicado após backend Ok e clock final. Erro/callback sem candidato
+  desativa controlos; mudar página exige pintura. Gestos após neutralidade,
+  botão esquerdo e soltura no mesmo controlo; extra botões/perda cancelam.
+  Timestamps <= à nova fronteira não ativam. Repintar o mesmo layout conserva
+  captura/tempo, para pedidos de fundo não cancelarem um clique legítimo.
+- **Buffers/ciclo:** UI só lê metadados, nunca PixelSource nem Frame.buffer;
+  aplicações ocultas ficam pendentes sem ACK. Não repor dano desses buffers
+  enquanto ocultos. O ciclo deve usar needs_presentation(renderer), incluindo
+  layout em falta, dano/cursor e COMMIT sem dano fora da UI; não gira por
+  buffers ocultos. UI recompõe ecrã completo; cursor fica acima. Não há
+  alocação por evento/quadro/página nem novos unsafe/crates/direitos/ABI.
+- **Validação:** 528 testes do workspace, 12 novos sobre a #261 e alteração
+  da antiga recusa de UI para exigir o desenho real. Miri completo nos 60
+  testes antes do ajuste final de agendamento/duas regressões adicionais
+  (266,32 s); Miri final nos nove testes da UI (80,09 s). ASan inicial: 91 543
+  execuções em 41 s; final com a asserção de agendamento: 33 772 em 31 s.
+  Fuzzer compara DISPLAY incremental com desenho completo e verifica buffers
+  ocultos pendentes/sem ACK/sem ciclo. Clippy workspace/kernel all-features/
+  all-targets/fuzz, no_std release, fmt e diff-check passaram.
+- **PRs abertos:** publicar esta branch para revisão do Claude, sobre a
+  #261. Sem merges remotos pelo Codex; manter revisão/integração humana.
+- **Proteções de segurança alteradas:** controlos só da última apresentação,
+  identidades congeladas e reverificadas, UI isolada de pixels de aplicações,
+  quarentena de gestos/tempos. Sem API de ação forjável por mensagens D-077.
+  Backend ainda tem de concluir a cópia DISPLAY antes do Ok.
+- **Bloqueado por / à espera do Claude:** revisão humana/integração; #194,
+  #211, #242, #251 e #257 continuam abertas. Meta 0–13 permanece ativa.
+- **Próximo passo:** navegação de teclado, refresh explícito e CLOSE_REQUEST
+  na UI; fonte de produto/TrueType, allocator, adaptadores nativos e Ring 3.
+- **Avisos:** seletor usa rato; teclas da UI ainda são filtradas e não atuam
+  nos controlos. Não há compositor nativo utilizável nem ensaio físico novo;
+  a revisão de segurança completa da Fase 13 continua pendente.

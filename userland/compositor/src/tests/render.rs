@@ -6,6 +6,7 @@ use crate::{
 use kitty_gfx::{Canvas, Color, Surface, font::Psf2Font};
 use kitty_ps2::KeyCode as K;
 
+mod chooser;
 mod cursor;
 
 const WIDTH: u32 = 96;
@@ -541,7 +542,7 @@ fn no_buffer_draws_only_decoration_and_no_op_commit_can_still_complete() {
 }
 
 #[test]
-fn trusted_ui_is_never_certified_by_the_base_scene_renderer() {
+fn trusted_ui_draws_an_opaque_chooser_before_it_is_certified() {
     let file = font(true);
     let mut r = renderer(&file);
     let mut s = service();
@@ -556,13 +557,10 @@ fn trusted_ui_is_never_certified_by_the_base_scene_renderer() {
         s.key(key as u16, KeyState::Pressed, time.get(), || Ok(time.get()))
             .unwrap();
     }
-    assert_eq!(
-        present(&mut s, &mut r, &mut display, &time),
-        Err(PresentError::Backend(RenderError::TrustedUiRequired))
-    );
-    assert_eq!(display, previous);
+    present(&mut s, &mut r, &mut display, &time).unwrap();
+    assert!(display != previous);
     assert!(s.scene().trusted_ui_active());
-    assert!(s.scene().input_awaiting_presentation());
+    assert!(!s.scene().input_awaiting_presentation());
     assert!(s.scene().window(c.target).is_some());
 }
 
