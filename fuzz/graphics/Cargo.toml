@@ -10,6 +10,8 @@ cargo-fuzz = true
 [dependencies]
 kitty-gfx = { path = "../../userland/gfx" }
 kitty-ps2 = { path = "../../drivers/ps2" }
+kitty-compositor = { path = "../../userland/compositor" }
+kitty-syscall = { path = "../../userland/syscall" }
 libfuzzer-sys = "0.4"
 
 [workspace]
@@ -52,6 +54,13 @@ bench = false
 [[bin]]
 name = "window_scene"
 path = "fuzz_targets/window_scene.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "window_dispatch"
+path = "fuzz_targets/window_dispatch.rs"
 test = false
 doc = false
 bench = false

@@ -1957,6 +1957,48 @@ mesma janela e com a mesma máscara de botões. O transporte consulta
 envio não bloqueante a `send_next`. Uma falha de envio mantém a mensagem
 pendente. Uma fila cheia fecha a sessão para o transporte a recolher.
 
+**Dispatcher de recursos** (`kitty-compositor`, D-169):
+`WindowServer<C>` possui as sessões, os títulos, os buffers e a WindowScene.
+A tabela de 24 clientes é reservada uma vez de forma falível; exige allocator,
+mas o dispatcher não aloca por mensagem. `admit` é exclusivo do adaptador
+NEW_CLIENT autenticado do init: nome validado, largura medida completa e
+CHANNEL com exatamente READ|WRITE. ClientId vem da cena, nunca do wire.
+
+`ClientChannel` tem `info`, `try_receive` (512 B + oito handles com posse)
+e `try_send`, ambos sem bloquear. Todo o handle preenchido pertence ao
+chamador mesmo se o backend depois falhar. `MemoryHandle` consulta
+`info`/`byte_len` reais e `map_read_only` consome a posse; o mapeamento
+conserva o handle e Drop desmapeia antes de fechar. ATTACH exige MEMORY
+com exatamente READ|MAP e tamanho alinhado igual ao do WINDOW. Erro,
+limite, troca de buffer e disconnect libertam a posse; mapeamento falhado
+após substituição deixa o slot vazio. Sem adaptadores nativos nesta etapa.
+
+`poll_round(clock)` limita cada cliente a 16 envios e 16 receções e só lê
+quando a sessão não tem respostas pendentes. `readable_channels` é a vista
+para compor object_wait. Depois de receber pedidos ou esgotar um orçamento
+(`budget_exhausted`), voltar a consultar antes de dormir, servindo também
+INPUT/DISPLAY entre rondas. `stalled` sinaliza envio E_AGAIN/E_NOMEM: usar
+timeout limitado para repetir mesmo se esse canal não entrar na espera.
+Na receção, só E_AGAIN é repetível; os outros erros desligam o cliente.
+
+O clock é consultado por mutação e outra vez no fim de alterações de
+foco/UI e perda de input. `WindowScene::seal_focus_boundary` sela essa
+conclusão, impedindo input premido durante preempção de passar para o
+novo foco; não se aplica a pedidos de fundo sem mudança de foco. Falha
+ou regressão do relógio fecha todos os recursos e impede novas operações.
+Eventos seguem leave/perda/ganho/input, sem redirecionar um evento quando
+uma fila falha. `InputOutcome::interrupted` obriga o consumidor dos
+controlos confiáveis a cancelar o gesto. Só se expõem vistas de leitura
+da cena, nomes, títulos e buffers.
+
+COMMIT só conserva o buffer pendente e o dano. Ainda não há conclusão
+pública de apresentação, FRAME_DONE/RELEASE, desenho, adaptador de layout
+por destino (`KEY.character = None`), allocator/adaptadores nativos ou
+executável Ring 3. A futura apresentação tem de confirmar DISPLAY e
+carimbar a **visibilidade real** das mudanças de geometria/UI antes de
+permitir cliques; o tempo da mutação de metadados não basta se o desenho
+se atrasar. Estes testes de biblioteca não validam essa integração.
+
 **Pré-requisitos do kernel** (CLAUDE, antes do compositor final):
 - **esperar em vários objetos:** o compositor dorme até haver input **ou** uma mensagem de qualquer cliente;
 - **`clock_now`** para o ritmo das frames e para os 500 ms da proteção de cliques;
