@@ -800,7 +800,8 @@ os bytes de `/etc/kitty.txt` no arquivo de teste e emite
 ### Operações comuns do VFS (`kitty-vfs`) — INSTÁVEL
 
 Fornece: CODEX. `FileSystem` é uma interface só de leitura implementada
-por `InitrdFs` e `kitty_fat32::Fat32<R>` quando `R: ReadAt`. Usa tipos
+por `InitrdFs`, `kitty_fat32::Fat32<R>` quando `R: ReadAt` e pela vista
+emprestada de `WritableFat32<R>` quando `R: WriteAt`. Usa tipos
 associados com o tempo de vida do mount para o ficheiro, a entrada e o
 iterador de diretório. Não exige alocação adicional no adaptador.
 
@@ -825,8 +826,10 @@ genérica com `F: FileSystem` para selecionar as operações comuns.
 O kernel tem de validar capacidades e direitos antes de chamar a
 interface. Para `open_at`, conserva a validação do caminho relativo e
 o confinamento ao diretório do handle antes de resolver o caminho no
-mount. O dispositivo, a geometria e os dados têm de permanecer
-estáveis enquanto o mount e as vistas existirem. A interface não instala
+mount. Fontes imutáveis mantêm dispositivo, geometria e dados estáveis
+durante a vida do mount/ficheiros. Um dono gravável exclui mutações enquanto
+as vistas emprestadas existirem; sem essas vistas, pode usar o empréstimo
+mutável exclusivo da interface seguinte. A interface não instala
 por si um mount de disco permanente nem novos handles de processos.
 
 O autoteste GPT/FAT32 usa a interface comum para listar a raiz, abrir o
@@ -834,6 +837,51 @@ ficheiro fragmentado, validar comprimento, ler dados e confirmar EOF.
 Emite `[vfs] filesystem interface verified: directory, file, length and EOF`.
 A CI exige o marcador tanto com imagem no initrd como com dispositivo
 virtio-blk, nas cópias GPT principal e de reserva.
+
+### Operações graváveis do VFS (`kitty-vfs`) — INSTÁVEL
+
+Fornece: CODEX. `WritableFileSystem: FileSystem` acrescenta operações de
+alocação/tamanho fixos com um `type Key: FileKey` sem fonte nem empréstimo:
+
+```rust
+fn open_key(&self, path: &str) -> Result<Self::Key, Error>;
+fn read_key(&self, key: &Self::Key, offset: u64, out: &mut [u8]) -> Result<usize, Error>;
+fn overwrite_key(&mut self, key: &Self::Key, offset: u64, input: &[u8]) -> Result<(), Error>;
+fn flush(&mut self) -> Result<(), Error>;
+```
+
+Implementado para `WritableFat32<R: WriteAt>`; `FileKey` está implementado
+para `kitty_fat32::FileKey`. O trait da chave só expõe len/is_empty/is_read_only
+conservados, sem validar a montagem nem autorizar I/O. Não exige Clone ou
+alocação adicional; o dono dos handles pode partilhar o mesmo objeto. Não
+está implementado para initrd, Fat32 imutável nem SharedFile. O FileSystem
+emprestado de uma montagem gravável permite open/read_dir existentes, mas
+essas vistas excluem overwrite/flush/finish enquanto vivem.
+
+Cada operação por chave usa a validação de geração/poison do dono FAT32,
+antes de I/O, mesmo vazia ou no EOF. Erros de pesquisa/leitura seguem o
+mapeamento comum: InvalidPath, NotFound, NotDirectory, NotFile e Read.
+Bounds, ReadOnlyFile, Write, ForeignFile e Poisoned conservam-se dentro de
+`Error::Fat32`, sem serem convertidos em sucesso, leitura curta ou EOF.
+Uma leitura falhada pode ter alterado o destino parcialmente; só se consome
+no sucesso. Uma falha de I/O durante a mutação pode ter alterado parte do disco e
+inutiliza a montagem. Não há promessa de atomicidade multi-setor.
+
+flush persiste os dados e deixa o volume sujo; não é finish nem teardown.
+A conclusão limpa mantém-se específica do backend. Usar UFCS ou uma função
+genérica para escolher explicitamente o flush do VFS quando também existir
+um método inerente. Resize, criação/remoção e alteração de READ_ONLY ficam
+fora deste contrato e terão de revogar/atualizar chaves quando implementados.
+
+A integração de processos tem de conferir direitos/confinamento do diretório,
+reter o dono exclusivo, copiar input para um buffer privado limitado antes
+de I/O e serializar pedidos sem um lock que desligue IRQs durante polling.
+Não se pode ativar escrita sobre o Disk/SharedFile imutável já publicado.
+Leituras para user space só copiam bytes após sucesso. Shutdown revoga o
+serviço antes de desmontar e libertar DMA; uma chave sobrevivente não pode
+ser anexada à montagem seguinte. Esta interface não altera a ABI nem cria
+handles WRITE. O autoteste NVMe/FAT32 usa agora estes traits e exige o
+marcador `[vfs] NVMe writable file keys verified` nos casos de sucesso.
 
 ### Ecrã de arranque: empréstimo do framebuffer, relógio e progresso (#87) — INSTÁVEL
 Fornece: CLAUDE (D-062). Usa: CODEX (`kernel/src/devices`, crate `kitty-pantufa`).
@@ -1500,9 +1548,56 @@ Não há Arc ou partilha de ficheiros pela montagem gravável. `audit_report()`
 só devolve o relatório original enquanto saudável; não é autorização de
 recuperação após erro. A integração de processos continua a usar mounts
 só de leitura. Criação, crescimento e remoção, timestamps, handles WRITE
-e a integração de overwrite sobre NVMe/QEMU ficam para etapas seguintes.
-Os testes de host escrevem imagens descartáveis em quatro tamanhos nativos,
+ficam para etapas seguintes. A integração de overwrite sobre NVMe/QEMU está
+coberta pelo runner transitório test-nvme-fat-write. Os testes de host
+escrevem imagens descartáveis em quatro tamanhos nativos,
 com GPT primária/reserva, finish/remount e comparação da imagem inteira.
+
+### Chaves de ficheiro FAT32 para um dono gravável — INSTÁVEL
+
+`WritableFat32::open_file(path)` resolve o caminho canónico uma vez e
+produz `FileKey`, sem emprestar ou reter a fonte. A chave contém metadados
+privados de alocação fixa, uma identidade de montagem e checkpoints da FAT.
+Não é um handle de processo nem concede direitos. O dono do VFS tem de
+conservar a montagem e verificar capacidades antes de usar a chave.
+
+Cada conversão bem-sucedida para montagem gravável recebe uma identidade
+monotónica global, partilhada entre tipos de backend. Zero e o estado de
+esgotamento nunca são atribuídos. O contador recusa overflow com LimitExceeded
+e não volta a reutilizar identidades. Depois de finish e nova conversão,
+chaves antigas dão ForeignFile, mesmo que o disco e os ficheiros sejam iguais.
+A verificação de estado saudável/identidade acontece antes de I/O, incluindo
+pedidos vazios e EOF. Uma montagem inutilizada dá Poisoned antes de usar chaves.
+
+`read_file(&self, key, offset, out)` lê pela fonte atual, sem nova pesquisa
+de diretório. A alocação imutável permite conservar um checkpoint a cada
+128 clusters e um par atómico índice/cluster da última posição, como no
+SharedFile de leitura. As procuras a partir de um checkpoint seguem no máximo
+127 ligações FAT. O cursor de cada chamada é local; uma falha pode deixar
+leitura parcial no destino, que só se deve consumir no sucesso.
+
+`overwrite_file(&mut self, key, offset, input)` mantém os limites, READ_ONLY,
+dirty/flush/clean e poison de overwrite. Não repete a pesquisa de diretório;
+relê só os atributos antes da mutação para não repetir escritas de ARCHIVE.
+Alterações inesperadas de atributos fora de ARCHIVE inutilizam a montagem.
+Alocação, tamanho e READ_ONLY não podem mudar durante a vida das chaves pela
+API atual; futuras operações de resize/delete/atributos terão de revogar ou
+atualizar as chaves. A API de overwrite por caminho mantém a pesquisa simples,
+sem construir checkpoints desnecessários para uma única escrita.
+
+`FileKey::len/is_empty/is_read_only` fornecem os metadados conservados;
+não validam uma montagem nem permitem I/O sem o dono vivo. `try_clone` faz
+uma cópia falível dos metadados/checkpoints e conserva a identidade; não
+revigora chaves antigas. NoMemory é devolvido em falta de reserva. A chave
+não possui nem partilha uma Arc de Fat32/R; pode sobreviver ao teardown
+mas não pode ser anexada a outra montagem. O chamador serializa as operações
+mutáveis; referências partilhadas só permitem leituras se o backend for Sync.
+
+O ensaio NVMe exige leitura pela chave original após overwrite pela cópia,
+recusa da chave anterior após finish/remount e leitura por uma nova chave,
+além de comparar a imagem inteira. Testes no host/Miri cobrem montagens
+estrangeiras, EOF vazio, esgotamento/concorrência da identidade, atributos,
+poison e checkpoints. Processos continuam sem novos direitos de escrita.
 
 ### Auditoria de alocações FAT32 — INSTÁVEL
 

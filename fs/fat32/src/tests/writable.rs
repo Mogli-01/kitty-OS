@@ -16,6 +16,8 @@ struct Control {
     events: RefCell<Vec<Event>>,
     fail_at: Cell<Option<usize>>,
     read_fail: Cell<Option<u64>>,
+    read_calls: Cell<usize>,
+    attribute_override: Cell<Option<u8>>,
 }
 struct WritableDisk {
     data: Disk,
@@ -26,6 +28,9 @@ impl ReadAt for WritableDisk {
         self.data.byte_len()
     }
     fn read_exact_at(&self, at: u64, out: &mut [u8]) -> Result<(), ReadError> {
+        self.control
+            .read_calls
+            .set(self.control.read_calls.get() + 1);
         if self
             .control
             .read_fail
@@ -34,7 +39,14 @@ impl ReadAt for WritableDisk {
         {
             return Err(ReadError);
         }
-        self.data.read_exact_at(at, out)
+        self.data.read_exact_at(at, out)?;
+        let attr = u64::from(DATA_SECTOR) * 512 + 11;
+        if let Some(value) = self.control.attribute_override.get()
+            && (at..at + out.len() as u64).contains(&attr)
+        {
+            out[(attr - at) as usize] = value;
+        }
+        Ok(())
     }
 }
 impl WriteAt for WritableDisk {
@@ -332,4 +344,189 @@ fn inactive_fat_is_untouched_and_unfinished_mount_stays_dirty() {
         .err()
         .unwrap();
     assert_eq!(error, Error::UncleanVolume);
+}
+
+#[test]
+fn owned_file_keys_see_overwrites_without_directory_relookup_or_immutable_mount_borrows() {
+    let source = make_source(0x20);
+    let control = Rc::clone(&source.control);
+    let mut fs = mount(source);
+    let key = fs.open_file("/FILE.TXT").unwrap();
+    let cloned = key.try_clone().unwrap();
+    assert_eq!(key.len(), 518);
+    assert!(!key.is_empty());
+    assert!(!key.is_read_only());
+    // Fail any rewalk of the root directory, but allow a single attribute byte.
+    control.read_fail.set(Some(u64::from(DATA_SECTOR) * 512));
+    let mut out = [0; 5];
+    fs.read_file(&key, 0, &mut out).unwrap();
+    assert_eq!(&out, b"AAAAA");
+    fs.overwrite_file(&cloned, 0, b"kitty").unwrap();
+    fs.read_file(&key, 0, &mut out).unwrap();
+    assert_eq!(&out, b"kitty");
+    assert_eq!(fs.overwrite("/FILE.TXT", 0, b"wrong"), Err(Error::Read));
+    fs.read_file(&cloned, 0, &mut out).unwrap();
+    assert_eq!(&out, b"kitty");
+}
+
+#[test]
+fn foreign_and_previous_mount_keys_fail_before_all_io_even_for_empty_requests() {
+    let mut first = mount(make_source(0x20));
+    let key = first.open_file("/FILE.TXT").unwrap();
+    let source = make_source(0x20);
+    let control = Rc::clone(&source.control);
+    let mut other = mount(source);
+    let calls = control.read_calls.get();
+    let mut out = [0xa5; 4];
+    assert_eq!(other.read_file(&key, 0, &mut out), Err(Error::ForeignFile));
+    assert_eq!(
+        other.read_file(&key, u64::MAX, &mut []),
+        Err(Error::ForeignFile)
+    );
+    assert_eq!(other.overwrite_file(&key, 0, b"x"), Err(Error::ForeignFile));
+    assert_eq!(other.overwrite_file(&key, 0, b""), Err(Error::ForeignFile));
+    assert_eq!(out, [0xa5; 4]);
+    assert_eq!(control.read_calls.get(), calls);
+    assert!(control.events.borrow().is_empty());
+    first.overwrite_file(&key, 0, b"kitty").unwrap();
+    let fs = first.finish().unwrap_or_else(|_| panic!("finish"));
+    let mut reopened = fs
+        .into_writable(limits())
+        .unwrap_or_else(|_| panic!("reopen"));
+    let stale = key.try_clone().unwrap();
+    assert_eq!(
+        reopened.read_file(&stale, 0, &mut out),
+        Err(Error::ForeignFile)
+    );
+    assert_eq!(
+        reopened.overwrite_file(&key, 0, b"wrong"),
+        Err(Error::ForeignFile)
+    );
+    let fresh = reopened.open_file("/FILE.TXT").unwrap();
+    reopened.read_file(&fresh, 0, &mut out).unwrap();
+    assert_eq!(&out, b"kitt");
+}
+
+#[test]
+fn keys_preserve_read_only_eof_and_bounds_without_backend_writes() {
+    let mut fs = mount(make_source(1));
+    let key = fs.open_file("/FILE.TXT").unwrap();
+    let control = Rc::clone(&fs.read_only().unwrap().source.control);
+    let calls = control.read_calls.get();
+    assert!(key.is_read_only());
+    assert_eq!(fs.overwrite_file(&key, 0, b"x"), Err(Error::ReadOnlyFile));
+    assert_eq!(control.read_calls.get(), calls);
+    assert!(control.events.borrow().is_empty());
+    let mut source = make_source(0x20);
+    source.data.entry(2, 0, entry(b"EMPTY   TXT", 0x20, 0, 0));
+    let control = Rc::clone(&source.control);
+    let mut fs = mount(source);
+    let key = fs.open_file("/EMPTY.TXT").unwrap();
+    assert!(key.is_empty());
+    assert_eq!(key.len(), 0);
+    let calls = control.read_calls.get();
+    let mut out = [0xa5; 4];
+    assert_eq!(fs.read_file(&key, 0, &mut out), Ok(0));
+    assert_eq!(out, [0xa5; 4]);
+    assert_eq!(fs.overwrite_file(&key, 0, b""), Ok(()));
+    assert_eq!(fs.overwrite_file(&key, u64::MAX, b"x"), Err(Error::Bounds));
+    assert_eq!(control.read_calls.get(), calls);
+    assert!(control.events.borrow().is_empty());
+}
+
+#[test]
+fn keyed_archive_updates_only_once_and_metadata_changes_or_failures_poison_keys() {
+    let source = make_source(0);
+    let control = Rc::clone(&source.control);
+    let mut fs = mount(source);
+    let key = fs.open_file("/FILE.TXT").unwrap();
+    fs.overwrite_file(&key, 0, b"kitty").unwrap();
+    fs.overwrite_file(&key, 0, b"again").unwrap();
+    assert_eq!(
+        control
+            .events
+            .borrow()
+            .iter()
+            .filter(|e| matches!(e,
+        Event::Write(at, _) if *at == u64::from(DATA_SECTOR) * 512 + 11))
+            .count(),
+        1
+    );
+    let mut out = [0; 5];
+    fs.read_file(&key, 0, &mut out).unwrap();
+    assert_eq!(&out, b"again");
+    control.attribute_override.set(Some(0x10));
+    let calls = control.events.borrow().len();
+    assert_eq!(
+        fs.overwrite_file(&key, 0, b"wrong"),
+        Err(Error::InvalidEntry)
+    );
+    assert_eq!(fs.read_file(&key, 0, &mut out), Err(Error::Poisoned));
+    assert_eq!(control.events.borrow().len(), calls);
+    let source = make_source(0x20);
+    let control = Rc::clone(&source.control);
+    let mut fs = mount(source);
+    let key = fs.open_file("/FILE.TXT").unwrap();
+    control.fail_at.set(Some(0));
+    assert_eq!(fs.overwrite_file(&key, 0, b"kitty"), Err(Error::Write));
+    let calls = control.read_calls.get();
+    assert_eq!(fs.read_file(&key, 0, &mut out), Err(Error::Poisoned));
+    assert_eq!(fs.overwrite_file(&key, 0, b"again"), Err(Error::Poisoned));
+    assert_eq!(control.read_calls.get(), calls);
+}
+
+#[test]
+fn file_key_checkpoints_bound_far_reads_and_keep_cloned_cursor_hints_independent() {
+    let mut source = make_source(0x20);
+    source
+        .data
+        .entry(2, 0, entry(b"LARGE   TXT", 0x20, 3, 300 * 512));
+    for cluster in 3..=302 {
+        source
+            .data
+            .link(cluster, if cluster == 302 { EOC } else { cluster + 1 });
+    }
+    source.data.cluster(302).fill(b'Z');
+    mirror(&mut source.data);
+    let fs = mount(source);
+    let key = fs.open_file("/LARGE.TXT").unwrap();
+    let before = fs
+        .read_only()
+        .unwrap()
+        .source
+        .data
+        .fat_reads
+        .load(Ordering::Relaxed);
+    let mut out = [0; 4];
+    fs.read_file(&key, 299 * 512, &mut out).unwrap();
+    assert_eq!(&out, b"ZZZZ");
+    let after = fs
+        .read_only()
+        .unwrap()
+        .source
+        .data
+        .fat_reads
+        .load(Ordering::Relaxed);
+    assert!(after - before <= 127);
+    let cloned = key.try_clone().unwrap();
+    fs.read_file(&cloned, 129 * 512, &mut out).unwrap();
+    assert_eq!(out, [0; 4]);
+    let before = fs
+        .read_only()
+        .unwrap()
+        .source
+        .data
+        .fat_reads
+        .load(Ordering::Relaxed);
+    fs.read_file(&key, 299 * 512, &mut out).unwrap();
+    assert_eq!(&out, b"ZZZZ");
+    assert_eq!(
+        fs.read_only()
+            .unwrap()
+            .source
+            .data
+            .fat_reads
+            .load(Ordering::Relaxed),
+        before
+    );
 }
