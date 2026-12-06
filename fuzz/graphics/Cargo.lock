@@ -54,6 +54,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kitty-compositor"
+version = "0.1.0"
+dependencies = [
+ "kitty-gfx",
+ "kitty-syscall",
+]
+
+[[package]]
 name = "kitty-gfx"
 version = "0.1.0"
 dependencies = [
@@ -64,8 +72,10 @@ dependencies = [
 name = "kitty-graphics-fuzz"
 version = "0.0.0"
 dependencies = [
+ "kitty-compositor",
  "kitty-gfx",
  "kitty-ps2",
+ "kitty-syscall",
  "libfuzzer-sys",
 ]
 
@@ -87,6 +97,10 @@ dependencies = [
  "kitty-hal",
  "kitty-i8042",
 ]
+
+[[package]]
+name = "kitty-syscall"
+version = "0.1.0"
 
 [[package]]
 name = "libc"

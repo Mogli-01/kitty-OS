@@ -2085,3 +2085,24 @@ interseção de frames inferiores, sem interpretar alfa do cliente. Foco,
 fallback, topo e exceção da primeira janela seguem D-077. Memória fixa,
 sem unsafe ou crates externos novos. A cena não substitui buffers, transporte,
 layout, render da UI ou validação de compositor executável em Ring 3.
+
+### D-169 — Dispatcher limitado e posse de recursos D-077 (2026-12-05, CODEX)
+
+Ligar o protocolo diretamente a syscalls e desenho dificultaria testar o
+fecho dos handles em caminhos adversos. O crate interno kitty-compositor,
+no_std e sem unsafe, recebe backends com posse por traits e junta sessões,
+buffers e cena. Reserva a tabela de 24 clientes uma vez com try_reserve_exact,
+sem alocar por mensagem; o allocator e os adaptadores nativos ficam para
+o executável. O dispatcher consulta metadados reais, aplica direitos
+exatos, limita cada ronda, respeita respostas pendentes e desliga clientes
+em falhas fatais. Envios bloqueados sinalizam retry com timeout, incluindo
+E_AGAIN; a espera omite leituras bloqueadas por contrapressão. Clock no fim
+da mudança de foco/UI fecha a lacuna de preempção; pedidos de fundo não
+adiam input do foco. Clock inválido impede continuar com tempos antigos.
+
+COMMIT permanece pendente: não se inventa uma apresentação nem se liberta
+um buffer que o DISPLAY não confirmou. A transação futura também deve
+ligar a proteção contra cliques à visibilidade efetiva. Não é ainda um
+compositor executável, e KEY não produz caracteres sem layout por destino.
+Só dependências internas kitty-gfx/kitty-syscall; o fuzzer referencia os
+mesmos crates, sem acrescentar bibliotecas externas.

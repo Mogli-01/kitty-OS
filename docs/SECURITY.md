@@ -222,3 +222,29 @@ antigo não ativa controlos do overlay ao abrir nem aplicações ao fechar a UI.
 A retirada de um cliente não cancela gestos de outros. SceneUpdate exige
 FOCUS 0/1 mesmo para a mesma janela em Alt+Tab. Buffers, transporte, layout,
 render confiável e revisão de segurança completa do compositor estão pendentes.
+
+## Dispatcher e posse dos recursos gráficos (Fase 13, CODEX)
+
+WindowServer associa cada canal autenticado a uma identidade opaca e possui
+sessão, título e mapeamentos; não expõe estado mutável para contornar as
+regras. Valida CHANNEL com exatamente READ|WRITE e MEMORY com exatamente
+READ|MAP e tamanho real do kernel. Rejeições deixam o handle a Drop;
+substituição destrói o mapeamento anterior antes de tentar o novo. Falhas
+fatais/filas cheias desligam o destinatário, sem mudar o destino de input.
+As garantias de close/unmap do backend ainda têm de ser impostas pelos
+adaptadores nativos, que não estão implementados neste crate.
+
+Orçamentos por cliente e suspensão de leituras com respostas pendentes
+limitam o trabalho. Envios E_AGAIN/E_NOMEM pedem nova tentativa com timeout;
+erros de receção além de E_AGAIN desligam o cliente. Falha ou regressão do
+clock fecha todos os recursos. Uma leitura posterior à mudança sela a
+fronteira de foco contra input acumulado durante preempção; pedidos de
+fundo não podem usar essa fronteira para engolir teclas de outro cliente.
+
+Esta etapa só guarda COMMIT, sem apresentar nem gerar FRAME_DONE/RELEASE.
+Antes do executável, a proteção de cliques tem de contar os 500 ms desde
+**a apresentação real** das mudanças e bloquear gestos antigos na entrada
+da UI confiável antes de ela aparecer. As marcas de mutação da cena, por
+si, não provam que o utilizador viu a geometria. Rendering, layout por
+destino, adaptadores nativos, validação Ring 3 e revisão completa da Fase 13
+continuam pendentes. Sem unsafe ou dependências externas novas.

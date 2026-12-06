@@ -21,6 +21,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kitty-compositor"
+version = "0.1.0"
+dependencies = [
+ "kitty-gfx",
+ "kitty-syscall",
+]
+
+[[package]]
 name = "kitty-crypto"
 version = "0.1.0"
 
