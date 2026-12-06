@@ -48,6 +48,7 @@ fuzz_target!(|data: &[u8]| {
                         )
                         .unwrap(),
                     changed_at_ns: time,
+                    presented: true,
                 });
             }
             2 => {

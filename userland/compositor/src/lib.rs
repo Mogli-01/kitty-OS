@@ -18,6 +18,8 @@ use kitty_gfx::{Point, Rect};
 use kitty_syscall::{CHANNEL_KIND, Error, HandleInfo, Rights};
 mod dispatch;
 mod events;
+mod presentation;
+pub use presentation::{Frame, PresentError, PresentReport};
 
 pub const ROUND_BUDGET: usize = 16;
 /// Own the handle and close it on every rejected/unmapped path. A successful

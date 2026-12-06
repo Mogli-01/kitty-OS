@@ -6,13 +6,16 @@ pub const CLICK_GUARD_NS: u64 = 500_000_000;
 pub const MAX_POINTER_WINDOWS: usize = crate::MAX_WINDOWS;
 
 /// Trusted scene metadata, ordered bottom to top. Identity includes the client
-/// and window generation; timestamps cover appearance/move/uncover/non-click
-/// raises. A user-click raise alone must not restart the guard.
+/// and window generation. Set presented=false on appearance/move/uncover or
+/// non-click raise; only a completed presentation can set it true and stamp
+/// changed_at_ns. A user-click raise alone must not restart the guard.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PointerWindow<T> {
     pub target: T,
     pub geometry: WindowGeometry,
     pub changed_at_ns: u64,
+    /// False until the trusted presenter confirms this geometry/exposure.
+    pub presented: bool,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PointerSample {
@@ -215,7 +218,9 @@ impl<T: Copy + Eq> PointerRouter<T> {
                     self.mute(&mut out);
                     return Ok(out);
                 };
-                if self.buttons & !previous_buttons != 0 && recent(window, sample.time_ns) {
+                if !window.presented
+                    || self.buttons & !previous_buttons != 0 && recent(window, sample.time_ns)
+                {
                     self.mute(&mut out);
                     return Ok(out);
                 }
@@ -250,6 +255,10 @@ impl<T: Copy + Eq> PointerRouter<T> {
             }
             return Ok(out);
         };
+        if !window.presented {
+            self.mute(&mut out);
+            return Ok(out);
+        }
         if self.buttons != 0 {
             if recent(window, sample.time_ns) {
                 self.mute(&mut out);
@@ -336,8 +345,10 @@ impl<T: Copy + Eq> PointerRouter<T> {
     }
 }
 fn recent<T>(window: &PointerWindow<T>, now: u64) -> bool {
-    now.checked_sub(window.changed_at_ns)
-        .is_none_or(|age| age < CLICK_GUARD_NS)
+    !window.presented
+        || now
+            .checked_sub(window.changed_at_ns)
+            .is_none_or(|age| age < CLICK_GUARD_NS)
 }
 fn contains(rect: Rect, at: Point) -> bool {
     let x = i64::from(at.x) - i64::from(rect.origin.x);

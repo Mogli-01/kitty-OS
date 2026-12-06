@@ -1,4 +1,5 @@
 extern crate std;
+mod visibility;
 use super::*;
 use KeyState::{Pressed as P, Released as U, Repeated as R};
 use kitty_ps2::KeyCode as K;
@@ -24,11 +25,12 @@ fn mouse(x: i32, buttons: u32, time: u64) -> PointerSample {
     }
 }
 fn key(s: &mut WindowScene, k: K, state: KeyState, time: u64) -> SceneUpdate {
-    s.key(k as u16, state, time, time).unwrap()
+    s.shown_key(k as u16, state, time, time).unwrap()
 }
 fn add(s: &mut WindowScene, client: ClientId, id: u32, x: i32, time: u64) -> WindowTarget {
     let t = target(client, id);
     s.insert(t, geometry(x), time).unwrap();
+    s.presented(time).unwrap();
     t
 }
 #[test]
@@ -62,19 +64,19 @@ fn focus_click_raises_without_restarting_guard_and_queued_keys_cannot_cross_boun
     let b = s.register_client().unwrap();
     add(&mut s, a, 0, 20, 0);
     let b0 = add(&mut s, b, 0, 200, 0);
-    let out = s.pointer(mouse(220, 1, OLD), 2 * OLD).unwrap();
+    let out = s.shown_pointer(mouse(220, 1, OLD), 2 * OLD).unwrap();
     assert_eq!(out.gained, Some(b0));
     assert!(out.pointer.is_none());
     assert_eq!(s.window(b0).unwrap().metadata.changed_at_ns, 0);
     assert!(!s.window(b0).unwrap().attention);
     assert!(
-        s.key(K::A as u16, P, OLD + 1, 2 * OLD + 1)
+        s.shown_key(K::A as u16, P, OLD + 1, 2 * OLD + 1)
             .unwrap()
             .key
             .is_none()
     );
     assert!(
-        s.key(K::A as u16, R, 2 * OLD + 2, 2 * OLD + 2)
+        s.shown_key(K::A as u16, R, 2 * OLD + 2, 2 * OLD + 2)
             .unwrap()
             .key
             .is_none()
@@ -82,13 +84,13 @@ fn focus_click_raises_without_restarting_guard_and_queued_keys_cannot_cross_boun
     assert!(key(&mut s, K::A, U, 2 * OLD + 3).key.is_none());
     assert_eq!(key(&mut s, K::A, P, 2 * OLD + 4).key.unwrap().target, b0);
     assert!(
-        s.pointer(mouse(220, 0, 2 * OLD + 5), 2 * OLD + 5)
+        s.shown_pointer(mouse(220, 0, 2 * OLD + 5), 2 * OLD + 5)
             .unwrap()
             .pointer
             .is_none()
     );
     assert_eq!(
-        s.pointer(mouse(220, 1, 2 * OLD + 6), 2 * OLD + 6)
+        s.shown_pointer(mouse(220, 1, 2 * OLD + 6), 2 * OLD + 6)
             .unwrap()
             .pointer
             .unwrap()
@@ -104,22 +106,24 @@ fn same_tick_and_queued_modifiers_are_not_admitted_but_sak_still_works() {
     assert!(key(&mut s, K::LeftShift, P, OLD).key.is_none());
     assert_eq!(key(&mut s, K::A, P, OLD + 1).key.unwrap().modifiers, 0);
     assert!(
-        s.key(K::LeftAlt as u16, P, OLD + 2, 2 * OLD)
+        s.shown_key(K::LeftAlt as u16, P, OLD + 2, 2 * OLD)
             .unwrap()
             .key
             .is_some()
     );
     let a1 = add(&mut s, a, 1, 40, 2 * OLD + 1);
     assert!(
-        s.key(K::Tab as u16, P, OLD + 3, 2 * OLD + 2)
+        s.shown_key(K::Tab as u16, P, OLD + 3, 2 * OLD + 2)
             .unwrap()
             .gained
             .is_none()
     );
     assert_eq!(s.focused(), Some(a1));
-    s.key(K::RightControl as u16, P, OLD + 4, 2 * OLD + 3)
+    s.shown_key(K::RightControl as u16, P, OLD + 4, 2 * OLD + 3)
         .unwrap();
-    let out = s.key(K::Delete as u16, P, OLD + 5, 2 * OLD + 4).unwrap();
+    let out = s
+        .shown_key(K::Delete as u16, P, OLD + 5, 2 * OLD + 4)
+        .unwrap();
     assert_eq!(out.lost, Some(a1));
     assert_eq!(out.trusted_ui_changed, Some(true));
     assert!(s.trusted_ui_active());
@@ -130,23 +134,30 @@ fn trusted_ui_never_inherits_a_prior_pointer_gesture_and_restores_live_focus() {
     let mut s = scene();
     let a = s.register_client().unwrap();
     let a0 = add(&mut s, a, 0, 20, 0);
-    assert!(s.pointer(mouse(40, 1, OLD), OLD).unwrap().pointer.is_some());
+    assert!(
+        s.shown_pointer(mouse(40, 1, OLD), OLD)
+            .unwrap()
+            .pointer
+            .is_some()
+    );
     key(&mut s, K::LeftControl, P, OLD + 1);
     key(&mut s, K::LeftAlt, P, OLD + 2);
-    let out = s.key(K::Delete as u16, P, OLD + 3, 2 * OLD).unwrap();
+    let out = s.shown_key(K::Delete as u16, P, OLD + 3, 2 * OLD).unwrap();
     assert_eq!(out.leave, Some(a0));
-    let out = s.pointer(mouse(40, 1, OLD + 4), 2 * OLD + 1).unwrap();
+    let out = s.shown_pointer(mouse(40, 1, OLD + 4), 2 * OLD + 1).unwrap();
     assert!(out.trusted.is_none() && out.pointer.is_none());
-    let out = s.pointer(mouse(40, 0, 2 * OLD + 2), 2 * OLD + 2).unwrap();
+    let out = s
+        .shown_pointer(mouse(40, 0, 2 * OLD + 2), 2 * OLD + 2)
+        .unwrap();
     assert!(out.trusted.is_none() && out.pointer.is_none());
     for (buttons, t) in [(1, 3), (1, 4), (0, 5)] {
         let out = s
-            .pointer(mouse(40, buttons, 2 * OLD + t), 2 * OLD + t)
+            .shown_pointer(mouse(40, buttons, 2 * OLD + t), 2 * OLD + t)
             .unwrap();
         assert_eq!(out.trusted, Some(TrustedArea::Overlay));
         assert!(out.pointer.is_none());
     }
-    let out = s.close_trusted_ui(UiChoice::Restore, 2 * OLD + 6).unwrap();
+    let out = s.shown_close(UiChoice::Restore, 2 * OLD + 6).unwrap();
     assert_eq!(out.gained, Some(a0));
     assert!(!s.trusted_ui_active());
     assert_eq!(s.window(a0).unwrap().metadata.changed_at_ns, 2 * OLD + 6);
@@ -165,9 +176,7 @@ fn ui_creation_destruction_and_disconnect_do_not_restore_a_foreign_client() {
     assert_eq!(s.focused(), None);
     s.remove(a0, OLD + 5).unwrap();
     assert_eq!(
-        s.close_trusted_ui(UiChoice::Restore, OLD + 6)
-            .unwrap()
-            .gained,
+        s.shown_close(UiChoice::Restore, OLD + 6).unwrap().gained,
         Some(a1)
     );
     for k in [K::Delete, K::LeftControl, K::RightAlt] {
@@ -177,15 +186,10 @@ fn ui_creation_destruction_and_disconnect_do_not_restore_a_foreign_client() {
     key(&mut s, K::LeftAlt, P, OLD + 9);
     key(&mut s, K::Delete, P, OLD + 10);
     s.disconnect(a, OLD + 11).unwrap();
-    assert!(
-        s.close_trusted_ui(UiChoice::Select(Some(a0)), OLD + 12)
-            .is_err()
-    );
+    assert!(s.shown_close(UiChoice::Select(Some(a0)), OLD + 12).is_err());
     assert!(s.trusted_ui_active());
     assert_eq!(
-        s.close_trusted_ui(UiChoice::Restore, OLD + 12)
-            .unwrap()
-            .gained,
+        s.shown_close(UiChoice::Restore, OLD + 12).unwrap().gained,
         None
     );
     assert!(s.window(b0).is_some());
@@ -200,26 +204,29 @@ fn removal_and_motion_protect_exposed_windows_but_not_unrelated_backgrounds() {
     let a0 = add(&mut s, a, 0, 20, 0);
     let b0 = add(&mut s, b, 0, 20, 0);
     let c0 = add(&mut s, c, 0, 450, 0);
-    s.pointer(mouse(40, 1, OLD), OLD).unwrap();
-    s.move_window(a0, geometry(300), OLD + 1).unwrap();
+    s.shown_pointer(mouse(40, 1, OLD), OLD).unwrap();
+    s.shown_move(a0, geometry(300), OLD + 1).unwrap();
     assert_eq!(s.window(b0).unwrap().metadata.changed_at_ns, OLD + 1);
     assert_eq!(s.window(c0).unwrap().metadata.changed_at_ns, 0);
-    let out = s.pointer(mouse(40, 1, OLD + 2), OLD + 2).unwrap();
+    let out = s.shown_pointer(mouse(40, 1, OLD + 2), OLD + 2).unwrap();
     assert_eq!(out.pointer.unwrap().target, a0); // Moving does not destroy its drag.
     assert!(
-        s.pointer(mouse(40, 3, OLD + 3), OLD + 3)
+        s.shown_pointer(mouse(40, 3, OLD + 3), OLD + 3)
             .unwrap()
             .pointer
             .is_none()
     );
-    s.pointer(mouse(40, 0, OLD + 4), OLD + 4).unwrap();
+    s.shown_pointer(mouse(40, 0, OLD + 4), OLD + 4).unwrap();
     s.remove(a0, OLD + 5).unwrap();
     assert_eq!(s.focused(), None);
-    let out = s.pointer(mouse(40, 1, OLD + 6), OLD + 6).unwrap();
+    let out = s.shown_pointer(mouse(40, 1, OLD + 6), OLD + 6).unwrap();
     assert!(out.gained.is_none() && out.pointer.is_none());
-    s.pointer(mouse(40, 0, OLD + 7), OLD + 7).unwrap();
+    s.shown_pointer(mouse(40, 0, OLD + 7), OLD + 7).unwrap();
     let t = OLD + 1 + crate::window_input::pointer::CLICK_GUARD_NS;
-    assert_eq!(s.pointer(mouse(40, 1, t), t).unwrap().gained, Some(b0));
+    assert_eq!(
+        s.shown_pointer(mouse(40, 1, t), t).unwrap().gained,
+        Some(b0)
+    );
 }
 #[test]
 fn alt_tab_clears_keys_even_when_only_one_window_can_be_selected() {
@@ -240,9 +247,9 @@ fn disconnecting_an_unrelated_client_does_not_cancel_an_active_capture() {
     let b = s.register_client().unwrap();
     let a0 = add(&mut s, a, 0, 20, 0);
     add(&mut s, b, 0, 200, 0);
-    s.pointer(mouse(40, 1, OLD), OLD).unwrap();
+    s.shown_pointer(mouse(40, 1, OLD), OLD).unwrap();
     assert_eq!(s.disconnect(b, OLD + 1).unwrap().lost, None);
-    let out = s.pointer(mouse(40, 1, OLD + 2), OLD + 2).unwrap();
+    let out = s.shown_pointer(mouse(40, 1, OLD + 2), OLD + 2).unwrap();
     assert_eq!(out.pointer.unwrap().target, a0);
     assert!(!out.pointer.unwrap().button_transition);
 }
@@ -310,25 +317,32 @@ fn full_protocol_limits_and_validation_errors_preserve_the_scene() {
         .place_window((120, 100), Point { x: 20, y: 40 }, 0)
         .unwrap();
     assert_eq!(
-        s.move_window(first, resize, 1),
+        s.shown_move(first, resize, 1),
         Err(SceneError::ResizeUnsupported)
     );
     assert_eq!(
-        s.key(256, P, 1, 1),
+        s.shown_key(256, P, 1, 1),
         Err(SceneError::Input(InputError::CodeOutOfRange))
     );
-    assert_eq!(s.key(K::A as u16, P, 2, 1), Err(SceneError::FutureInput));
+    assert_eq!(
+        s.shown_key(K::A as u16, P, 2, 1),
+        Err(SceneError::FutureInput)
+    );
     assert_eq!(s.windows().collect::<Vec<_>>(), before);
     assert_eq!(s.focused(), focus);
     assert_eq!(
-        s.key(K::A as u16, P, 1, 2).unwrap().key.unwrap().target,
+        s.shown_key(K::A as u16, P, 1, 2)
+            .unwrap()
+            .key
+            .unwrap()
+            .target,
         focus.unwrap()
     );
     assert_eq!(
-        s.pointer(mouse(40, 0, 0), 2),
+        s.shown_pointer(mouse(40, 0, 0), 2),
         Err(SceneError::TimeWentBackwards)
     );
-    assert!(s.move_window(first, geometry(20), 1).is_err());
+    assert!(s.shown_move(first, geometry(20), 1).is_err());
     assert_eq!(s.windows().collect::<Vec<_>>(), before);
 }
 #[test]
@@ -340,13 +354,74 @@ fn input_loss_and_ui_before_the_first_window_never_grant_accidental_focus() {
     key(&mut s, K::Delete, P, 3);
     let a0 = add(&mut s, a, 0, 20, 4);
     assert_eq!(s.focused(), None);
-    s.lost(5).unwrap();
+    s.shown_lost(5).unwrap();
     assert!(s.trusted_ui_active());
-    assert_eq!(
-        s.close_trusted_ui(UiChoice::Restore, 6).unwrap().gained,
-        None
-    );
+    assert_eq!(s.shown_close(UiChoice::Restore, 6).unwrap().gained, None);
     assert!(s.window(a0).unwrap().attention);
-    assert!(s.key(K::A as u16, P, 1, 7).unwrap().key.is_none());
+    assert!(s.shown_key(K::A as u16, P, 1, 7).unwrap().key.is_none());
     assert_eq!(s.focused(), None);
+}
+
+// Existing policy fixtures model a renderer that presents synchronously after
+// each successful operation. Delayed-presentation regressions use the raw API.
+trait ShownInput {
+    fn shown_key(
+        &mut self,
+        code: u16,
+        state: KeyState,
+        event: u64,
+        now: u64,
+    ) -> Result<SceneUpdate, SceneError>;
+    fn shown_pointer(&mut self, sample: PointerSample, now: u64)
+    -> Result<SceneUpdate, SceneError>;
+    fn shown_close(&mut self, choice: UiChoice, now: u64) -> Result<SceneUpdate, SceneError>;
+    fn shown_lost(&mut self, now: u64) -> Result<SceneUpdate, SceneError>;
+    fn shown_move(
+        &mut self,
+        target: WindowTarget,
+        geometry: WindowGeometry,
+        now: u64,
+    ) -> Result<SceneUpdate, SceneError>;
+}
+impl ShownInput for WindowScene {
+    fn shown_key(
+        &mut self,
+        code: u16,
+        state: KeyState,
+        event: u64,
+        now: u64,
+    ) -> Result<SceneUpdate, SceneError> {
+        let out = self.key(code, state, event, now)?;
+        self.presented(now)?;
+        Ok(out)
+    }
+    fn shown_pointer(
+        &mut self,
+        sample: PointerSample,
+        now: u64,
+    ) -> Result<SceneUpdate, SceneError> {
+        let out = self.pointer(sample, now)?;
+        self.presented(now)?;
+        Ok(out)
+    }
+    fn shown_close(&mut self, choice: UiChoice, now: u64) -> Result<SceneUpdate, SceneError> {
+        let out = self.close_trusted_ui(choice, now)?;
+        self.presented(now)?;
+        Ok(out)
+    }
+    fn shown_lost(&mut self, now: u64) -> Result<SceneUpdate, SceneError> {
+        let out = self.lost(now)?;
+        self.presented(now)?;
+        Ok(out)
+    }
+    fn shown_move(
+        &mut self,
+        target: WindowTarget,
+        geometry: WindowGeometry,
+        now: u64,
+    ) -> Result<SceneUpdate, SceneError> {
+        let out = self.move_window(target, geometry, now)?;
+        self.presented(now)?;
+        Ok(out)
+    }
 }

@@ -1653,9 +1653,11 @@ decoração; não consulta alfa e não atravessa uma janela até à de baixo.
 Hover pode produzir POINTER no conteúdo de uma janela sem foco; a decisão
 de foco por clique é separada da entrega de movimento.
 
-changed_at_ns marca aparecimento, movimento, exposição de uma área antes
-coberta e subida sem clique direto do utilizador. O dono da cena atualiza
-esse campo em cada mudança; o filtro não calcula o histórico de exposição.
+PointerWindow.presented é false para aparecimento, movimento, exposição de
+uma área antes coberta e subida sem clique direto. Enquanto false, o alvo
+não recebe hover nem cliques, sem fall-through. Só a confirmação confiável
+de apresentação o torna true e carimba changed_at_ns; os 500 ms contam a
+partir daí. O filtro não calcula o histórico de exposição por si.
 Uma subida pelo clique que dá foco não reinicia o prazo. O tempo do evento
 INPUT tem de estar no mesmo relógio; não substituir um evento antigo pelo
 tempo atual para o tornar elegível. Um clique com idade inferior a 500 ms,
@@ -1670,6 +1672,10 @@ máscara completa ficar a zero. Os eventos permanecem nesse alvo, mesmo ao
 atravessar outras janelas ou a barra. Coordenadas locais fora do conteúdo
 podem ser negativas ou ultrapassar o tamanho; não são limitadas à janela.
 Ao sair do conteúdo há POINTER_LEAVE; o arrasto continua no alvo capturado.
+Se a geometria da aplicação ficar por apresentar, a captura fica muda até
+máscara neutra. Uma captura confiável de decoração já iniciada pode continuar
+o mesmo movimento enquanto redesenha; não pode adicionar uma ativação nova
+nessa geometria pendente (botões adicionais recentes abrem captura muda).
 Depois da libertação, só a próxima amostra seleciona outra janela. Um novo
 botão premido numa janela capturada que ficou recente cancela a entrega e
 abre captura muda, tanto em conteúdo como em decoração.
@@ -1704,8 +1710,7 @@ política completa de criação/destruição/foco do compositor nesta biblioteca
 
 Fornece: CODEX. WindowScene possui ordem/geometry das janelas, dano, foco,
 estado de input e tempos de exposição, sem buffers, píxeis ou transporte.
-Memória fixa de cerca de 7 KiB; conservar em storage estático/heap do
-compositor. windows/window devolvem metadados por valor; só damage_mut permite
+Memória fixa; conservar em storage estático/heap do compositor. windows/window devolvem metadados por valor; só damage_mut permite
 modificação externa, sem expor geometria ou os filtros em modo mutável.
 
 register_client emite ClientId opaco, global e monotónico, sem wrap; excesso
@@ -1730,12 +1735,29 @@ cliente sem focar provisoriamente outras janelas desse cliente em saída.
 
 move_window é uma operação confiável do compositor e conserva dimensões;
 não existe pedido de posição de cliente nem resize implícito. Movimento e
-remoção atualizam changed_at_ns das janelas inferiores cujo frame intersecta
-a área antiga. É uma aproximação conservadora de exposição: pode voltar a
+remoção marcam presented=false nas janelas inferiores cujo frame intersecta
+a área antiga. Até confirmar, changed_at_ns conserva a marca da mutação;
+o bit false impede usá-la como prova de visibilidade. É uma aproximação conservadora de exposição: pode voltar a
 proteger uma área ainda coberta por outra janela. Uma subida de foco sem
 clique marca o alvo recente; uma subida pelo clique elegível conserva o
 prazo anterior. Dano inclui áreas antigas/novas, interseções da subida,
 decorações de foco e barra; a cena nasce com dano total.
+
+**Confirmação de visibilidade (D-171):** a cena nasce com
+input_awaiting_presentation=true. Foco, Alt+Tab, SAK, fecho da UI e perda
+voltam a armar esta fronteira. Enquanto pendente, key só atualiza estado
+físico/quarentena e SAK; pointer atualiza posição/máscaras mas mantém o
+gesto mudo, incluindo controlos confiáveis. close_trusted_ui devolve
+PresentationPending enquanto a UI ainda não foi mostrada.
+
+presented(now) é exclusivo do apresentador confiável, depois de concluir
+a cena/dano: certifica as geometrias pendentes, carimba os seus 500 ms e
+sela a fronteira global de foco/UI com now. Não renova os tempos de janelas
+inalteradas. Fechar o overlay marca toda a cena de aplicações por apresentar,
+pois também expõe janelas de fundo que não se moveram. Um pedido de fundo que não troca foco/UI não arma a fronteira
+global nem engole teclas de outro cliente. A cena completa inclui geometria
+oculta; uma futura exposição volta a exigir apresentação. Nas fixtures,
+a apresentação imediata é explícita, sem modo legado permissivo.
 
 key/pointer recebem tanto o timestamp original do evento como now do relógio
 atual confiável. now nunca anda para trás; eventos futuros ou fora da ordem
@@ -1991,13 +2013,42 @@ uma fila falha. `InputOutcome::interrupted` obriga o consumidor dos
 controlos confiáveis a cancelar o gesto. Só se expõem vistas de leitura
 da cena, nomes, títulos e buffers.
 
-COMMIT só conserva o buffer pendente e o dano. Ainda não há conclusão
-pública de apresentação, FRAME_DONE/RELEASE, desenho, adaptador de layout
-por destino (`KEY.character = None`), allocator/adaptadores nativos ou
-executável Ring 3. A futura apresentação tem de confirmar DISPLAY e
-carimbar a **visibilidade real** das mudanças de geometria/UI antes de
-permitir cliques; o tempo da mutação de metadados não basta se o desenho
-se atrasar. Estes testes de biblioteca não validam essa integração.
+**Conclusão de apresentação** (`kitty-compositor`, D-170):
+`present_with(callback, clock)` fornece uma `Frame` imutável e mantém a
+posse exclusiva do servidor durante o callback. `Frame::scene`, `damage`,
+`trusted_label` e `title` são vistas de leitura. `buffer(target)` seleciona
+a submissão seguinte para esse quadro ou devolve o buffer atual; chamadas
+repetidas selecionam no máximo uma vez. `displayed(target)` só inspeciona
+a imagem anterior. Não se expõe um recibo nem uma operação de ACK separada.
+
+O callback é código confiável do compositor e **só devolve Ok depois de
+renderizar a cena/dano e concluir DISPLAY**. Um cliente não o fornece. Só
+as submissões selecionadas são consumidas, com RELEASE do slot anterior
+antes de FRAME_DONE. O clock consultado após apresentar dá o time_ns e chama
+WindowScene::presented antes de limpar dano e enfileirar ACKs. Assim,
+mutação/desconexão durante os ACKs continua por apresentar. Erro de backend
+não certifica visibilidade; falha/regressão do clock fecha os recursos sem
+novos ACKs. Sem slot anterior ou
+com atualização do mesmo slot, não há RELEASE. Janelas ignoradas e a
+segunda submissão antes do primeiro quadro conservam o seu dano. O dano
+criado por desconexões durante a conclusão também não é apagado.
+
+Erro do backend conserva slots, mapeamentos e eventos anteriores e
+invalida o ecrã inteiro para repetir o desenho, sem tentar desfazer uma
+escrita física parcial. `PresentReport` indica adopted/closed/pending.
+Não há alocação nesta transação, nem leitura de pedidos entre seleção e
+conclusão. As marcas de seleção vivem só nessa chamada; identidades de
+clientes/gerações nunca são substituídas por uma janela com o mesmo índice.
+
+O callback e as leituras de MEMORY ainda precisam de adaptadores nativos,
+com semântica definida perante escrita concorrente da aplicação; não
+criar uma slice Rust que prometa imutabilidade dessa memória partilhada.
+A integração DISPLAY nativa e o executável Ring 3 não estão feitos. Também
+faltam layout por destino (#257; KEY.character = None), allocator e render
+confiável. A biblioteca já liga a certificação de visibilidade ao Ok e ao
+clock final do callback, mas o backend nativo tem de corresponder a pixels
+realmente apresentados. Os testes de biblioteca e DoubleBuffer no host não
+validam essa integração de hardware.
 
 **Pré-requisitos do kernel** (CLAUDE, antes do compositor final):
 - **esperar em vários objetos:** o compositor dorme até haver input **ou** uma mensagem de qualquer cliente;

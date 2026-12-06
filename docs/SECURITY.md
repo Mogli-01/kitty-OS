@@ -220,8 +220,9 @@ O relógio atual não substitui timestamps antigos: input anterior ou empatado
 com a fronteira de foco/UI é filtrado, mantendo a SAK disponível. Um gesto
 antigo não ativa controlos do overlay ao abrir nem aplicações ao fechar a UI.
 A retirada de um cliente não cancela gestos de outros. SceneUpdate exige
-FOCUS 0/1 mesmo para a mesma janela em Alt+Tab. Buffers, transporte, layout,
-render confiável e revisão de segurança completa do compositor estão pendentes.
+FOCUS 0/1 mesmo para a mesma janela em Alt+Tab. Buffers e transporte estão
+ligados no dispatcher; adaptadores nativos, layout, render confiável e revisão
+de segurança completa do compositor estão pendentes.
 
 ## Dispatcher e posse dos recursos gráficos (Fase 13, CODEX)
 
@@ -241,10 +242,34 @@ clock fecha todos os recursos. Uma leitura posterior à mudança sela a
 fronteira de foco contra input acumulado durante preempção; pedidos de
 fundo não podem usar essa fronteira para engolir teclas de outro cliente.
 
-Esta etapa só guarda COMMIT, sem apresentar nem gerar FRAME_DONE/RELEASE.
-Antes do executável, a proteção de cliques tem de contar os 500 ms desde
-**a apresentação real** das mudanças e bloquear gestos antigos na entrada
-da UI confiável antes de ela aparecer. As marcas de mutação da cena, por
-si, não provam que o utilizador viu a geometria. Rendering, layout por
-destino, adaptadores nativos, validação Ring 3 e revisão completa da Fase 13
-continuam pendentes. Sem unsafe ou dependências externas novas.
+A conclusão de buffers usa present_with e uma Frame imutável. Só são
+confirmadas as submissões selecionadas por buffer(target) num callback
+confiável que concluiu a apresentação; não há um recibo público reutilizável.
+Falha do backend conserva a posse e os eventos anteriores e força redesenho
+total. O clock final inválido fecha os recursos sem inventar ACKs. RELEASE
+precede FRAME_DONE. A garantia de que o Ok corresponde a DISPLAY é uma
+obrigação do futuro backend nativo, ainda sem ensaio Ring 3 nesta etapa.
+As leituras de MEMORY também têm de tolerar o escritor concorrente sem
+prometer a imutabilidade de uma slice Rust sobre esses bytes.
+
+A visibilidade tem estado explícito: geometria nova/movida/exposta ou
+subida sem clique fica presented=false e não recebe hover nem cliques.
+Só o Ok da apresentação com clock final inicia os 500 ms dessas janelas;
+quadros sem mudanças não renovam a guarda. Fechar o overlay volta a marcar
+a cena de aplicações, incluindo janelas de fundo imóveis, como exposta e
+por apresentar. A mudança global de foco/UI,
+incluindo SAK/perda, bloqueia KEY e gestos até confirmar o quadro. Estado
+físico/quarentena e SAK continuam ativos, sem repetir Alt+Tab enfileirado.
+A UI ainda não mostrada não pode ser selecionada/fechada. Um gesto antigo
+permanece mudo até máscara neutra, inclusive depois de confirmar a imagem.
+Pedidos de fundo sem troca de foco não bloqueiam o teclado de outro cliente.
+
+present_with certifica a cena antes de enfileirar ACKs; desconexões novas
+continuam pendentes. Falha de apresentação não certifica visibilidade. Uma
+captura de aplicação cuja geometria deixa de ser apresentada é cancelada;
+o mesmo arrasto confiável de decoração pode continuar, sem botões adicionais
+ativarem outro controlo. O renderer nativo tem de devolver Ok só após os
+pixels e processar também dano/foco/UI mesmo sem COMMIT. Esta obrigação e as
+leituras concorrentes MEMORY ainda não estão validadas em Ring 3. Rendering,
+layout, adaptadores nativos e revisão completa da Fase 13 continuam pendentes.
+Sem unsafe ou dependências externas novas.

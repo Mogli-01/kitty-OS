@@ -43,14 +43,49 @@ descarta o gesto dos seus controlos quando `InputOutcome::interrupted`
 estiver ativo. `scene`, títulos, nomes e buffers têm apenas vistas de
 leitura; não há acesso mutável às sessões ou aos filtros.
 
-COMMIT guarda uma submissão e dano. `pending_frame` permite examiná-la,
-mas esta biblioteca ainda não consome a submissão, não faz FRAME_DONE
-nem RELEASE e não declara uma frame apresentada. A integração seguinte
-precisa de uma transação de desenho/apresentação real e de contabilizar a
-visibilidade da geometria e da UI confiável antes de admitir cliques.
-Também faltam layout de texto por destino (`KEY.character` fica None),
-fonte/nomes completos, controlos confiáveis, adaptadores nativos,
-allocator de userland e ensaio assinado em Ring 3.
+COMMIT guarda uma submissão e dano. `present_with(callback, clock)` cria
+uma vista Frame imutável; `Frame::buffer(target)` seleciona a submissão
+seguinte (ou devolve o buffer atual se não houver uma nova). Inspecionar
+metadados ou usar `Frame::displayed` não seleciona nada. O callback é código
+**confiável** do compositor: tem de desenhar a cena/dano e concluir a
+apresentação no DISPLAY antes de devolver Ok. Uma aplicação nunca fornece
+este callback. Não há recibo público que possa ser reutilizado.
+
+Só depois desse sucesso são consumidas as submissões selecionadas. RELEASE
+precede FRAME_DONE, com clock consultado depois da apresentação. O primeiro
+quadro não liberta um buffer e uma atualização do mesmo slot também não.
+A segunda submissão inicial e janelas ignoradas mantêm dano para um quadro
+posterior. O relatório indica quantas foram adotadas e quantas continuam
+pendentes. A apresentação não aloca nem lê novos pedidos durante o callback.
+
+Se o backend falhar, os slots/mapeamentos e eventos anteriores conservam-se
+e o ecrã inteiro fica inválido para obrigar a redesenhar na tentativa
+seguinte. Isto não desfaz uma escrita parcial no ecrã físico. Falha/regressão
+do clock final fecha os recursos sem inventar timestamp nem novos ACKs.
+A API não impõe sozinha que um backend cumpra a sua confirmação; os testes
+usam backends simulados e um ensaio de DoubleBuffer real **no host**.
+
+A cena distingue geometria alterada de geometria apresentada. O sucesso do
+callback, seguido do clock final, confirma presented e inicia os 500 ms das
+janelas que mudaram. Janelas inalteradas conservam a marca anterior. Até ao
+quadro que mostra um novo foco/UI, o teclado só atualiza estado físico e
+SAK, e o rato mantém o gesto mudo. O overlay ainda não mostrado não pode ser
+selecionado/fechado. Pedidos de fundo sem troca de foco não engolem teclas.
+Uma janela ainda não apresentada também não recebe hover/clicks. Captura de
+aplicação inválida fica muda; um arrasto confiável já iniciado pode continuar
+na mesma decoração, sem ativar outro controlo.
+
+O ciclo nativo tem de servir dano de cena e input_awaiting_presentation,
+mesmo se has_pending_frames for false: a primeira decoração, foco/UI e
+barra também precisam de um quadro, mesmo sem COMMIT. Um Ok prematuro do
+backend continua a quebrar esse contrato, pelo que a integração nativa tem
+de o validar. Erro de desenho não confirma visibilidade.
+
+Continuam pendentes o renderer nativo, layout por destino (#257; KEY.character fica None),
+fonte/nomes completos, controlos confiáveis, adaptadores nativos, allocator
+de userland e ensaio assinado em Ring 3. O backend MEMORY tem de fornecer
+leituras definidas sob escrita concorrente da aplicação, sem fabricar uma
+slice Rust com promessa de imutabilidade sobre esses bytes.
 
 Validação:
 

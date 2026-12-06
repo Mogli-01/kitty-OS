@@ -29,11 +29,21 @@ fuzz_target!(|data: &[u8]| {
     let mut mask = 0u32;
     let mut now = 0u64;
     for c in data.as_chunks::<8>().0.iter().take(1024) {
+        // A confirmed frame between ordinary policy operations. Some commands
+        // deliberately defer it to exercise the pending-input boundary.
+        if c[7] & 64 == 0 {
+            let pending = scene.input_awaiting_presentation();
+            scene.presented(now).unwrap();
+            if pending {
+                boundary = Some(now);
+            }
+        }
         now += u64::from(c[6]) * 10_000_000; // Bounded by 1024 commands.
         let client = usize::from(c[1] % 4);
         let slot = usize::from(c[2] % 4);
         let before: Vec<_> = scene.windows().collect();
         let old_focus = scene.focused();
+        let input_pending = scene.input_awaiting_presentation();
         let old_ui = scene.trusted_ui_active();
         let mut out = SceneUpdate::default();
         let event = if c[7] & 16 != 0 {
@@ -255,6 +265,8 @@ fuzz_target!(|data: &[u8]| {
                 origin = None;
             }
             if let Some(pointer) = out.pointer {
+                assert!(!input_pending);
+                assert!(scene.window(pointer.target).unwrap().metadata.presented);
                 assert!(!scene.trusted_ui_active());
                 assert!(boundary.is_none_or(|at| sample.time_ns > at));
                 assert_eq!(pointer.buttons, sample.buttons);
@@ -281,6 +293,7 @@ fuzz_target!(|data: &[u8]| {
                 origin = None;
             }
             if out.trusted.is_some() {
+                assert!(!input_pending);
                 assert!(boundary.is_none_or(|at| sample.time_ns > at));
             }
             if scene.trusted_ui_active() {
@@ -300,6 +313,7 @@ fuzz_target!(|data: &[u8]| {
             saved = old_focus;
         }
         if let Some(key) = out.key {
+            assert!(!input_pending);
             assert_eq!(scene.focused(), Some(key.target));
             assert!(!scene.trusted_ui_active());
             assert!(boundary.is_none_or(|at| key.time_ns > at));
