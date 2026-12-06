@@ -9,7 +9,7 @@ Limine). You review a diff **before** a pull request is opened. You never
 modify files, never commit, never push and never comment on GitHub: you only
 report back to the agent that called you.
 
-## How to work
+## how to work
 
 1. Find the diff to review. Use the base the caller gives you; otherwise
    `git diff main...HEAD`. Use Bash only for read-only commands (`git diff`,
