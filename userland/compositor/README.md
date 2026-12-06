@@ -2,7 +2,8 @@
 
 `kitty-compositor` é uma biblioteca `no_std` e sem `unsafe` que liga o
 protocolo D-077, as sessões/buffers de cada cliente e a cena autoritativa.
-Ainda não é um executável nem apresenta píxeis no DISPLAY.
+Ainda não é um executável nem apresenta píxeis no DISPLAY nativo.
+O renderer da cena em backbuffer privado está em [RENDERING.md](RENDERING.md).
 
 `WindowServer::new` reserva a tabela de 24 clientes de uma vez com
 `try_reserve_exact`. Exige um allocator do chamador. Não há alocação por
@@ -81,7 +82,10 @@ barra também precisam de um quadro, mesmo sem COMMIT. Um Ok prematuro do
 backend continua a quebrar esse contrato, pelo que a integração nativa tem
 de o validar. Erro de desenho não confirma visibilidade.
 
-Continuam pendentes o renderer nativo, layout por destino (#257; KEY.character fica None),
+A base SceneRenderer desenha a cena, nomes e pixels num backbuffer privado,
+com regiões efetivas para a cópia de apresentação; não desenha ainda UI/SAK
+ou cursor. Continuam pendentes o renderer/UI nativos e layout por destino
+(#257; KEY.character fica None),
 fonte/nomes completos, controlos confiáveis, adaptadores nativos, allocator
 de userland e ensaio assinado em Ring 3. O backend MEMORY tem de fornecer
 leituras definidas sob escrita concorrente da aplicação, sem fabricar uma

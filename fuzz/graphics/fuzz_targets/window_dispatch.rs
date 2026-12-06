@@ -1,11 +1,15 @@
 #![no_main]
-use kitty_compositor::{ClientChannel, MemoryHandle, PresentError, WindowServer};
+use kitty_compositor::{
+    ClientChannel, MemoryHandle, PresentError, WindowServer,
+    render::{PixelSource, RenderError, SceneRenderer},
+};
 use kitty_gfx::{
-    Point,
+    Canvas, Color, Point,
+    font::Psf2Font,
     window_input::pointer::PointerSample,
     window_protocol::{
         BufferSlot, DamageRects, Event, KeyState, MAX_MESSAGE_BYTES, Message, Request,
-        decode_event, encode_request,
+        TEXT_ACCENTS, decode_event, encode_request,
     },
     window_scene::UiChoice,
 };
@@ -15,6 +19,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     rc::Rc,
+    sync::LazyLock,
 };
 
 // Every acquired handle has one state: owned, mapped, unmapped, closed.
@@ -51,6 +56,52 @@ impl Drop for Mapping {
         l[self.0.id] = 2;
     }
 }
+impl PixelSource for Mapping {
+    fn read_pixels(&self, offset: usize, output: &mut [u8]) -> Result<(), Error> {
+        if self.0.mode & 128 != 0 {
+            return Err(Error::IO);
+        }
+        assert_eq!(offset % 4, 0);
+        assert_eq!(output.len() % 4, 0);
+        assert!(output.len() <= 512);
+        let len = self.0.byte_len()? as usize;
+        if offset.checked_add(output.len()).is_none_or(|end| end > len) {
+            return Err(Error::FAULT);
+        }
+        let pixel = [
+            77,
+            99,
+            self.0.mode,
+            if self.0.mode & 32 == 0 { 255 } else { 128 },
+        ];
+        for chunk in output.as_chunks_mut::<4>().0 {
+            *chunk = pixel;
+        }
+        Ok(())
+    }
+}
+static FONT: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let chars: Vec<_> = (' '..='~').chain(TEXT_ACCENTS.chars()).collect();
+    let mut font = vec![0; 32];
+    for (offset, value) in [
+        (0, 0x864ab572u32),
+        (8, 32),
+        (12, 1),
+        (16, chars.len() as u32),
+        (20, 1),
+        (24, 1),
+        (28, 1),
+    ] {
+        font[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    font.resize(32 + chars.len(), 0x80);
+    for ch in chars {
+        let mut bytes = [0; 4];
+        font.extend_from_slice(ch.encode_utf8(&mut bytes).as_bytes());
+        font.push(0xff);
+    }
+    font
+});
 impl MemoryHandle for Memory {
     type Mapping = Mapping;
     fn info(&self) -> Result<HandleInfo, Error> {
@@ -169,7 +220,9 @@ fn poll(server: &mut WindowServer<Channel>, now: &Cell<u64>) {
 fuzz_target!(|data: &[u8]| {
     let ledger = Ledger::default();
     let now = Cell::new(0);
-    let mut server = WindowServer::new(600, 400, 20, 16).unwrap();
+    let mut renderer = None;
+    let mut display = None;
+    let mut server = WindowServer::new(96, 64, 20, 16).unwrap();
     let mut wires = core::array::from_fn::<_, 4, _>(|_| Rc::new(RefCell::new(Wire::default())));
     let mut ids = wires
         .each_ref()
@@ -255,7 +308,7 @@ fuzz_target!(|data: &[u8]| {
         };
         let mut handles = core::array::from_fn(|_| None);
         let mut error = None;
-        let body = match c[0] % 17 {
+        let body = match c[0] % 18 {
             0 => Some(request(Request::Hello, 3)),
             1 => Some(request(
                 Request::CreateWindow {
@@ -361,6 +414,10 @@ fuzz_target!(|data: &[u8]| {
                 None
             }
             16 => {
+                // This opcode uses a different, generic mock presenter. Its
+                // successful damage clear must not leave the renderer's old
+                // private cache in use when switching back to real pixels.
+                renderer = None;
                 let before: Vec<_> = server
                     .scene()
                     .windows()
@@ -418,6 +475,92 @@ fuzz_target!(|data: &[u8]| {
                     // Sends happen in the following poll, after the mock
                     // presenter has confirmed success independently.
                     for target in selected {
+                        if let Some(i) = ids.iter().position(|id| *id == Some(target.client)) {
+                            let mut w = wires[i].borrow_mut();
+                            if !w.confirmed.contains(&target.window) {
+                                w.confirmed.push(target.window);
+                            }
+                        }
+                    }
+                } else if matches!(result, Err(PresentError::Backend(_))) {
+                    for (target, pending, displayed) in before {
+                        assert_eq!(
+                            server.pending_frame(target).map(|f| f.mapping.0.id),
+                            pending
+                        );
+                        assert_eq!(server.displayed(target).map(|m| m.0.id), displayed);
+                    }
+                }
+                None
+            }
+            17 => {
+                let painter = renderer.get_or_insert_with(|| {
+                    SceneRenderer::new(Psf2Font::parse(&FONT).unwrap(), 96, 64).unwrap()
+                });
+                let front = display.get_or_insert_with(|| vec![0; 96 * 64 * 4]);
+                let mut reference =
+                    SceneRenderer::new(Psf2Font::parse(&FONT).unwrap(), 96, 64).unwrap();
+                let before: Vec<_> = server
+                    .scene()
+                    .windows()
+                    .map(|w| {
+                        let t = w.metadata.target;
+                        (
+                            t,
+                            server.pending_frame(t).map(|f| f.mapping.0.id),
+                            server.displayed(t).map(|m| m.0.id),
+                        )
+                    })
+                    .collect();
+                let result = server.present_with(
+                    |frame| -> Result<(), RenderError> {
+                        let rendered = painter.render(frame)?;
+                        let source = rendered.surface();
+                        let full = reference.render(frame)?;
+                        let allowed = [
+                            Color::rgb(0x16, 0x1b, 0x27),
+                            Color::rgb(0x25, 0x38, 0x4f),
+                            Color::rgb(0xf4, 0xed, 0xe7),
+                            Color::rgb(0xf3, 0xb4, 0x77),
+                        ];
+                        for y in 0..20 {
+                            for x in 0..96 {
+                                assert!(allowed.contains(&source.pixel(Point { x, y }).unwrap()));
+                            }
+                        }
+                        let mut target =
+                            Canvas::new(front, 96, 64, 96 * 4).map_err(RenderError::Graphics)?;
+                        for &region in rendered.regions() {
+                            target.blit(source, region, region.origin);
+                        }
+                        // Compare the actual incremental display, not just
+                        // the private cache, against full recomposition.
+                        for y in 0..64 {
+                            for x in 0..96 {
+                                let at = Point { x, y };
+                                assert_eq!(target.as_surface().pixel(at), full.surface().pixel(at));
+                            }
+                        }
+                        Ok(())
+                    },
+                    || {
+                        now.set(now.get() + 1);
+                        Ok(now.get())
+                    },
+                );
+                if let Ok(report) = result {
+                    assert_eq!(
+                        report.adopted,
+                        before
+                            .iter()
+                            .filter(|(_, pending, _)| pending.is_some())
+                            .count()
+                    );
+                    for (target, pending, displayed) in before {
+                        assert_eq!(
+                            server.displayed(target).map(|m| m.0.id),
+                            pending.or(displayed)
+                        );
                         if let Some(i) = ids.iter().position(|id| *id == Some(target.client)) {
                             let mut w = wires[i].borrow_mut();
                             if !w.confirmed.contains(&target.window) {

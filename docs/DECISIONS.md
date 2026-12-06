@@ -2151,3 +2151,45 @@ rearma a guarda também das janelas de fundo que ficaram imóveis. As fixtures a
 modo permissivo. Sem unsafe, dependências ou ABI novos. A implementação
 nativa tem de cumprir o Ok após os pixels e servir dano/UI mesmo sem COMMIT;
 essa validação de hardware permanece pendente.
+
+### D-172 — Renderer privado, nomes completos e dano efetivo (2026-12-05, CODEX)
+
+Compor diretamente de slices imutáveis sobre MEMORY escrita por outro
+processo prometeria uma imutabilidade inexistente. PixelSource copia para
+blocos privados de até 512 B, com metadados já validados e erro atribuído ao
+WindowTarget. O renderer trata os bytes apenas como BGRA, compõe alfa nas
+regiões de dano e desenha barra/decor/nome confiável fora do conteúdo.
+
+PSF2 fornece aliases Unicode e índices; uma passagem constrói a cache fixa
+de 128 índices para o charset do protocolo. O nome é medido em escalares
+com padding e nunca cortado/substituído. Só o título não confiável pode
+ser recortado e usar `?`; a fonte tem de fornecer esse glifo. A paleta é a
+de IDENTITY.md, com estilo próprio para o nome e contorno de foco.
+
+O backbuffer privado é reservado uma vez de forma falível, até 64 MiB.
+RenderedFrame empresta superfície e regiões efetivas: a primeira imagem ou
+recuperação exige cópia completa, mesmo com dano parcial da cena. Erro
+parcial invalida a cache e não expõe superfície completa. Não há alocação
+por quadro no renderer. Render não é apresentação: o callback tem de copiar
+as regiões efetivas e só depois devolver Ok. UI ativa é recusada até haver
+renderer/controlos confiáveis; não se certifica um placeholder. Sem unsafe
+ou crates externos. kitty-ps2 é apenas dependência interna de testes para
+ativar a SAK com códigos físicos nomeados. Native MEMORY/DISPLAY, fontes
+reais/TrueType, cursor, allocator e Ring 3 permanecem por validar/ligar.
+
+### D-173 — Cursor próprio no renderer da cena (2026-12-05, CODEX)
+
+O renderer reutiliza Cursor da biblioteca gráfica, com sprite original
+constante 16×16 e hotspot (0,0), escala 1:1. Não há pedido D-077 para mudar
+imagem, hotspot ou visibilidade. WindowScene expõe só a posição já aceite
+e limitada pelo router; começa oculta e volta a None em perda de input.
+O renderer desenha-o acima da barra e acrescenta limites antigos/novos ao
+dano efetivo. Cursor::draw_in_local traduz coordenadas para canvases de
+regiões, sem alterar draw_in usado por canvases do ecrã completo.
+
+needs_render(scene) inclui mudanças só do cursor, para o ciclo não depender
+apenas do dano das janelas. Deve ser combinado com has_pending_frames para
+concluir submissões sem dano. Não há alocação por movimento/quadro, unsafe,
+dependência nova ou mudança de ABI. DISPLAY/ciclo nativos, escala e recursos
+configuráveis, UI SAK e validação física continuam pendentes. A alocação e
+cópia de apresentação continuam com os contratos D-172/D-170.

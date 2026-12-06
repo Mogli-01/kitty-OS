@@ -1565,6 +1565,16 @@ A CI liga uma cópia descartável da imagem ATA, com escritas recusadas, para
 os dois firmwares/perfis. Esta etapa ainda não executa leituras AHCI de
 sectores nem publica um segundo mount de disco.
 
+### Índices e aliases PSF2 (Fase 10) — INSTÁVEL
+
+`Psf2Font::glyph_index_for_char` devolve o índice do primeiro alias escalar,
+com as mesmas regras de glyph_for_char. `unicode_aliases` empresta a tabela
+validada e itera (char, usize) por ordem do ficheiro, incluindo duplicados,
+sem sequências de vários caracteres nem alocação. Permite construir caches
+numa passagem. Glyphs continuam obtidos por bitmap().glyph(index), validado.
+O charset não ASCII D-077 está em `window_protocol::TEXT_ACCENTS`, também
+usado por codificador/descodificador e pela cache do renderer.
+
 ### Leitura de fontes TrueType (Fase 10) — INSTÁVEL
 
 `kitty_gfx::font::TrueTypeFont` abre um sfnt TrueType isolado com
@@ -2049,6 +2059,59 @@ confiável. A biblioteca já liga a certificação de visibilidade ao Ok e ao
 clock final do callback, mas o backend nativo tem de corresponder a pixels
 realmente apresentados. Os testes de biblioteca e DoubleBuffer no host não
 validam essa integração de hardware.
+
+**Renderer da cena** (`kitty-compositor::render`, D-172):
+`SceneRenderer::new(font: Psf2Font, width, height)` reserva o backbuffer
+BGRA privado uma vez, de forma falível, com máximo de 64 MiB. A fonte é
+confiável, com aliases Unicode e substituto `?`. Uma cache fixa de 128
+índices é construída numa passagem; não há procura na tabela por glifo em
+cada frame. `label_width` valida o nome D-077 e mede os escalares completos
+com padding; usar em admit. Largura/altura e glifos do nome são reverificados
+antes de desenhar. O nome não tem fallback/corte; só o título não confiável
+pode ser cortado ou usar o glifo substituto, sempre fora da área do nome.
+
+`PixelSource::read_pixels(offset: usize, output: &mut [u8]) -> Result<(),
+kitty_syscall::Error>` copia exatamente o pedido para storage do compositor
+ou falha. O backend fornece leitura definida com escritor concorrente, sem
+fabricar slice imutável das páginas partilhadas. O renderer usa blocos de
+até 512 B e geometria da cena, compondo alfa fundo→topo só nas zonas de dano.
+A barra é opaca e desenhada no fim. Read { target, error } identifica a
+janela/cliente que o dono pode isolar; não há I/O nativo nesta camada.
+
+`render(&Frame) -> Result<RenderedFrame, RenderError>` devolve a superfície
+privada e as regiões efetivas para DISPLAY. Inicialização/recuperação
+precisam de cópia completa mesmo com Frame.damage parcial. `surface()`
+para inspeção devolve NotRendered antes do primeiro sucesso ou após falha
+parcial. Não há alocação por quadro; as vistas impedem um novo desenho
+mutável enquanto emprestadas. WindowScene expõe dimensions/top_bar por
+valor para verificar o viewport sem alterar a política.
+
+Dentro do callback, copiar RenderedFrame.surface nas RenderedFrame.regions
+para DISPLAY e só depois devolver Ok; renderização não certifica hardware.
+Uma cena com UI confiável ativa dá TrustedUiRequired: esta base não pode
+certificar um overlay ainda não implementado. UI/controlos, fontes
+reais, adaptação TrueType, MEMORY/INPUT/DISPLAY nativos e Ring 3 pendentes.
+A futura UI deve conservar hitboxes/identidades da última imagem apresentada,
+sem usar uma lista viva alterada por pedidos de fundo para ativar controlos
+que ainda não apareceram. Os testes usam fontes sintéticas e display no host.
+
+**Cursor da cena** (D-173, CODEX): `WindowScene::pointer_position() ->
+Option<Point>` é só de leitura: None no arranque/perda de input, Some com a
+posição limitada do último PointerSample aceite. Não é uma propriedade de
+cliente D-077. SceneRenderer tem sprite original constante 16×16, hotspot
+(0,0), escala 1:1, desenhado acima das janelas e da barra. Movimento e perda
+recompõem limites antigos/novos sem rasto; regiões locais preservam o
+alinhamento usando `kitty_gfx::Cursor::{bounds,draw_in_local}`.
+
+O ciclo apresenta quando `renderer.needs_render(server.scene())` ou
+`server.has_pending_frames()` forem verdadeiros. O primeiro inclui cache
+inválida, dano da cena e cursor; o segundo inclui COMMIT sem dano. Cursor
+não suja `scene.damage()`: as regiões efetivas do RenderedFrame incluem o
+seu dano próprio. Copiar sempre essas regiões. Não alternar apresentadores
+que limpam o dano mantendo uma cache antiga: recriar o renderer nesse caso.
+Falha de cópia DISPLAY invalida toda a cena no servidor antes da tentativa
+seguinte. Sem ABI, unsafe ou alocação por movimento/quadro novos; não há
+certificação do cursor no DISPLAY nativo.
 
 **Pré-requisitos do kernel** (CLAUDE, antes do compositor final):
 - **esperar em vários objetos:** o compositor dorme até haver input **ou** uma mensagem de qualquer cliente;

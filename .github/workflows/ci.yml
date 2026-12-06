@@ -185,7 +185,7 @@ jobs:
         env:
           CARGO_NET_OFFLINE: 'true'
         run: cargo fuzz run --fuzz-dir fuzz/graphics window_protocol -- -max_total_time=15 -timeout=5 -max_len=1024
-      - run: cargo clippy --manifest-path fuzz/graphics/Cargo.toml --bin keyboard_focus --bin pointer_capture --bin window_scene --bin window_dispatch --locked -- -D warnings
+      - run: cargo clippy --manifest-path fuzz/graphics/Cargo.toml --bin psf2 --bin keyboard_focus --bin pointer_capture --bin window_scene --bin window_dispatch --locked -- -D warnings
       - name: Fuzz keyboard focus and reserved shortcuts under AddressSanitizer
         env:
           CARGO_NET_OFFLINE: 'true'

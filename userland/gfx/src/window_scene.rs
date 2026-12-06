@@ -100,6 +100,7 @@ pub struct WindowScene {
     clients: [Client; MAX_CLIENTS],
     keyboard: KeyboardFocus<WindowTarget>,
     pointer: PointerRouter<WindowTarget>,
+    pointer_position: Option<Point>,
     damage: Damage,
     workspace: Rect,
     bar: Rect,
@@ -141,6 +142,7 @@ impl WindowScene {
             clients: [Client::EMPTY; MAX_CLIENTS],
             keyboard: KeyboardFocus::new(),
             pointer: PointerRouter::new(width, height, bar).map_err(SceneError::Pointer)?,
+            pointer_position: None,
             damage,
             workspace: Rect {
                 origin: Point {
@@ -232,6 +234,17 @@ impl WindowScene {
     }
     pub fn damage(&self) -> &Damage {
         &self.damage
+    }
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.bar.width, self.bar.height + self.workspace.height)
+    }
+    pub fn top_bar(&self) -> Rect {
+        self.bar
+    }
+    /// Last accepted, clamped input position. Hidden until a pointer sample
+    /// arrives, and hidden again after input loss until resynchronization.
+    pub fn pointer_position(&self) -> Option<Point> {
+        self.pointer_position
     }
     pub fn damage_mut(&mut self) -> &mut Damage {
         &mut self.damage
@@ -431,6 +444,7 @@ impl WindowScene {
             .map_err(SceneError::Pointer)?;
         self.now = now;
         self.last_input = Some(sample.time_ns);
+        self.pointer_position = Some(routed.position);
         out.leave = out.leave.or(routed.leave);
         out.position = Some(routed.position);
         out.pointer = routed.pointer;
@@ -444,6 +458,7 @@ impl WindowScene {
         self.time(now)?;
         let change = self.keyboard.lost();
         let leave = self.pointer.lost().leave;
+        self.pointer_position = None;
         self.now = now;
         self.last_input = None;
         self.focus_at = Some(now);

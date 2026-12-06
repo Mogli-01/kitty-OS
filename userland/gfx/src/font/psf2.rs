@@ -84,16 +84,30 @@ impl<'a> Psf2Font<'a> {
     /// no Unicode map have no aliases. Multi-character sequences do not act
     /// as aliases for their constituent scalars.
     pub fn glyph_for_char(self, character: char) -> Option<Glyph<'a>> {
-        let table = self.unicode?;
-        let index = table
-            .split(|&byte| byte == GLYPH_SEPARATOR)
-            .position(|record| {
-                let aliases = record.split(|&byte| byte == START_SEQUENCE).next();
-                aliases
-                    .and_then(|bytes| str::from_utf8(bytes).ok())
-                    .is_some_and(|text| text.chars().any(|alias| alias == character))
-            })?;
-        self.bitmap.glyph(index)
+        self.bitmap.glyph(self.glyph_index_for_char(character)?)
+    }
+
+    /// Stable atlas index for building a bounded lookup cache at font setup.
+    /// Uses the same first-alias and sequence rules as glyph_for_char.
+    pub fn glyph_index_for_char(self, character: char) -> Option<usize> {
+        self.unicode_aliases()
+            .find_map(|(alias, index)| (alias == character).then_some(index))
+    }
+
+    /// Scalar aliases in file order, excluding multi-character sequences.
+    /// Duplicate aliases are retained so callers can preserve first-match rules.
+    /// Iteration borrows the validated table and does not allocate.
+    pub fn unicode_aliases(self) -> impl Iterator<Item = (char, usize)> + 'a {
+        self.unicode.into_iter().flat_map(|table| {
+            table
+                .split(|&byte| byte == GLYPH_SEPARATOR)
+                .enumerate()
+                .filter_map(|(index, record)| {
+                    let aliases = record.split(|&byte| byte == START_SEQUENCE).next()?;
+                    Some((index, str::from_utf8(aliases).ok()?))
+                })
+                .flat_map(|(index, text)| text.chars().map(move |ch| (ch, index)))
+        })
     }
 }
 

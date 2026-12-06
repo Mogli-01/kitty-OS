@@ -14,6 +14,8 @@ pub use event::{Event, KeyState, Rejection, decode_event, encode_event};
 
 pub const MAX_MESSAGE_BYTES: usize = 512;
 pub const MAX_DAMAGE_RECTS: usize = 16;
+/// Non-ASCII scalars accepted in D-077 labels/titles, in addition to ASCII space..~.
+pub const TEXT_ACCENTS: &str = "ÁÀÂÃÉÊÍÓÔÕÚÜÇáàâãéêíóôõúüç";
 
 const HEADER_BYTES: usize = 8;
 const RECT_BYTES: usize = 16;
@@ -281,7 +283,7 @@ impl<'a> Reader<'a> {
 }
 
 fn is_allowed_char(character: char) -> bool {
-    (' '..='~').contains(&character) || "ÁÀÂÃÉÊÍÓÔÕÚÜÇáàâãéêíóôõúüç".contains(character)
+    (' '..='~').contains(&character) || TEXT_ACCENTS.contains(character)
 }
 
 #[cfg(test)]
