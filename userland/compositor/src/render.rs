@@ -1,7 +1,7 @@
 //! Dirty-region composition into a private backbuffer. No native DISPLAY I/O.
 use super::*;
 use kitty_gfx::{
-    Canvas, Color, Damage, Surface,
+    Canvas, Color, Cursor, Damage, Surface,
     font::{BitmapFont, Glyph, Psf2Font},
     window_protocol::TEXT_ACCENTS,
 };
@@ -14,6 +14,8 @@ const WINDOW: Color = Color::rgb(0x25, 0x38, 0x4f);
 const TEXT: Color = Color::rgb(0xf4, 0xed, 0xe7);
 const FOCUS: Color = Color::rgb(0xf3, 0xb4, 0x77);
 const ATTENTION: Color = Color::rgb(0xd8, 0x7f, 0x94);
+
+mod cursor;
 
 /// Copy exactly the requested bytes into compositor-owned storage or return
 /// an error. The native backend must implement defined reads under concurrent
@@ -66,6 +68,8 @@ pub struct SceneRenderer<'font> {
     pitch: usize,
     valid: bool,
     damage: Damage,
+    cursor: Cursor<'static>,
+    cursor_visible: bool,
 }
 
 impl<'font> SceneRenderer<'font> {
@@ -94,6 +98,8 @@ impl<'font> SceneRenderer<'font> {
             pitch,
             valid: false,
             damage: Damage::new(width, height).map_err(RenderError::Graphics)?,
+            cursor: cursor::new().map_err(RenderError::Graphics)?,
+            cursor_visible: false,
         })
     }
 
@@ -117,6 +123,15 @@ impl<'font> SceneRenderer<'font> {
         }
         Surface::new(&self.pixels, self.width, self.height, self.pitch)
             .map_err(RenderError::Graphics)
+    }
+
+    /// Includes cursor-only changes, which do not dirty application content.
+    /// Also schedule presentation when the server has pending submissions.
+    pub fn needs_render(&self, scene: &WindowScene) -> bool {
+        !self.valid
+            || scene.dimensions() != (self.width, self.height)
+            || !scene.damage().regions().is_empty()
+            || scene.pointer_position() != self.cursor_visible.then(|| self.cursor.position())
     }
 
     pub fn render<C: ClientChannel>(
@@ -175,6 +190,21 @@ impl<'font> SceneRenderer<'font> {
         } else {
             self.damage.invalidate_all();
         }
+        match scene.pointer_position() {
+            Some(position) => {
+                self.cursor.move_to(position, &mut self.damage);
+                if !self.cursor_visible {
+                    self.damage.record(self.cursor.bounds());
+                }
+                self.cursor_visible = true;
+            }
+            None => {
+                if self.cursor_visible {
+                    self.damage.record(self.cursor.bounds());
+                }
+                self.cursor_visible = false;
+            }
+        }
         self.valid = false;
         for &region in self.damage.regions() {
             let offset = region.origin.y as usize * self.pitch + region.origin.x as usize * 4;
@@ -232,6 +262,9 @@ impl<'font> SceneRenderer<'font> {
                 } else {
                     canvas.draw_ascii(inset(bar, region), "kittyOS", TEXT);
                 }
+            }
+            if self.cursor_visible {
+                self.cursor.draw_in_local(&mut canvas, region);
             }
         }
         self.valid = true;

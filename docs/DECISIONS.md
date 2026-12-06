@@ -2176,3 +2176,20 @@ renderer/controlos confiáveis; não se certifica um placeholder. Sem unsafe
 ou crates externos. kitty-ps2 é apenas dependência interna de testes para
 ativar a SAK com códigos físicos nomeados. Native MEMORY/DISPLAY, fontes
 reais/TrueType, cursor, allocator e Ring 3 permanecem por validar/ligar.
+
+### D-173 — Cursor próprio no renderer da cena (2026-12-05, CODEX)
+
+O renderer reutiliza Cursor da biblioteca gráfica, com sprite original
+constante 16×16 e hotspot (0,0), escala 1:1. Não há pedido D-077 para mudar
+imagem, hotspot ou visibilidade. WindowScene expõe só a posição já aceite
+e limitada pelo router; começa oculta e volta a None em perda de input.
+O renderer desenha-o acima da barra e acrescenta limites antigos/novos ao
+dano efetivo. Cursor::draw_in_local traduz coordenadas para canvases de
+regiões, sem alterar draw_in usado por canvases do ecrã completo.
+
+needs_render(scene) inclui mudanças só do cursor, para o ciclo não depender
+apenas do dano das janelas. Deve ser combinado com has_pending_frames para
+concluir submissões sem dano. Não há alocação por movimento/quadro, unsafe,
+dependência nova ou mudança de ABI. DISPLAY/ciclo nativos, escala e recursos
+configuráveis, UI SAK e validação física continuam pendentes. A alocação e
+cópia de apresentação continuam com os contratos D-172/D-170.

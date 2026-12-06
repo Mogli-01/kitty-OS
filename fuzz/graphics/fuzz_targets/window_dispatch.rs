@@ -414,6 +414,10 @@ fuzz_target!(|data: &[u8]| {
                 None
             }
             16 => {
+                // This opcode uses a different, generic mock presenter. Its
+                // successful damage clear must not leave the renderer's old
+                // private cache in use when switching back to real pixels.
+                renderer = None;
                 let before: Vec<_> = server
                     .scene()
                     .windows()
@@ -494,6 +498,8 @@ fuzz_target!(|data: &[u8]| {
                     SceneRenderer::new(Psf2Font::parse(&FONT).unwrap(), 96, 64).unwrap()
                 });
                 let front = display.get_or_insert_with(|| vec![0; 96 * 64 * 4]);
+                let mut reference =
+                    SceneRenderer::new(Psf2Font::parse(&FONT).unwrap(), 96, 64).unwrap();
                 let before: Vec<_> = server
                     .scene()
                     .windows()
@@ -510,6 +516,7 @@ fuzz_target!(|data: &[u8]| {
                     |frame| -> Result<(), RenderError> {
                         let rendered = painter.render(frame)?;
                         let source = rendered.surface();
+                        let full = reference.render(frame)?;
                         let allowed = [
                             Color::rgb(0x16, 0x1b, 0x27),
                             Color::rgb(0x25, 0x38, 0x4f),
@@ -525,6 +532,14 @@ fuzz_target!(|data: &[u8]| {
                             Canvas::new(front, 96, 64, 96 * 4).map_err(RenderError::Graphics)?;
                         for &region in rendered.regions() {
                             target.blit(source, region, region.origin);
+                        }
+                        // Compare the actual incremental display, not just
+                        // the private cache, against full recomposition.
+                        for y in 0..64 {
+                            for x in 0..96 {
+                                let at = Point { x, y };
+                                assert_eq!(target.as_surface().pixel(at), full.surface().pixel(at));
+                            }
                         }
                         Ok(())
                     },

@@ -297,4 +297,13 @@ escrita por erro não é exposta como completa. Só depois de copiar para
 DISPLAY o callback pode confirmar o quadro. Fontes dos testes são sintéticas
 e a cópia é no host, sem certificação de hardware. UI ativa devolve
 TrustedUiRequired em vez de confirmar um overlay inexistente. Controlos/UI,
-cursor, recursos reais/TrueType e backends nativos continuam pendentes.
+recursos reais/TrueType e backends nativos continuam pendentes.
+
+O cursor do renderer tem sprite/hotspot constantes do compositor, acima da
+barra e dos pixels das aplicações. Só segue a posição limitada de input
+aceite; eventos inválidos não o movem, e input perdido oculta-o até à
+ressincronização. A API D-077 não admite pedidos para o substituir. O dano
+efetivo inclui limites antigos/novos para remover rastos. Isto não impede
+uma aplicação de imitar um cursor dentro do seu conteúdo; a SAK continua
+a ser a via para UI confiável. Testes no host/Miri/fuzz não certificam input
+ou apresentação no hardware.

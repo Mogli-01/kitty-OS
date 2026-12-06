@@ -2,7 +2,8 @@
 
 `render::SceneRenderer` compõe a cena D-077 num backbuffer privado BGRA8888.
 Desenha fundo, conteúdo com alfa, decorações, nomes confiáveis e barra de
-foco com a paleta kitty. Ainda não desenha a UI da SAK nem o cursor; ao
+foco com a paleta kitty e cursor próprio acima dessas camadas.
+Ainda não desenha a UI da SAK; ao
 receber uma cena com UI confiável ativa devolve `TrustedUiRequired`, para
 não certificar uma UI que não foi mostrada.
 
@@ -38,7 +39,8 @@ A alocação do backbuffer é falível e única, com máximo de 64 MiB. Não há
 alocação por quadro dentro do renderer; os backends têm os seus contratos.
 As regiões de dano são recompostas por ordem fundo→topo, recortadas ao
 conteúdo e à região, preservando o resto da imagem. A barra é desenhada
-por último, fora das áreas das aplicações. Sem COMMIT, só há decoração.
+depois das janelas, fora das áreas das aplicações; o cursor fica acima da barra.
+Sem COMMIT, só há decoração.
 Uma submissão totalmente oculta pode ser adotada como imagem atual para
 uma exposição posterior; um COMMIT sem pixels alterados também pode acabar.
 
@@ -49,6 +51,32 @@ Antes do primeiro sucesso ou depois de uma falha parcial, `surface()` dá
 para inicializar/recuperar a cache. Não usar apenas o dano da cena nesse caso.
 As vistas emprestam o renderer e não sobrevivem a um novo desenho mutável.
 
+## Cursor e ciclo de apresentação
+
+O cursor original de 16 × 16 é uma imagem constante do compositor, com
+contorno escuro, interior claro e hotspot (0, 0), à escala 1:1. Não aceita
+imagem/hotspot/visibilidade de clientes D-077. `WindowScene::pointer_position`
+fornece a posição já validada e limitada pelo router. Começa oculto, aparece
+no primeiro sample aceite e desaparece em `lost`, até ao próximo sample.
+Eventos recusados não alteram essa posição.
+
+`SceneRenderer::needs_render(scene)` inclui cache inválida, dano da cena e
+mudança de posição/visibilidade do cursor. O ciclo deve apresentar quando
+esse método **ou** `WindowServer::has_pending_frames()` forem verdadeiros:
+um COMMIT sem dano também precisa de conclusão. Não depender apenas de
+`scene.damage()`, pois o movimento do cursor não altera conteúdo da cena.
+Consultar após INPUT e entre rondas limitadas de pedidos; não há ciclo nativo
+neste PR.
+
+O renderer acrescenta os limites antigo/novo do cursor às regiões efetivas,
+recompõe o fundo nessas zonas e desenha o sprite no fim, com coordenadas
+locais à região. Não acumula alfa nem deixa rasto. A perda de input recompõe
+a zona anterior. Falha de apresentação invalida toda a cena no servidor,
+mesmo que o backbuffer privado esteja completo; a tentativa seguinte copia
+um quadro completo com a posição mais recente. Usar o mesmo renderer em
+cada apresentação; se outro backend consumir o dano, recriar o renderer
+antes de voltar a usar a cache.
+
 ## Apresentação e pendências
 
 Dentro de `present_with`, chamar `render`, copiar `RenderedFrame::regions`
@@ -57,7 +85,7 @@ não é apresentação. Uma falha impede novos ACKs e a certificação de
 visibilidade. O backend real ainda tem de cumprir a cópia/finalização do
 framebuffer e a posse/revogação da lease; os testes copiam buffers no host.
 
-Faltam UI/gestos confiáveis, cursor ligado ao ciclo, recursos de fonte reais,
+Faltam UI/gestos confiáveis, recursos de fonte reais,
 adaptadores MEMORY/INPUT/DISPLAY e allocator, texto (#257), executável
 assinado Ring 3, hardware e revisão completa da Fase 13. Os controlos da
 futura UI devem usar o layout da última imagem apresentada, com identidades
