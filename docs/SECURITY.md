@@ -295,9 +295,9 @@ no renderer. Uma cache nova/inválida exige redesenho e cópia completos; as
 regiões efetivas acompanham a superfície emprestada. Imagem parcialmente
 escrita por erro não é exposta como completa. Só depois de copiar para
 DISPLAY o callback pode confirmar o quadro. Fontes dos testes são sintéticas
-e a cópia é no host, sem certificação de hardware. UI ativa devolve
-TrustedUiRequired em vez de confirmar um overlay inexistente. Controlos/UI,
-recursos reais/TrueType e backends nativos continuam pendentes.
+e a cópia é no host, sem certificação de hardware. A UI ativa desenha um
+seletor opaco sem ler/adotar buffers de aplicações. Recursos reais/TrueType,
+controlos de teclado/fecho de aplicações e backends nativos continuam pendentes.
 
 O cursor do renderer tem sprite/hotspot constantes do compositor, acima da
 barra e dos pixels das aplicações. Só segue a posição limitada de input
@@ -307,3 +307,15 @@ efetivo inclui limites antigos/novos para remover rastos. Isto não impede
 uma aplicação de imitar um cursor dentro do seu conteúdo; a SAK continua
 a ser a via para UI confiável. Testes no host/Miri/fuzz não certificam input
 ou apresentação no hardware.
+
+O seletor SAK congela até 96 identidades de janela por abertura. Remoção
+conserva linha desativada; criar outra janela não retargeta esse controlo.
+O layout de hit-test só é publicado após desenho, cópia e clock final bem
+sucedidos. Mudanças de página/layout invalidam captura e rejeitam eventos
+antigos; repintar controlos idênticos não cancela gestos legítimos. Só um
+clique esquerdo novo, após neutralidade e com soltura no mesmo controlo,
+ativa uma ação. A identidade é reverificada antes da mudança de foco.
+Perda de input/erro de apresentação desativa os controlos até nova pintura.
+Não há API de ação forjável por mensagens de cliente nem leitura de pixels
+da aplicação no caminho da UI. A navegação por teclado e a revisão completa
+do compositor continuam pendentes.

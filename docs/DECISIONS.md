@@ -2193,3 +2193,27 @@ concluir submissões sem dano. Não há alocação por movimento/quadro, unsafe,
 dependência nova ou mudança de ABI. DISPLAY/ciclo nativos, escala e recursos
 configuráveis, UI SAK e validação física continuam pendentes. A alocação e
 cópia de apresentação continuam com os contratos D-172/D-170.
+
+### D-174 — Seletor SAK opaco e controlos da última apresentação (2026-12-05, CODEX)
+
+A UI congela até 96 WindowTarget ao abrir, por ordem topo→fundo. Pedidos
+de fundo não mudam as linhas; janela removida deixa linha desativada.
+Paginação, clique na linha e Voltar são controlos do compositor, sem pedido
+de cliente que os injete. Cada ação reverifica a identidade completa, sem
+retargetar um índice reciclado. Reabrir é a atualização inicial da lista.
+
+O renderer desenha ecrã opaco só com metadados, nunca lê/adota buffers de
+aplicações ocultas. Nomes completos, títulos separados/omitidos em modo
+compacto, cabeçalho/rodapé de 15 pixels e largura mínima 92. Layout
+candidato privado no Frame só é publicado após Ok do backend e clock final.
+Falha ou callback sem candidato desativa controlos; mudar página exige nova
+pintura. Eventos <= fronteira temporal são rejeitados, mas repintar controlos
+idênticos conserva captura/tempo para pedidos de fundo não cancelarem gestos.
+Clique esquerdo após neutralidade, solto no mesmo controlo; extra botões e
+perda de input cancelam. Fecho restaura a barreira de apresentação da cena.
+
+needs_presentation(renderer) inclui COMMIT sem dano fora da UI; enquanto
+ocultos os buffers permanecem pendentes sem repor dano nem girar em vazio.
+Sem alocação por evento/quadro/página, unsafe, crate ou ABI novos. Teclado,
+refresh explícito e CLOSE_REQUEST na UI, fontes reais, Ring 3, backends
+nativos, hardware e revisão completa da Fase 13 continuam pendentes.

@@ -19,6 +19,7 @@ use kitty_syscall::{CHANNEL_KIND, Error, HandleInfo, Rights};
 mod dispatch;
 mod events;
 mod presentation;
+mod trusted_ui;
 pub use presentation::{Frame, PresentError, PresentReport};
 pub mod render;
 
@@ -116,6 +117,7 @@ struct Client<C: ClientChannel> {
 /// escapes, so dispatch cannot bypass ownership or input policy.
 pub struct WindowServer<C: ClientChannel> {
     scene: WindowScene,
+    ui: trusted_ui::Chooser,
     clients: Vec<Client<C>>,
     workspace: Workspace,
     width: u32,
@@ -136,6 +138,7 @@ impl<C: ClientChannel> WindowServer<C> {
             .map_err(|_| ServiceError::NoMemory)?;
         Ok(Self {
             scene,
+            ui: trusted_ui::Chooser::new(),
             clients,
             workspace,
             width,
@@ -239,6 +242,16 @@ impl<C: ClientChannel> WindowServer<C> {
         self.scene
             .windows()
             .any(|w| self.pending_frame(w.metadata.target).is_some())
+    }
+    /// Scheduling hint for the matching renderer. Hidden application buffers
+    /// remain pending during SAK UI without causing a perpetual redraw loop.
+    pub fn needs_presentation(&self, renderer: &render::SceneRenderer<'_>) -> bool {
+        renderer.needs_render(&self.scene)
+            || if self.scene.trusted_ui_active() {
+                !self.ui.has_layout()
+            } else {
+                self.has_pending_frames()
+            }
     }
     /// At most 16 sends and 16 receives per client. Clock is queried at each
     /// scene mutation, not once for the whole round: queued input must not be
@@ -382,7 +395,32 @@ impl<C: ClientChannel> WindowServer<C> {
             .pointer(sample, now)
             .map_err(ServiceError::Scene)?;
         let now = self.seal(update, &mut clock)?;
-        self.input_result(update, now)
+        let outcome = self.input_result(update, now)?;
+        if self.scene.trusted_ui_active() {
+            let action = self.ui.pointer(
+                update.position.unwrap_or(sample.position),
+                sample.buttons,
+                sample.time_ns,
+                update.trusted == Some(TrustedArea::Overlay) && !outcome.interrupted,
+            );
+            match action {
+                Some(trusted_ui::Action::Cancel) => {
+                    return self.close_trusted_ui(UiChoice::Restore, clock);
+                }
+                Some(trusted_ui::Action::Select(target)) => {
+                    if self.scene.window(target).is_some() {
+                        return self.close_trusted_ui(UiChoice::Select(Some(target)), clock);
+                    }
+                    self.scene.damage_mut().invalidate_all();
+                }
+                Some(trusted_ui::Action::Previous | trusted_ui::Action::Next) => {
+                    self.ui.turn_page(action);
+                    self.scene.damage_mut().invalidate_all();
+                }
+                None => {}
+            }
+        }
+        Ok(outcome)
     }
     pub fn lost(
         &mut self,
@@ -390,6 +428,7 @@ impl<C: ClientChannel> WindowServer<C> {
     ) -> Result<InputOutcome, ServiceError> {
         let now = self.time(&mut clock)?;
         let update = self.scene.lost(now).map_err(ServiceError::Scene)?;
+        self.ui.invalidate();
         let now = self.time(&mut clock)?;
         self.scene
             .seal_focus_boundary(now)

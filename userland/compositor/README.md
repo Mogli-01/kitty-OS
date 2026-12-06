@@ -4,6 +4,7 @@
 protocolo D-077, as sessões/buffers de cada cliente e a cena autoritativa.
 Ainda não é um executável nem apresenta píxeis no DISPLAY nativo.
 O renderer da cena em backbuffer privado está em [RENDERING.md](RENDERING.md).
+O seletor com rato da SAK está em [TRUSTED_UI.md](TRUSTED_UI.md).
 
 `WindowServer::new` reserva a tabela de 24 clientes de uma vez com
 `try_reserve_exact`. Exige um allocator do chamador. Não há alocação por

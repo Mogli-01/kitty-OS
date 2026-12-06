@@ -15,6 +15,7 @@ const TEXT: Color = Color::rgb(0xf4, 0xed, 0xe7);
 const FOCUS: Color = Color::rgb(0xf3, 0xb4, 0x77);
 const ATTENTION: Color = Color::rgb(0xd8, 0x7f, 0x94);
 
+mod chooser;
 mod cursor;
 
 /// Copy exactly the requested bytes into compositor-owned storage or return
@@ -37,7 +38,6 @@ pub enum RenderError {
     InvalidGeometry,
     Graphics(kitty_gfx::Error),
     Read { target: WindowTarget, error: Error },
-    TrustedUiRequired,
 }
 
 /// Complete private image plus the effective display regions. A fresh or
@@ -146,7 +146,7 @@ impl<'font> SceneRenderer<'font> {
             return Err(RenderError::Dimensions);
         }
         if scene.trusted_ui_active() {
-            return Err(RenderError::TrustedUiRequired);
+            return self.render_chooser(frame);
         }
         let font = &self.font;
         let font_height = u32::from(font.bitmap().dimensions().1);
