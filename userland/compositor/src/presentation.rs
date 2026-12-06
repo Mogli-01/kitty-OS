@@ -99,6 +99,10 @@ impl<C: ClientChannel> WindowServer<C> {
         // A failed post-presentation clock closes all resources and queues no
         // new acknowledgements, rather than inventing a completion timestamp.
         let now = self.time(&mut clock).map_err(PresentError::Service)?;
+        if let Err(error) = self.scene.presented(now) {
+            self.shutdown();
+            return Err(PresentError::Service(ServiceError::Scene(error)));
+        }
         let before = self.clients.len();
         let mut report = PresentReport::default();
         self.scene.damage_mut().clear();

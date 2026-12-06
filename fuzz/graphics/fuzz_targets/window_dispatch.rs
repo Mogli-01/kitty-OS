@@ -200,6 +200,15 @@ fuzz_target!(|data: &[u8]| {
     }
     poll(&mut server, &now);
     poll(&mut server, &now);
+    server
+        .present_with(
+            |_| Ok::<_, Error>(()),
+            || {
+                now.set(now.get() + 1);
+                Ok(now.get())
+            },
+        )
+        .unwrap();
     for w in &wires {
         let window = w.borrow().windows[0];
         let mut handles = core::array::from_fn(|_| None);

@@ -1,5 +1,6 @@
 extern crate std;
 mod presentation;
+mod visibility;
 use super::*;
 use kitty_gfx::window_protocol::{BufferSlot, DamageRects, Request, decode_event, encode_request};
 use std::{
@@ -169,6 +170,16 @@ fn create(
     );
     round(s, time);
     round(s, time);
+    // Policy fixtures model immediate metadata presentation. Delayed frame
+    // tests below construct requests and call present_with explicitly.
+    s.present_with(
+        |_| Ok::<_, Error>(()),
+        || {
+            time.set(time.get() + 1);
+            Ok(time.get())
+        },
+    )
+    .unwrap();
     let window = w
         .borrow()
         .tx
@@ -766,7 +777,7 @@ fn clock_failure_or_regression_poison_and_release_all_resources() {
 }
 
 #[test]
-fn mutation_completion_fence_quarantines_keys_pressed_during_scheduler_delay() {
+fn presentation_fence_quarantines_keys_pressed_during_scheduler_delay() {
     let mut s = server();
     let time = Cell::new(0);
     let (id, w) = connect(&mut s, &time);
@@ -782,11 +793,14 @@ fn mutation_completion_fence_quarantines_keys_pressed_during_scheduler_delay() {
     s.poll_round(|| Ok(clock.next().unwrap())).unwrap();
     let t = s.scene().focused().unwrap();
     assert_eq!(t.client, id);
-    s.key(0, KeyState::Pressed, 50, || Ok(101)).unwrap(); // A: physically pressed while creation was paused.
-    s.key(0, KeyState::Repeated, 102, || Ok(102)).unwrap();
-    s.key(0, KeyState::Released, 103, || Ok(103)).unwrap();
-    s.key(0, KeyState::Pressed, 104, || Ok(104)).unwrap();
-    time.set(104);
+    s.key(0, KeyState::Pressed, 50, || Ok(101)).unwrap();
+    let mut clock = [102, 200].into_iter();
+    s.present_with(|_| Ok::<_, Error>(()), || Ok(clock.next().unwrap()))
+        .unwrap();
+    s.key(0, KeyState::Repeated, 201, || Ok(201)).unwrap();
+    s.key(0, KeyState::Released, 202, || Ok(202)).unwrap();
+    s.key(0, KeyState::Pressed, 203, || Ok(203)).unwrap();
+    time.set(203);
     round(&mut s, &time);
     let keys: Vec<_> = w
         .borrow()
@@ -797,7 +811,7 @@ fn mutation_completion_fence_quarantines_keys_pressed_during_scheduler_delay() {
             _ => None,
         })
         .collect();
-    assert_eq!(keys, [104]);
+    assert_eq!(keys, [203]);
 }
 
 #[test]
