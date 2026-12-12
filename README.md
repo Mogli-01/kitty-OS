@@ -1,5 +1,15 @@
 # kitty-OS
 
+> **Nota de transparência:** o código deste projeto foi escrito sobretudo
+> por ferramentas de IA (Claude e Codex). Os humanos do projeto definem os
+> objetivos, testam e revêem os PRs, mas não apresentam a implementação
+> como trabalho próprio. É uma experiência e um recurso de aprendizagem.
+>
+> **Transparency note:** the code in this project was written mostly by AI
+> tools (Claude and Codex). The humans on the project set the goals, test,
+> and review the PRs, but don't present the implementation as their own
+> work. It's an experiment and a learning resource.
+
 Um sistema operativo para x86_64 feito **completamente do zero em Rust**,
 com duas prioridades, por esta ordem:
 
